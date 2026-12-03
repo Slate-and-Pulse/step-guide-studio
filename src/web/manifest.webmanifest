@@ -1,0 +1,9 @@
+{
+  "name": "Step Guide Studio",
+  "short_name": "Step Guide",
+  "description": "Local-first, offline step-by-step guide and single-file interactive HTML walkthrough studio.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f6f7f9",
+  "theme_color": "#2563eb"
+}

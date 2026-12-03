@@ -1,0 +1,263 @@
+export type MdInlineNode =
+  | { type: 'text'; text: string }
+  | { type: 'strong'; children: MdInlineNode[] }
+  | { type: 'em'; children: MdInlineNode[] }
+  | { type: 'code'; code: string }
+  | { type: 'link'; label: string; href: string };
+
+export interface MdListItem {
+  checked?: boolean;
+  children: MdInlineNode[];
+}
+
+export type MdBlockNode =
+  | { type: 'heading'; level: 1 | 2 | 3; children: MdInlineNode[] }
+  | { type: 'paragraph'; children: MdInlineNode[] }
+  | { type: 'codeBlock'; language: string; code: string }
+  | { type: 'blockquote'; children: MdInlineNode[] }
+  | { type: 'list'; ordered: boolean; items: MdListItem[] };
+
+const SAFE_HREF_RE = /^(?:https?:\/\/|mailto:|#)/i;
+
+export function isSafeHref(rawHref: string): boolean {
+  const trimmed = rawHref.trim();
+  if (!trimmed) return false;
+  if (/[\u0000-\u001F\u007F]/.test(trimmed)) return false;
+  return SAFE_HREF_RE.test(trimmed);
+}
+
+export function parseInlineMarkdown(input: string): MdInlineNode[] {
+  const nodes: MdInlineNode[] = [];
+  let i = 0;
+  let textBuf = '';
+
+  const flushText = () => {
+    if (textBuf) {
+      nodes.push({ type: 'text', text: textBuf });
+      textBuf = '';
+    }
+  };
+
+  while (i < input.length) {
+    // Inline code: `code`
+    if (input[i] === '`') {
+      const end = input.indexOf('`', i + 1);
+      if (end > i + 1) {
+        flushText();
+        nodes.push({ type: 'code', code: input.slice(i + 1, end) });
+        i = end + 1;
+        continue;
+      }
+    }
+
+    // Link: [label](href)
+    if (input[i] === '[') {
+      const closeBracket = input.indexOf(']', i + 1);
+      if (closeBracket > i + 1 && input[closeBracket + 1] === '(') {
+        const closeParen = input.indexOf(')', closeBracket + 2);
+        if (closeParen > closeBracket + 2) {
+          const label = input.slice(i + 1, closeBracket);
+          const href = input.slice(closeBracket + 2, closeParen).trim();
+          flushText();
+          if (isSafeHref(href)) {
+            nodes.push({ type: 'link', label, href });
+          } else {
+            nodes.push({ type: 'text', text: label });
+          }
+          i = closeParen + 1;
+          continue;
+        }
+      }
+    }
+
+    // Strong: **text**
+    if (input[i] === '*' && input[i + 1] === '*') {
+      const end = input.indexOf('**', i + 2);
+      if (end > i + 2) {
+        flushText();
+        nodes.push({
+          type: 'strong',
+          children: parseInlineMarkdown(input.slice(i + 2, end)),
+        });
+        i = end + 2;
+        continue;
+      }
+    }
+
+    // Emphasis: *text*
+    if (input[i] === '*' && input[i + 1] !== '*') {
+      const end = input.indexOf('*', i + 1);
+      if (end > i + 1) {
+        flushText();
+        nodes.push({
+          type: 'em',
+          children: parseInlineMarkdown(input.slice(i + 1, end)),
+        });
+        i = end + 1;
+        continue;
+      }
+    }
+
+    textBuf += input[i];
+    i += 1;
+  }
+
+  flushText();
+  return nodes;
+}
+
+/**
+ * Pure, zero-dependency, CSP-safe Markdown parser returning structured AST nodes.
+ * Never outputs raw HTML strings or requires innerHTML.
+ */
+export function parseSafeMarkdown(markdown: string): MdBlockNode[] {
+  const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
+  const blocks: MdBlockNode[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i] ?? '';
+    const trimmed = line.trim();
+
+    if (!trimmed) {
+      i += 1;
+      continue;
+    }
+
+    // Fenced code block
+    if (trimmed.startsWith('```')) {
+      const language = trimmed.slice(3).trim() || 'text';
+      const codeLines: string[] = [];
+      i += 1;
+      while (i < lines.length && !(lines[i] ?? '').trim().startsWith('```')) {
+        codeLines.push(lines[i] ?? '');
+        i += 1;
+      }
+      if (i < lines.length) i += 1; // skip closing fence
+      blocks.push({ type: 'codeBlock', language, code: codeLines.join('\n') });
+      continue;
+    }
+
+    // Heading (# .. ###)
+    const headingMatch = /^(#{1,3})\s+(.+)$/.exec(trimmed);
+    if (headingMatch && headingMatch[1] && headingMatch[2]) {
+      const level = headingMatch[1].length as 1 | 2 | 3;
+      blocks.push({
+        type: 'heading',
+        level,
+        children: parseInlineMarkdown(headingMatch[2].trim()),
+      });
+      i += 1;
+      continue;
+    }
+
+    // Blockquote
+    if (trimmed.startsWith('>')) {
+      const quoteLines: string[] = [];
+      while (i < lines.length && (lines[i] ?? '').trim().startsWith('>')) {
+        quoteLines.push((lines[i] ?? '').trim().replace(/^>\s?/, ''));
+        i += 1;
+      }
+      blocks.push({
+        type: 'blockquote',
+        children: parseInlineMarkdown(quoteLines.join(' ')),
+      });
+      continue;
+    }
+
+    // Unordered or checklist item
+    if (/^[-*]\s+/.test(trimmed)) {
+      const items: MdListItem[] = [];
+      while (i < lines.length && /^[-*]\s+/.test((lines[i] ?? '').trim())) {
+        const content = (lines[i] ?? '').trim().replace(/^[-*]\s+/, '');
+        const checkMatch = /^\[([ xX])\]\s+(.+)$/.exec(content);
+        if (checkMatch && checkMatch[1] && checkMatch[2]) {
+          items.push({
+            checked: checkMatch[1].toLowerCase() === 'x',
+            children: parseInlineMarkdown(checkMatch[2]),
+          });
+        } else {
+          items.push({ children: parseInlineMarkdown(content) });
+        }
+        i += 1;
+      }
+      blocks.push({ type: 'list', ordered: false, items });
+      continue;
+    }
+
+    // Ordered list
+    if (/^\d+\.\s+/.test(trimmed)) {
+      const items: MdListItem[] = [];
+      while (i < lines.length && /^\d+\.\s+/.test((lines[i] ?? '').trim())) {
+        const content = (lines[i] ?? '').trim().replace(/^\d+\.\s+/, '');
+        items.push({ children: parseInlineMarkdown(content) });
+        i += 1;
+      }
+      blocks.push({ type: 'list', ordered: true, items });
+      continue;
+    }
+
+    // Paragraph (join contiguous non-structural lines)
+    const paraLines: string[] = [trimmed];
+    i += 1;
+    while (i < lines.length) {
+      const nextTrimmed = (lines[i] ?? '').trim();
+      if (
+        !nextTrimmed ||
+        nextTrimmed.startsWith('```') ||
+        nextTrimmed.startsWith('>') ||
+        /^(#{1,3})\s+/.test(nextTrimmed) ||
+        /^[-*]\s+/.test(nextTrimmed) ||
+        /^\d+\.\s+/.test(nextTrimmed)
+      ) {
+        break;
+      }
+      paraLines.push(nextTrimmed);
+      i += 1;
+    }
+    blocks.push({
+      type: 'paragraph',
+      children: parseInlineMarkdown(paraLines.join(' ')),
+    });
+  }
+
+  return blocks;
+}
+
+function inlineToText(nodes: readonly MdInlineNode[]): string {
+  return nodes
+    .map(node => {
+      switch (node.type) {
+        case 'text':
+          return node.text;
+        case 'code':
+          return node.code;
+        case 'link':
+          return node.label;
+        case 'strong':
+        case 'em':
+          return inlineToText(node.children);
+      }
+    })
+    .join('');
+}
+
+export function stripMarkdownToPlainText(markdown: string): string {
+  const blocks = parseSafeMarkdown(markdown);
+  return blocks
+    .map(block => {
+      switch (block.type) {
+        case 'heading':
+        case 'paragraph':
+        case 'blockquote':
+          return inlineToText(block.children);
+        case 'codeBlock':
+          return block.code;
+        case 'list':
+          return block.items.map(item => inlineToText(item.children)).join('; ');
+      }
+    })
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}

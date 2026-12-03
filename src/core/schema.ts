@@ -1,0 +1,428 @@
+export const SCHEMA_VERSION = 1 as const;
+export const COORD_MAX = 10000 as const;
+
+export type GuideThemeId =
+  | 'paper-light'
+  | 'midnight-slate'
+  | 'warm-editorial'
+  | 'high-contrast';
+
+export type FrameStyle = 'none' | 'browser' | 'window' | 'minimal';
+export type ViewMode = 'tour' | 'guide';
+export type StepKind = 'image' | 'note' | 'code' | 'diagram';
+export type AnnotationColor = 'accent' | 'amber' | 'green' | 'red';
+export type RedactionMode = 'pixelate' | 'blur' | 'solid';
+export type CalloutTone = 'info' | 'tip' | 'warning';
+export type StepSource = 'manual' | 'capture' | 'playwright' | 'agent';
+export type MediaMimeType =
+  | 'image/webp'
+  | 'image/png'
+  | 'image/jpeg'
+  | 'image/svg+xml';
+
+export interface GuideBrand {
+  accentColor?: string;
+  logoSrc?: string;
+  footerText?: string;
+  hideAttribution?: boolean;
+}
+
+export interface StepMedia {
+  src: string;
+  mimeType: MediaMimeType;
+  width: number;
+  height: number;
+  alt: string;
+  redactionsBaked?: boolean;
+}
+
+export interface StepCodeBlock {
+  language: string;
+  code: string;
+  caption?: string;
+}
+
+export interface StepCallout {
+  tone: CalloutTone;
+  text: string;
+}
+
+export interface StepMetadata {
+  url?: string;
+  selector?: string;
+  source?: StepSource;
+}
+
+export interface HotspotAnnotation {
+  id: string;
+  type: 'hotspot';
+  x: number;
+  y: number;
+  label?: string;
+  stepBadge?: string;
+  advanceOnClick: boolean;
+}
+
+export interface HighlightAnnotation {
+  id: string;
+  type: 'highlight';
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  color?: AnnotationColor;
+}
+
+export interface ArrowAnnotation {
+  id: string;
+  type: 'arrow';
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  color?: AnnotationColor;
+}
+
+export interface CalloutAnnotation {
+  id: string;
+  type: 'callout';
+  x: number;
+  y: number;
+  text: string;
+}
+
+export interface RedactionAnnotation {
+  id: string;
+  type: 'redaction';
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  mode: RedactionMode;
+  strength?: number;
+}
+
+export interface ZoomLoupeAnnotation {
+  id: string;
+  type: 'zoomLoupe';
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  zoomFactor: number;
+}
+
+export type StepAnnotation =
+  | HotspotAnnotation
+  | HighlightAnnotation
+  | ArrowAnnotation
+  | CalloutAnnotation
+  | RedactionAnnotation
+  | ZoomLoupeAnnotation;
+
+export interface StepItem {
+  id: string;
+  kind: StepKind;
+  title: string;
+  bodyMarkdown?: string;
+  callout?: StepCallout;
+  media?: StepMedia;
+  codeBlock?: StepCodeBlock;
+  diagramSvg?: string;
+  annotations: StepAnnotation[];
+  metadata?: StepMetadata;
+}
+
+export interface StepGuideV1 {
+  schemaVersion: typeof SCHEMA_VERSION;
+  id: string;
+  title: string;
+  subtitle?: string;
+  author?: string;
+  createdAt: string;
+  updatedAt: string;
+  theme: GuideThemeId;
+  frameStyle: FrameStyle;
+  defaultViewMode: ViewMode;
+  brand?: GuideBrand;
+  steps: StepItem[];
+}
+
+export function clampCoord(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.max(0, Math.min(COORD_MAX, Math.round(value)));
+}
+
+export function clampDimension(value: number): number {
+  if (!Number.isFinite(value)) return 1;
+  return Math.max(1, Math.round(value));
+}
+
+export function toPermille(px: number, totalPx: number): number {
+  if (!Number.isFinite(px) || !Number.isFinite(totalPx) || totalPx <= 0) {
+    return 0;
+  }
+  return clampCoord((px / totalPx) * COORD_MAX);
+}
+
+export function fromPermille(permille: number, totalPx: number): number {
+  if (!Number.isFinite(permille) || !Number.isFinite(totalPx) || totalPx <= 0) {
+    return 0;
+  }
+  return (clampCoord(permille) / COORD_MAX) * totalPx;
+}
+
+export function slugifyId(input: string, fallback = 'guide'): string {
+  const cleaned = input
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  return cleaned || fallback;
+}
+
+export function nextStepId(existingSteps: readonly Pick<StepItem, 'id'>[]): string {
+  const used = new Set(existingSteps.map(s => s.id));
+  let index = existingSteps.length + 1;
+  while (used.has(`step-${String(index).padStart(2, '0')}`)) {
+    index += 1;
+  }
+  return `step-${String(index).padStart(2, '0')}`;
+}
+
+export function nextAnnotationId(
+  existing: readonly Pick<StepAnnotation, 'id'>[],
+  prefix = 'ann'
+): string {
+  const used = new Set(existing.map(a => a.id));
+  let index = existing.length + 1;
+  while (used.has(`${prefix}-${String(index).padStart(2, '0')}`)) {
+    index += 1;
+  }
+  return `${prefix}-${String(index).padStart(2, '0')}`;
+}
+
+export function createEmptyGuide(options?: {
+  id?: string;
+  title?: string;
+  subtitle?: string;
+  author?: string;
+  theme?: GuideThemeId;
+  frameStyle?: FrameStyle;
+  defaultViewMode?: ViewMode;
+  now?: string;
+}): StepGuideV1 {
+  const now = options?.now ?? new Date().toISOString();
+  const title = options?.title?.trim() || 'Untitled Step Guide';
+  const guide: StepGuideV1 = {
+    schemaVersion: SCHEMA_VERSION,
+    id: options?.id?.trim() || slugifyId(title, 'guide'),
+    title,
+    createdAt: now,
+    updatedAt: now,
+    theme: options?.theme ?? 'paper-light',
+    frameStyle: options?.frameStyle ?? 'browser',
+    defaultViewMode: options?.defaultViewMode ?? 'tour',
+    steps: [],
+  };
+  if (options?.subtitle?.trim()) {
+    guide.subtitle = options.subtitle.trim();
+  }
+  if (options?.author?.trim()) {
+    guide.author = options.author.trim();
+  }
+  return guide;
+}
+
+export function canonicalizeAnnotation(ann: StepAnnotation): StepAnnotation {
+  switch (ann.type) {
+    case 'hotspot': {
+      const out: HotspotAnnotation = {
+        id: ann.id,
+        type: 'hotspot',
+        x: clampCoord(ann.x),
+        y: clampCoord(ann.y),
+        advanceOnClick: Boolean(ann.advanceOnClick),
+      };
+      if (ann.label !== undefined && ann.label.trim() !== '') {
+        out.label = ann.label.trim();
+      }
+      if (ann.stepBadge !== undefined && ann.stepBadge.trim() !== '') {
+        out.stepBadge = ann.stepBadge.trim();
+      }
+      return out;
+    }
+    case 'highlight': {
+      const x = clampCoord(ann.x);
+      const y = clampCoord(ann.y);
+      const w = Math.min(COORD_MAX - x, Math.max(1, clampCoord(ann.w)));
+      const h = Math.min(COORD_MAX - y, Math.max(1, clampCoord(ann.h)));
+      const out: HighlightAnnotation = {
+        id: ann.id,
+        type: 'highlight',
+        x,
+        y,
+        w,
+        h,
+      };
+      if (ann.color) {
+        out.color = ann.color;
+      }
+      return out;
+    }
+    case 'arrow': {
+      const out: ArrowAnnotation = {
+        id: ann.id,
+        type: 'arrow',
+        x1: clampCoord(ann.x1),
+        y1: clampCoord(ann.y1),
+        x2: clampCoord(ann.x2),
+        y2: clampCoord(ann.y2),
+      };
+      if (ann.color) {
+        out.color = ann.color;
+      }
+      return out;
+    }
+    case 'callout': {
+      return {
+        id: ann.id,
+        type: 'callout',
+        x: clampCoord(ann.x),
+        y: clampCoord(ann.y),
+        text: ann.text.trim(),
+      };
+    }
+    case 'redaction': {
+      const x = clampCoord(ann.x);
+      const y = clampCoord(ann.y);
+      const w = Math.min(COORD_MAX - x, Math.max(1, clampCoord(ann.w)));
+      const h = Math.min(COORD_MAX - y, Math.max(1, clampCoord(ann.h)));
+      const out: RedactionAnnotation = {
+        id: ann.id,
+        type: 'redaction',
+        x,
+        y,
+        w,
+        h,
+        mode: ann.mode,
+      };
+      if (ann.strength !== undefined && Number.isFinite(ann.strength)) {
+        out.strength = Math.max(1, Math.min(10, Math.round(ann.strength)));
+      }
+      return out;
+    }
+    case 'zoomLoupe': {
+      const x = clampCoord(ann.x);
+      const y = clampCoord(ann.y);
+      const w = Math.min(COORD_MAX - x, Math.max(1, clampCoord(ann.w)));
+      const h = Math.min(COORD_MAX - y, Math.max(1, clampCoord(ann.h)));
+      const zoomFactor = Number.isFinite(ann.zoomFactor)
+        ? Math.max(1.25, Math.min(4, Math.round(ann.zoomFactor * 4) / 4))
+        : 2;
+      return {
+        id: ann.id,
+        type: 'zoomLoupe',
+        x,
+        y,
+        w,
+        h,
+        zoomFactor,
+      };
+    }
+  }
+}
+
+export function canonicalizeStep(step: StepItem): StepItem {
+  const sortedAnnotations = [...step.annotations]
+    .map(canonicalizeAnnotation)
+    .sort((a, b) => a.id.localeCompare(b.id));
+
+  const out: StepItem = {
+    id: step.id,
+    kind: step.kind,
+    title: step.title.trim(),
+    annotations: sortedAnnotations,
+  };
+
+  if (step.bodyMarkdown !== undefined && step.bodyMarkdown.trim() !== '') {
+    out.bodyMarkdown = step.bodyMarkdown;
+  }
+  if (step.callout && step.callout.text.trim() !== '') {
+    out.callout = {
+      tone: step.callout.tone,
+      text: step.callout.text.trim(),
+    };
+  }
+  if (step.media) {
+    const media: StepMedia = {
+      src: step.media.src,
+      mimeType: step.media.mimeType,
+      width: clampDimension(step.media.width),
+      height: clampDimension(step.media.height),
+      alt: step.media.alt.trim() || step.title.trim() || step.id,
+    };
+    if (step.media.redactionsBaked) {
+      media.redactionsBaked = true;
+    }
+    out.media = media;
+  }
+  if (step.codeBlock) {
+    const codeBlock: StepCodeBlock = {
+      language: step.codeBlock.language.trim() || 'text',
+      code: step.codeBlock.code,
+    };
+    if (step.codeBlock.caption && step.codeBlock.caption.trim() !== '') {
+      codeBlock.caption = step.codeBlock.caption.trim();
+    }
+    out.codeBlock = codeBlock;
+  }
+  if (step.diagramSvg !== undefined && step.diagramSvg.trim() !== '') {
+    out.diagramSvg = step.diagramSvg;
+  }
+  if (step.metadata) {
+    const metadata: StepMetadata = {};
+    if (step.metadata.url?.trim()) metadata.url = step.metadata.url.trim();
+    if (step.metadata.selector?.trim()) metadata.selector = step.metadata.selector.trim();
+    if (step.metadata.source) metadata.source = step.metadata.source;
+    if (Object.keys(metadata).length > 0) {
+      out.metadata = metadata;
+    }
+  }
+  return out;
+}
+
+export function canonicalizeStepGuide(guide: StepGuideV1): StepGuideV1 {
+  const out: StepGuideV1 = {
+    schemaVersion: SCHEMA_VERSION,
+    id: guide.id.trim() || slugifyId(guide.title, 'guide'),
+    title: guide.title.trim() || 'Untitled Step Guide',
+    createdAt: guide.createdAt,
+    updatedAt: guide.updatedAt,
+    theme: guide.theme,
+    frameStyle: guide.frameStyle,
+    defaultViewMode: guide.defaultViewMode,
+    steps: guide.steps.map(canonicalizeStep),
+  };
+  if (guide.subtitle !== undefined && guide.subtitle.trim() !== '') {
+    out.subtitle = guide.subtitle.trim();
+  }
+  if (guide.author !== undefined && guide.author.trim() !== '') {
+    out.author = guide.author.trim();
+  }
+  if (guide.brand) {
+    const brand: GuideBrand = {};
+    if (guide.brand.accentColor?.trim()) brand.accentColor = guide.brand.accentColor.trim();
+    if (guide.brand.logoSrc?.trim()) brand.logoSrc = guide.brand.logoSrc.trim();
+    if (guide.brand.footerText?.trim()) brand.footerText = guide.brand.footerText.trim();
+    if (guide.brand.hideAttribution) brand.hideAttribution = true;
+    if (Object.keys(brand).length > 0) {
+      out.brand = brand;
+    }
+  }
+  return out;
+}
+
+export function serializeStepGuide(guide: StepGuideV1): string {
+  return `${JSON.stringify(canonicalizeStepGuide(guide), null, 2)}\n`;
+}

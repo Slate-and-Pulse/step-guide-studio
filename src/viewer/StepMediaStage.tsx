@@ -1,0 +1,278 @@
+import type { JSX } from 'preact';
+import {
+  type AnnotationColor,
+  COORD_MAX,
+  type FrameStyle,
+  type StepItem,
+} from '../core/schema.js';
+import { sanitizeSvgMarkup } from '../core/validate.js';
+
+export interface StepMediaStageProps {
+  step: StepItem;
+  stepNumber: number;
+  frameStyle: FrameStyle;
+  interactive: boolean;
+  nudgeHotspot?: boolean;
+  onHotspotClick?: (stepIndexAdvance: boolean) => void;
+  onStageBackgroundClick?: () => void;
+  onCopyCode?: (code: string) => void;
+}
+
+function colorToken(color?: AnnotationColor): string {
+  switch (color) {
+    case 'amber':
+      return 'var(--sg-amber)';
+    case 'green':
+      return 'var(--sg-green)';
+    case 'red':
+      return 'var(--sg-red)';
+    case 'accent':
+    default:
+      return 'var(--sg-accent)';
+  }
+}
+
+function pct(permille: number): string {
+  return `${(permille / COORD_MAX) * 100}%`;
+}
+
+function renderFrameChrome(frameStyle: FrameStyle, title: string, url?: string): JSX.Element | null {
+  if (frameStyle === 'none' || frameStyle === 'minimal') return null;
+  return (
+    <div class="sg-frame-chrome" aria-hidden="true">
+      <div class="sg-frame-dots">
+        <span class="sg-dot sg-dot-red" />
+        <span class="sg-dot sg-dot-amber" />
+        <span class="sg-dot sg-dot-green" />
+      </div>
+      {frameStyle === 'browser' ? (
+        <div class="sg-frame-url">{url || title}</div>
+      ) : (
+        <div class="sg-frame-title">{title}</div>
+      )}
+    </div>
+  );
+}
+
+export function StepMediaStage({
+  step,
+  stepNumber,
+  frameStyle,
+  interactive,
+  nudgeHotspot,
+  onHotspotClick,
+  onStageBackgroundClick,
+  onCopyCode,
+}: StepMediaStageProps): JSX.Element | null {
+  if (step.kind === 'code' && step.codeBlock) {
+    return (
+      <div class="sg-stage-card sg-stage-code">
+        <div class="sg-code-header">
+          <span class="sg-code-lang">{step.codeBlock.language}</span>
+          {step.codeBlock.caption ? (
+            <span class="sg-code-caption">{step.codeBlock.caption}</span>
+          ) : null}
+          {onCopyCode ? (
+            <button
+              type="button"
+              class="sg-btn sg-btn-ghost sg-btn-xs"
+              onClick={() => onCopyCode(step.codeBlock!.code)}
+            >
+              Copy command
+            </button>
+          ) : null}
+        </div>
+        <pre class="sg-code-pre">
+          <code>{step.codeBlock.code}</code>
+        </pre>
+      </div>
+    );
+  }
+
+  if (step.kind === 'diagram' && step.diagramSvg) {
+    // Double defense-in-depth: sanitize SVG and render via non-scriptable <img> data URI
+    const safeSvg = sanitizeSvgMarkup(step.diagramSvg).svg;
+    const svgUri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(safeSvg)}`;
+    return (
+      <figure class={`sg-frame sg-frame-${frameStyle} sg-stage-diagram`}>
+        {renderFrameChrome(frameStyle, step.title, step.metadata?.url)}
+        <div class="sg-diagram-body">
+          <img src={svgUri} alt={step.title} class="sg-diagram-img" />
+        </div>
+      </figure>
+    );
+  }
+
+  if (!step.media) {
+    return null;
+  }
+
+  const highlights = step.annotations.filter(a => a.type === 'highlight');
+  const arrows = step.annotations.filter(a => a.type === 'arrow');
+  const callouts = step.annotations.filter(a => a.type === 'callout');
+  const hotspots = step.annotations.filter(a => a.type === 'hotspot');
+  // Unbaked redactions are masked as a defensive fallback if previewing a raw source file
+  const fallbackRedactions = step.media.redactionsBaked
+    ? []
+    : step.annotations.filter(a => a.type === 'redaction');
+
+  return (
+    <figure class={`sg-frame sg-frame-${frameStyle}`}>
+      {renderFrameChrome(frameStyle, step.title, step.metadata?.url)}
+      <div
+        class="sg-media-stage"
+        style={{ aspectRatio: `${step.media.width} / ${step.media.height}` }}
+        onClick={
+          interactive && onStageBackgroundClick
+            ? () => onStageBackgroundClick()
+            : undefined
+        }
+      >
+        <img
+          src={step.media.src}
+          alt={step.media.alt}
+          width={step.media.width}
+          height={step.media.height}
+          class="sg-stage-img"
+          draggable={false}
+        />
+
+        {/* Vector annotation layer (highlights, arrows, defensive redaction mask) */}
+        <svg
+          class="sg-overlay-svg"
+          viewBox={`0 0 ${COORD_MAX} ${COORD_MAX}`}
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          <defs>
+            {(['accent', 'amber', 'green', 'red'] as const).map(c => (
+              <marker
+                key={c}
+                id={`sg-arrowhead-${step.id}-${c}`}
+                markerWidth="8"
+                markerHeight="8"
+                refX="6"
+                refY="4"
+                orient="auto"
+              >
+                <path d="M0,1 L7,4 L0,7 Z" fill={colorToken(c)} />
+              </marker>
+            ))}
+          </defs>
+
+          {fallbackRedactions.map(red => (
+            <rect
+              key={red.id}
+              x={red.x}
+              y={red.y}
+              width={red.w}
+              height={red.h}
+              rx={60}
+              fill="#181e29"
+              fill-opacity="0.98"
+            />
+          ))}
+
+          {highlights.map(hl => (
+            <rect
+              key={hl.id}
+              x={hl.x}
+              y={hl.y}
+              width={hl.w}
+              height={hl.h}
+              rx={80}
+              fill={colorToken(hl.color)}
+              fill-opacity="0.12"
+              stroke={colorToken(hl.color)}
+              stroke-width="38"
+            />
+          ))}
+
+          {arrows.map(ar => {
+            const colorKey = ar.color ?? 'accent';
+            return (
+              <line
+                key={ar.id}
+                x1={ar.x1}
+                y1={ar.y1}
+                x2={ar.x2}
+                y2={ar.y2}
+                stroke={colorToken(colorKey)}
+                stroke-width="46"
+                stroke-linecap="round"
+                marker-end={`url(#sg-arrowhead-${step.id}-${colorKey})`}
+              />
+            );
+          })}
+        </svg>
+
+        {/* Callout badges */}
+        {callouts.map(co => (
+          <div
+            key={co.id}
+            class="sg-callout-badge"
+            style={{ left: pct(co.x), top: pct(co.y) }}
+          >
+            {co.text}
+          </div>
+        ))}
+
+        {/* Hotspots: native interactive <button> in Tour Mode, numbered static badge in Guide Mode */}
+        {hotspots.map(hs => {
+          const badge = hs.stepBadge || String(stepNumber);
+          const nearTop = hs.y < 1600;
+          const nearRight = hs.x > 7400;
+          const nearLeft = hs.x < 2200;
+          const tipClass = [
+            'sg-hotspot-tip',
+            nearTop ? 'sg-tip-below' : 'sg-tip-above',
+            nearRight ? 'sg-tip-right' : nearLeft ? 'sg-tip-left' : 'sg-tip-center',
+            nudgeHotspot ? 'sg-tip-visible' : '',
+          ]
+            .filter(Boolean)
+            .join(' ');
+
+          if (interactive) {
+            return (
+              <div
+                key={hs.id}
+                class="sg-hotspot-anchor"
+                style={{ left: pct(hs.x), top: pct(hs.y) }}
+              >
+                <button
+                  type="button"
+                  class={nudgeHotspot ? 'sg-hotspot-btn sg-hotspot-nudge' : 'sg-hotspot-btn'}
+                  aria-label={
+                    hs.label
+                      ? `Step ${stepNumber}: ${hs.label}`
+                      : `Click hotspot for step ${stepNumber}: ${step.title}`
+                  }
+                  onClick={e => {
+                    e.stopPropagation();
+                    onHotspotClick?.(hs.advanceOnClick);
+                  }}
+                >
+                  <span class="sg-hotspot-ring" aria-hidden="true" />
+                  <span class="sg-hotspot-core">{badge}</span>
+                </button>
+                {hs.label ? <span class={tipClass}>{hs.label}</span> : null}
+              </div>
+            );
+          }
+
+          return (
+            <div
+              key={hs.id}
+              class="sg-hotspot-anchor"
+              style={{ left: pct(hs.x), top: pct(hs.y) }}
+              aria-hidden="true"
+            >
+              <span class="sg-hotspot-static">{badge}</span>
+              {hs.label ? <span class={`${tipClass} sg-tip-static`}>{hs.label}</span> : null}
+            </div>
+          );
+        })}
+      </div>
+    </figure>
+  );
+}

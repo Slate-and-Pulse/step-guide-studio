@@ -1,0 +1,144 @@
+import type { MediaMimeType, StepMedia } from '../core/schema.js';
+import { sanitizeSvgMarkup } from '../core/validate.js';
+import { bakeAndCompressImageDataUrl } from './redactBaker.js';
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Failed to read image file as data URL.'));
+      }
+    };
+    reader.onerror = () => reject(new Error('Error reading image file.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+export async function readImageFileAsMedia(
+  file: Blob,
+  options?: { alt?: string; maxWidth?: number; quality?: number }
+): Promise<StepMedia> {
+  const alt =
+    options?.alt?.trim() ||
+    ('name' in file && typeof (file as File).name === 'string'
+      ? (file as File).name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ')
+      : 'Captured screenshot');
+
+  if (file.type === 'image/svg+xml') {
+    const rawSvg = await file.text();
+    const safeSvg = sanitizeSvgMarkup(rawSvg).svg;
+    const dataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(safeSvg)}`;
+    return {
+      src: dataUrl,
+      mimeType: 'image/svg+xml',
+      width: 1280,
+      height: 720,
+      alt,
+    };
+  }
+
+  const rawDataUrl = await blobToDataUrl(file);
+  const compressed = await bakeAndCompressImageDataUrl(rawDataUrl, [], {
+    maxWidth: options?.maxWidth ?? 1600,
+    quality: options?.quality ?? 0.84,
+    preferredMimeType: 'image/webp',
+  });
+
+  return {
+    src: compressed.dataUrl,
+    mimeType: compressed.mimeType,
+    width: compressed.width,
+    height: compressed.height,
+    alt,
+  };
+}
+
+/**
+ * Captures a single crisp frame from a user-selected browser tab or window
+ * via getDisplayMedia and immediately stops all tracks.
+ */
+export async function captureBrowserTabFrame(options?: {
+  maxWidth?: number;
+  quality?: number;
+}): Promise<StepMedia> {
+  if (!navigator.mediaDevices?.getDisplayMedia) {
+    throw new Error('Browser screen capture (getDisplayMedia) is not supported here.');
+  }
+
+  const stream = await navigator.mediaDevices.getDisplayMedia({
+    video: true,
+    audio: false,
+  });
+
+  try {
+    const video = document.createElement('video');
+    video.srcObject = stream;
+    video.muted = true;
+    await video.play();
+
+    // Wait one animation frame so video dimensions and first frame are decoded
+    await new Promise<void>(resolve => {
+      if (video.readyState >= 2 && video.videoWidth > 0) {
+        requestAnimationFrame(() => resolve());
+      } else {
+        video.onloadeddata = () => requestAnimationFrame(() => resolve());
+      }
+    });
+
+    const naturalWidth = Math.max(1, video.videoWidth);
+    const naturalHeight = Math.max(1, video.videoHeight);
+    const maxWidth = options?.maxWidth ?? 1600;
+    const scale = naturalWidth > maxWidth ? maxWidth / naturalWidth : 1;
+    const width = Math.max(1, Math.round(naturalWidth * scale));
+    const height = Math.max(1, Math.round(naturalHeight * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Could not acquire 2D canvas context for tab capture.');
+    }
+    ctx.drawImage(video, 0, 0, width, height);
+
+    const quality = options?.quality ?? 0.84;
+    let dataUrl = canvas.toDataURL('image/webp', quality);
+    let mimeType: MediaMimeType = 'image/webp';
+    if (!dataUrl.startsWith('data:image/webp')) {
+      dataUrl = canvas.toDataURL('image/png');
+      mimeType = 'image/png';
+    }
+
+    return {
+      src: dataUrl,
+      mimeType,
+      width,
+      height,
+      alt: 'Captured browser tab',
+    };
+  } finally {
+    for (const track of stream.getTracks()) {
+      track.stop();
+    }
+  }
+}
+
+export function downloadTextOrBlob(
+  filename: string,
+  content: string | Blob,
+  mimeType: string
+): void {
+  const blob =
+    content instanceof Blob ? content : new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

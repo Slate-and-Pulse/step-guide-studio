@@ -1,0 +1,217 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import { chromium } from 'playwright';
+
+const WEB_DIR = path.resolve('dist/web');
+
+const MIME_BY_EXT = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+};
+
+function startStaticServer(rootDir) {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      const urlPath = (req.url || '/').split('?')[0];
+      const safeRel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
+      const fullPath = path.resolve(rootDir, safeRel);
+      if (!fullPath.startsWith(rootDir) || !fs.existsSync(fullPath)) {
+        res.writeHead(404);
+        res.end('Not found');
+        return;
+      }
+      const ext = path.extname(fullPath).toLowerCase();
+      res.writeHead(200, { 'Content-Type': MIME_BY_EXT[ext] || 'application/octet-stream' });
+      fs.createReadStream(fullPath).pipe(res);
+    });
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      resolve({
+        server,
+        url: `http://127.0.0.1:${addr.port}`,
+      });
+    });
+  });
+}
+
+describe('Playwright E2E - Web Editor & Exported Standalone HTML Viewer', () => {
+  let server;
+  let baseUrl;
+  let browser;
+  let tmpDir;
+  let exportedHtmlPath;
+
+  before(async () => {
+    assert.ok(fs.existsSync(path.join(WEB_DIR, 'index.html')), 'dist/web/index.html must exist');
+    const started = await startStaticServer(WEB_DIR);
+    server = started.server;
+    baseUrl = started.url;
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stepguide-e2e-'));
+    browser = await chromium.launch({ headless: true });
+  });
+
+  after(async () => {
+    if (browser) await browser.close();
+    if (server) server.close();
+    if (tmpDir && fs.existsSync(tmpDir)) {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('loads Web Editor, places annotation, polishes with Demo AI, previews tour, and exports baked single-file HTML', async () => {
+    const context = await browser.newContext({ acceptDownloads: true });
+    const page = await context.newPage();
+    const pageErrors = [];
+    page.on('pageerror', err => pageErrors.push(err.message));
+
+    await page.goto(baseUrl, { waitUntil: 'networkidle' });
+
+    // Starter demo loads with 3 steps
+    await page.waitForSelector('.sg-step-item');
+    const stepCount = await page.locator('.sg-step-item').count();
+    assert.equal(stepCount, 3);
+
+    // Select Hotspot tool via accessible toolbar and place an extra hotspot on stage
+    const hotspotTool = page.getByRole('button', { name: 'Hotspot', exact: true });
+    await hotspotTool.click();
+    assert.equal(await hotspotTool.getAttribute('aria-pressed'), 'true');
+
+    const beforeHotspots = await page.locator('.sg-hotspot-btn').count();
+    const stageBox = await page.locator('.sg-media-stage').boundingBox();
+    assert.ok(stageBox);
+    await page.mouse.click(stageBox.x + stageBox.width * 0.5, stageBox.y + stageBox.height * 0.5);
+    const afterHotspots = await page.locator('.sg-hotspot-btn').count();
+    assert.equal(afterHotspots, beforeHotspots + 1);
+
+    // Undo removes the newly added hotspot cleanly
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    assert.equal(await page.locator('.sg-hotspot-btn').count(), beforeHotspots);
+
+    // 1-click AI Polish works offline in Demo mode
+    const aiPolishBtn = page.getByRole('button', { name: 'AI Polish', exact: true });
+    await aiPolishBtn.click();
+
+    // Switch to Preview mode and verify interactive preview works
+    await page.getByRole('button', { name: 'Preview', exact: true }).click();
+    await page.waitForSelector('.sg-tour-card');
+    assert.ok((await page.locator('.sg-progress-text').textContent()).includes('Step 1 of 3'));
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+
+    // Open native Export <dialog> and download single-file Interactive HTML
+    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    const downloadPromise = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Export Single-File Interactive HTML' }).click();
+    const download = await downloadPromise;
+
+    exportedHtmlPath = path.join(tmpDir, download.suggestedFilename());
+    await download.saveAs(exportedHtmlPath);
+    assert.ok(fs.existsSync(exportedHtmlPath), 'Exported HTML file must be saved');
+
+    // Inspect exported HTML source for strict privacy & security invariants
+    const exportedHtml = fs.readFileSync(exportedHtmlPath, 'utf8');
+    assert.ok(exportedHtml.includes('Content-Security-Policy'));
+    assert.ok(!exportedHtml.includes('"type":"redaction"'), 'Exported HTML must strip redaction rects');
+    assert.ok(
+      !exportedHtml.includes('ACME-9941-K8Q2-77PL-SECRET'),
+      'Unbaked secret recovery key must not appear in exported HTML source'
+    );
+    assert.ok(
+      !exportedHtml.includes('admin@acme-corp.internal'),
+      'Unbaked admin email must not appear in exported HTML source'
+    );
+
+    assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join('; ')}`);
+    await context.close();
+  });
+
+  it('opens exported standalone .html completely offline (0 outbound requests), verifies baked pixels, and completes interactive click-through tour', async () => {
+    assert.ok(exportedHtmlPath && fs.existsSync(exportedHtmlPath));
+
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    const pageErrors = [];
+    const externalRequests = [];
+
+    page.on('pageerror', err => pageErrors.push(err.message));
+    await page.route('**/*', route => {
+      const url = route.request().url();
+      if (!url.startsWith('file://') && !url.startsWith('data:')) {
+        externalRequests.push(url);
+        return route.abort();
+      }
+      return route.continue();
+    });
+
+    await page.goto(`file://${exportedHtmlPath}`, { waitUntil: 'load' });
+    await page.waitForSelector('.sg-tour-card');
+
+    // Step 1: verify baked image is raster (WebP/PNG), not raw unbaked SVG, and click pulsing hotspot
+    const step1ImgSrc = await page.locator('.sg-stage-img').getAttribute('src');
+    assert.ok(
+      step1ImgSrc?.startsWith('data:image/webp') || step1ImgSrc?.startsWith('data:image/png'),
+      `Expected baked raster WebP/PNG image, got ${step1ImgSrc?.slice(0, 40)}`
+    );
+
+    await page.locator('.sg-hotspot-btn').first().click();
+    assert.ok((await page.locator('.sg-progress-text').textContent()).includes('Step 2 of 3'));
+
+    // Step 2: verify the solid-redacted recovery key box region has uniform solid pixels (0 contrast variance)
+    const redactionVariance = await page.evaluate(async () => {
+      const img = document.querySelector('.sg-stage-img');
+      if (!img) return -1;
+      await img.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0);
+      // Sample interior of Step 2 solid redaction rect (x: 27.2%..63.1%, y: 49.4%..55.5%)
+      const sx = Math.round(canvas.width * 0.32);
+      const sy = Math.round(canvas.height * 0.515);
+      const sw = Math.round(canvas.width * 0.25);
+      const sh = Math.round(canvas.height * 0.025);
+      const data = ctx.getImageData(sx, sy, sw, sh).data;
+      let minR = 255;
+      let maxR = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] < minR) minR = data[i];
+        if (data[i] > maxR) maxR = data[i];
+      }
+      return maxR - minR;
+    });
+    assert.ok(
+      redactionVariance >= 0 && redactionVariance <= 8,
+      `Expected uniform baked solid redaction pixels (spread <= 8), got ${redactionVariance}`
+    );
+
+    // Click Step 2 hotspot -> advances to Step 3 (Note checklist step)
+    await page.locator('.sg-hotspot-btn').first().click();
+    assert.ok((await page.locator('.sg-progress-text').textContent()).includes('Step 3 of 3'));
+
+    // Click Finish -> Completion screen
+    await page.getByRole('button', { name: 'Finish', exact: true }).click();
+    await page.waitForSelector('.sg-complete-card');
+    assert.ok((await page.locator('.sg-complete-card h2').textContent()).includes('Walkthrough Complete'));
+
+    // Switch to Scrollable Guide Mode -> verify all 3 steps render in ordered list
+    await page.getByRole('button', { name: 'View Scrollable Guide' }).click();
+    assert.equal(await page.locator('.sg-guide-step-card').count(), 3);
+
+    // Verify 0 outbound network requests and 0 errors
+    assert.deepEqual(externalRequests, [], `Exported HTML made external requests: ${externalRequests.join(', ')}`);
+    assert.deepEqual(pageErrors, [], `Exported HTML had page errors: ${pageErrors.join('; ')}`);
+
+    await context.close();
+  });
+});

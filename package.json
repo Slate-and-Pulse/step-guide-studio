@@ -1,0 +1,29 @@
+{
+  "name": "step-guide-studio",
+  "version": "0.1.0",
+  "description": "Local-first, offline step-by-step guide and single-file interactive HTML walkthrough studio bridging humans and AI agents.",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "stepguide": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "node esbuild.config.mjs",
+    "build:web": "node esbuild.config.mjs --web-only",
+    "watch": "node esbuild.config.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "test:unit": "node --test dist/test/unit.test.js",
+    "test:e2e": "node --test test/e2e.test.mjs",
+    "test": "npm run build && npm run typecheck && npm run test:unit",
+    "test:all": "npm test && npm run test:e2e"
+  },
+  "dependencies": {
+    "preact": "^10.25.4"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "esbuild": "^0.24.2",
+    "playwright": "^1.51.1",
+    "typescript": "^5.7.3"
+  }
+}
