@@ -4,6 +4,13 @@
   flex-direction: column;
   background: var(--sg-bg);
   color: var(--sg-text);
+  scrollbar-color: color-mix(in srgb, var(--sg-text-muted) 42%, transparent) transparent;
+  scrollbar-width: thin;
+}
+
+.sg-app-shell * {
+  scrollbar-color: color-mix(in srgb, var(--sg-text-muted) 42%, transparent) transparent;
+  scrollbar-width: thin;
 }
 
 .sg-app-dragover {
@@ -28,8 +35,8 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px 16px;
-  padding: 10px 16px;
+  gap: 8px 14px;
+  padding: 7px 14px;
   background: var(--sg-surface);
   border-bottom: 1px solid var(--sg-border);
 }

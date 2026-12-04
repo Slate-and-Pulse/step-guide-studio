@@ -888,6 +888,18 @@ export function EditorApp({
     setBusyKind('export');
     setBusyMessage('Baking redactions, compressing WebP images, and building offline HTML...');
     try {
+      const bakedGuide = await prepareBakedGuideForExport(guideRef.current, {
+        maxWidth: exportMaxWidth,
+        quality: 0.82,
+      });
+
+      if (host?.exportHtml) {
+        await host.exportHtml(bakedGuide, exportDefaultMode);
+        setStatusMessage('Sent baked guide to host for Interactive HTML export.');
+        exportDialogRef.current?.close();
+        return;
+      }
+
       const [viewerJsRes, viewerCssRes] = await Promise.all([
         fetch('./viewer.js'),
         fetch('./viewer.css'),
@@ -899,11 +911,6 @@ export function EditorApp({
         viewerJsRes.text(),
         viewerCssRes.text(),
       ]);
-
-      const bakedGuide = await prepareBakedGuideForExport(guideRef.current, {
-        maxWidth: exportMaxWidth,
-        quality: 0.82,
-      });
 
       const html = exportGuideToInteractiveHtml(bakedGuide, {
         viewerJs,
@@ -935,6 +942,12 @@ export function EditorApp({
         maxWidth: exportMaxWidth,
         quality: 0.82,
       });
+      if (host?.exportMarkdown) {
+        await host.exportMarkdown(bakedGuide, true);
+        setStatusMessage('Sent baked guide to host for Markdown export.');
+        exportDialogRef.current?.close();
+        return;
+      }
       const { markdown } = exportGuideToMarkdown(bakedGuide, { assetMode: 'inline' });
       const filename = `${slugifyId(guideRef.current.title, 'step-guide')}.md`;
       downloadTextOrBlob(filename, markdown, 'text/markdown;charset=utf-8');
@@ -1155,9 +1168,22 @@ export function EditorApp({
     );
   }
 
+  const activeTheme = GUIDE_THEMES[guide.theme] ?? GUIDE_THEMES['paper-light'];
+  const scopedThemeStyle: JSX.CSSProperties = {
+    ...(isVsCodeHost
+      ? getThemeCssVars(guide.theme, guide.brand?.accentColor)
+      : {}),
+    colorScheme: activeTheme.colorScheme,
+  } as unknown as JSX.CSSProperties;
+
+  const canShowLibrary =
+    caps.canOpenFiles || caps.canUseLibrary || caps.canUseRemoteUrl;
+
   return (
     <div
       class={isDragOverWindow ? 'sg-app-shell sg-app-dragover' : 'sg-app-shell'}
+      data-sg-theme={guide.theme}
+      style={scopedThemeStyle}
       onDragOver={e => {
         if (e.dataTransfer?.types.includes('Files')) {
           e.preventDefault();
@@ -1289,40 +1315,27 @@ export function EditorApp({
             ))}
           </select>
 
-          <select
-            class="sg-select sg-select-compact"
-            aria-label="Screenshot frame style"
-            value={guide.frameStyle}
-            onChange={e => {
-              const frameStyle = (e.currentTarget as HTMLSelectElement).value as FrameStyle;
-              commitGuide(prev => ({ ...prev, frameStyle }));
-            }}
-          >
-            <option value="browser">Browser Frame</option>
-            <option value="window">Window Frame</option>
-            <option value="minimal">Minimal Border</option>
-            <option value="none">No Frame</option>
-          </select>
-
           <button
             type="button"
             class="sg-btn sg-btn-ghost"
             onClick={() => aiDialogRef.current?.showModal()}
           >
-            AI: {getProviderMeta(aiConfig.provider).shortLabel}
+            AI Assist
           </button>
 
-          <button
-            type="button"
-            class="sg-btn sg-btn-ghost"
-            onClick={() => {
-              setDialogError(null);
-              void refreshSavedGuides();
-              libraryDialogRef.current?.showModal();
-            }}
-          >
-            Demos / Open
-          </button>
+          {canShowLibrary ? (
+            <button
+              type="button"
+              class="sg-btn sg-btn-ghost"
+              onClick={() => {
+                setDialogError(null);
+                void refreshSavedGuides();
+                libraryDialogRef.current?.showModal();
+              }}
+            >
+              Demos / Open
+            </button>
+          ) : null}
 
           <button
             type="button"
@@ -1342,7 +1355,12 @@ export function EditorApp({
 
       {workspaceMode === 'preview' ? (
         <div class="sg-preview-pane">
-          <ViewerApp guide={guide} standalone={false} />
+          <ViewerApp
+            guide={guide}
+            standalone={false}
+            canPrint={caps.canPrint}
+            onCopyText={host?.copyText}
+          />
         </div>
       ) : (
         <>
@@ -1354,51 +1372,45 @@ export function EditorApp({
             class="sg-editor-toolbar"
             {...({ focusgroup: 'toolbar wrap' } as Record<string, string>)}
           >
-            <div role="group" aria-label="Annotation tools" class="sg-toolbar-group">
-              {TOOL_LIST.map(tool => {
-                const toolDisabled = tool.id !== 'select' && !isImageStep;
-                return (
-                  <button
-                    key={tool.id}
-                    type="button"
-                    class="sg-tool-btn"
-                    disabled={toolDisabled}
-                    aria-pressed={effectiveTool === tool.id}
-                    title={
-                      toolDisabled
-                        ? `${tool.label} is only available on screenshot steps`
-                        : tool.hint
-                    }
-                    onClick={() => setActiveTool(tool.id)}
-                  >
-                    {tool.label}
-                  </button>
-                );
-              })}
-            </div>
+            {isImageStep ? (
+              <>
+                <div role="group" aria-label="Annotation tools" class="sg-toolbar-group">
+                  {TOOL_LIST.map(tool => (
+                    <button
+                      key={tool.id}
+                      type="button"
+                      class="sg-tool-btn"
+                      aria-pressed={effectiveTool === tool.id}
+                      title={tool.hint}
+                      onClick={() => setActiveTool(tool.id)}
+                    >
+                      {tool.label}
+                    </button>
+                  ))}
+                </div>
 
-            <span role="separator" aria-orientation="vertical" class="sg-toolbar-sep" />
+                {colorToolsEnabled ? (
+                  <>
+                    <span role="separator" aria-orientation="vertical" class="sg-toolbar-sep" />
+                    <div role="group" aria-label="Highlight color" class="sg-toolbar-group">
+                      {(['accent', 'amber', 'green', 'red'] as const).map(color => (
+                        <button
+                          key={color}
+                          type="button"
+                          class={`sg-swatch-btn sg-swatch-${color}`}
+                          aria-label={`Color ${color}`}
+                          aria-pressed={activeColor === color}
+                          title={`Color: ${color}`}
+                          onClick={() => setActiveColor(color)}
+                        />
+                      ))}
+                    </div>
+                  </>
+                ) : null}
 
-            <div role="group" aria-label="Highlight color" class="sg-toolbar-group">
-              {(['accent', 'amber', 'green', 'red'] as const).map(color => (
-                <button
-                  key={color}
-                  type="button"
-                  class={`sg-swatch-btn sg-swatch-${color}`}
-                  disabled={!colorToolsEnabled}
-                  aria-label={`Color ${color}`}
-                  aria-pressed={activeColor === color}
-                  title={
-                    colorToolsEnabled
-                      ? `Color: ${color}`
-                      : 'Select Highlight or Arrow tool to pick color'
-                  }
-                  onClick={() => setActiveColor(color)}
-                />
-              ))}
-            </div>
-
-            <span role="separator" aria-orientation="vertical" class="sg-toolbar-sep" />
+                <span role="separator" aria-orientation="vertical" class="sg-toolbar-sep" />
+              </>
+            ) : null}
 
             <div role="group" aria-label="Capture media" class="sg-toolbar-group">
               <button
@@ -1409,14 +1421,16 @@ export function EditorApp({
               >
                 + Image
               </button>
-              <button
-                type="button"
-                class="sg-tool-btn"
-                title="Capture a browser tab or window frame"
-                onClick={() => void handleCaptureTab()}
-              >
-                Capture Tab
-              </button>
+              {caps.canCaptureTab ? (
+                <button
+                  type="button"
+                  class="sg-tool-btn"
+                  title="Capture a browser tab or window frame"
+                  onClick={() => void handleCaptureTab()}
+                >
+                  Capture Tab
+                </button>
+              ) : null}
             </div>
 
             <span role="separator" aria-orientation="vertical" class="sg-toolbar-sep" />
@@ -1446,7 +1460,12 @@ export function EditorApp({
               </button>
             </div>
 
-            <span class="sg-status-pill">{busyMessage || statusMessage}</span>
+            <span class="sg-status-pill">
+              {busyMessage ||
+                (!isImageStep && selectedStep
+                  ? 'Edit step content on the right, or paste a screenshot (Ctrl+V) to add a visual step.'
+                  : statusMessage)}
+            </span>
           </div>
 
           <div class="sg-editor-grid sg-editor-body">
@@ -1486,26 +1505,45 @@ export function EditorApp({
               ) : (
                 <div class="sg-stage-card-wrap">
                   <div class="sg-dropzone-empty">
-                    <h2>Start your first step</h2>
+                    <h2>Build your walkthrough</h2>
                     <p>
-                      Press <kbd>Ctrl+V</kbd> / <kbd>Cmd+V</kbd> to paste a screenshot, drag and drop images here, or create a step below.
+                      Paste a screenshot (<kbd>Ctrl+V</kbd> / <kbd>Cmd+V</kbd>), drop an image here, or start with a step below.
                     </p>
                     <div class="sg-dropzone-actions">
                       <button
                         type="button"
                         class="sg-btn sg-btn-primary"
-                        onClick={() => handleAddStep('image')}
+                        onClick={() => imageInputRef.current?.click()}
                       >
-                        + Screen
+                        Choose Screenshot
                       </button>
                       <button
                         type="button"
                         class="sg-btn"
-                        onClick={() => imageInputRef.current?.click()}
+                        onClick={() => handleAddStep('note')}
                       >
-                        Choose Image
+                        + Note
+                      </button>
+                      <button
+                        type="button"
+                        class="sg-btn"
+                        onClick={() => handleAddStep('code')}
+                      >
+                        + Code
+                      </button>
+                      <button
+                        type="button"
+                        class="sg-btn"
+                        onClick={() => handleAddStep('diagram')}
+                      >
+                        + Diagram
                       </button>
                     </div>
+                    <p class="sg-muted-hint" style={{ marginTop: '12px' }}>
+                      {isVsCodeHost
+                        ? 'Tip: You can also ask your AI agent in chat to populate this guide using #stepguideEdit.'
+                        : 'Tip: You can also click AI Assist in the top bar to draft steps from an outline.'}
+                    </p>
                   </div>
                 </div>
               )}
@@ -1766,13 +1804,19 @@ export function EditorApp({
             >
               Export Markdown (.md)
             </button>
-            <button
-              type="button"
-              class="sg-btn sg-btn-ghost"
-              onClick={handleSaveStepGuideFile}
-            >
-              Save Project (.stepguide JSON)
-            </button>
+            {!caps.managesDocumentSync ? (
+              <button
+                type="button"
+                class="sg-btn sg-btn-ghost"
+                onClick={handleSaveStepGuideFile}
+              >
+                Save Project (.stepguide JSON)
+              </button>
+            ) : (
+              <p class="sg-muted-hint">
+                Changes sync directly to the open .stepguide file in VS Code.
+              </p>
+            )}
           </div>
         </div>
       </dialog>

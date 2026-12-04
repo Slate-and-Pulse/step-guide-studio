@@ -8,6 +8,7 @@ node_modules/**
 .vscode/**
 *.map
 **/*.map
+*.vsix
 .mise.toml
 tsconfig.json
 esbuild.config.mjs

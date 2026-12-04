@@ -2,6 +2,7 @@ import type { JSX } from 'preact';
 import type {
   AnnotationColor,
   CalloutTone,
+  FrameStyle,
   RedactionMode,
   StepAnnotation,
   StepGuideV1,
@@ -169,6 +170,23 @@ export function InspectorPanel({
           </select>
         </label>
 
+        <label class="sg-field">
+          <span class="sg-field-label">Screenshot frame style</span>
+          <select
+            class="sg-select sg-input-full"
+            value={guide.frameStyle}
+            onChange={e => {
+              const frameStyle = (e.currentTarget as HTMLSelectElement).value as FrameStyle;
+              onUpdateGuide(prev => ({ ...prev, frameStyle }));
+            }}
+          >
+            <option value="browser">Browser Frame</option>
+            <option value="window">Window Frame</option>
+            <option value="minimal">Minimal Border</option>
+            <option value="none">No Frame</option>
+          </select>
+        </label>
+
         <div class="sg-field">
           <span class="sg-field-label">Brand accent color</span>
           <div class="sg-inline-row">
@@ -325,49 +343,53 @@ export function InspectorPanel({
           />
         </label>
 
-        <div class="sg-field">
-          <span class="sg-field-label">Callout banner</span>
-          <div class="sg-inline-row">
-            <select
-              class="sg-select"
-              aria-label="Callout tone"
-              value={step.callout?.tone ?? 'none'}
-              onChange={e => {
-                const val = (e.currentTarget as HTMLSelectElement).value;
-                if (val === 'none') {
-                  onUpdateStep(prev => ({ ...prev, callout: undefined }));
-                } else {
-                  onUpdateStep(prev => ({
-                    ...prev,
-                    callout: {
-                      tone: val as CalloutTone,
-                      text: prev.callout?.text || 'Important detail for this step.',
-                    },
-                  }));
-                }
-              }}
-            >
-              <option value="none">None</option>
-              <option value="info">Info</option>
-              <option value="tip">Tip</option>
-              <option value="warning">Warning</option>
-            </select>
+        <details class="sg-details" open={Boolean(step.callout)}>
+          <summary class="sg-details-summary">
+            Callout banner {step.callout ? `(${step.callout.tone})` : ''}
+          </summary>
+          <div class="sg-details-body">
+            <div class="sg-inline-row">
+              <select
+                class="sg-select sg-input-full"
+                aria-label="Callout tone"
+                value={step.callout?.tone ?? 'none'}
+                onChange={e => {
+                  const val = (e.currentTarget as HTMLSelectElement).value;
+                  if (val === 'none') {
+                    onUpdateStep(prev => ({ ...prev, callout: undefined }));
+                  } else {
+                    onUpdateStep(prev => ({
+                      ...prev,
+                      callout: {
+                        tone: val as CalloutTone,
+                        text: prev.callout?.text || 'Important detail for this step.',
+                      },
+                    }));
+                  }
+                }}
+              >
+                <option value="none">None</option>
+                <option value="info">Info</option>
+                <option value="tip">Tip</option>
+                <option value="warning">Warning</option>
+              </select>
+            </div>
+            {step.callout ? (
+              <input
+                type="text"
+                class="sg-input"
+                aria-label="Callout text"
+                value={step.callout.text}
+                onInput={e => {
+                  const text = (e.currentTarget as HTMLInputElement).value;
+                  updateStepTyping(prev =>
+                    prev.callout ? { ...prev, callout: { ...prev.callout, text } } : prev
+                  );
+                }}
+              />
+            ) : null}
           </div>
-          {step.callout ? (
-            <input
-              type="text"
-              class="sg-input"
-              aria-label="Callout text"
-              value={step.callout.text}
-              onInput={e => {
-                const text = (e.currentTarget as HTMLInputElement).value;
-                updateStepTyping(prev =>
-                  prev.callout ? { ...prev, callout: { ...prev.callout, text } } : prev
-                );
-              }}
-            />
-          ) : null}
-        </div>
+        </details>
       </div>
 
       {step.kind === 'image' && step.media ? (

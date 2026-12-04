@@ -4,6 +4,11 @@
   "version": "0.1.0",
   "description": "Local-first, offline step-by-step guide and single-file interactive HTML walkthrough studio bridging humans and AI agents.",
   "publisher": "micstn",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/micstn/step-guide-studio.git"
+  },
+  "homepage": "https://github.com/micstn/step-guide-studio#readme",
   "private": true,
   "type": "module",
   "main": "./dist/extension.cjs",

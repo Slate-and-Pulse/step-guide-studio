@@ -56,6 +56,18 @@ body {
   flex-direction: column;
   background: var(--sg-bg);
   color: var(--sg-text);
+  scrollbar-color: color-mix(in srgb, var(--sg-text-muted) 42%, transparent) transparent;
+  scrollbar-width: thin;
+}
+
+.sg-viewer-shell * {
+  scrollbar-color: color-mix(in srgb, var(--sg-text-muted) 42%, transparent) transparent;
+  scrollbar-width: thin;
+}
+
+.sg-viewer-embedded {
+  min-height: 100%;
+  --sg-tour-stage-max-h: calc(100dvh - 280px);
 }
 
 .sg-topbar {
@@ -66,38 +78,66 @@ body {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px 20px;
-  padding: 14px 24px;
+  gap: 8px 16px;
+  padding: 8px 18px;
   background: color-mix(in srgb, var(--sg-surface) 92%, transparent);
   backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--sg-border);
 }
 
+.sg-topbar-compact {
+  padding: 6px 16px;
+  background: var(--sg-surface);
+  backdrop-filter: none;
+}
+
+.sg-topbar-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  font-size: 0.8rem;
+  color: var(--sg-text-muted);
+}
+
+.sg-topbar-count {
+  font-weight: 700;
+  color: var(--sg-text);
+  white-space: nowrap;
+}
+
+.sg-topbar-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .sg-title-group {
   min-width: 0;
-  flex: 1 1 260px;
+  flex: 1 1 220px;
 }
 
 .sg-guide-title {
   margin: 0;
-  font-size: clamp(1.25rem, 2.2vw, 1.55rem);
+  font-size: clamp(1.1rem, 1.8vw, 1.35rem);
   font-weight: 700;
   letter-spacing: -0.015em;
+  line-height: 1.2;
 }
 
 .sg-guide-subtitle {
-  margin: 2px 0 0;
-  font-size: 0.9rem;
+  margin: 1px 0 0;
+  font-size: 0.84rem;
   color: var(--sg-text-muted);
 }
 
 .sg-guide-meta {
-  margin: 4px 0 0;
+  margin: 2px 0 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 12px;
-  font-size: 0.78rem;
+  gap: 4px 10px;
+  font-size: 0.74rem;
   color: var(--sg-text-muted);
 }
 
@@ -173,19 +213,19 @@ body {
 .sg-main {
   width: min(1080px, 100%);
   margin: 0 auto;
-  padding: 24px 20px 44px;
+  padding: 14px 18px 28px;
   flex: 1 0 auto;
 }
 
 .sg-progress-row {
   display: flex;
   align-items: center;
-  gap: 14px;
-  margin-bottom: 16px;
+  gap: 12px;
+  margin-bottom: 10px;
 }
 
 .sg-progress-text {
-  font-size: 0.85rem;
+  font-size: 0.82rem;
   font-weight: 600;
   color: var(--sg-text-muted);
   white-space: nowrap;
@@ -193,12 +233,12 @@ body {
 
 .sg-progress-bar {
   flex: 1;
-  height: 8px;
+  height: 6px;
   accent-color: var(--sg-accent);
 }
 
 .sg-tour-card {
-  scroll-margin-top: 84px;
+  scroll-margin-top: 64px;
 }
 
 .sg-tour-card,
@@ -207,9 +247,32 @@ body {
 .sg-empty-state {
   background: var(--sg-surface);
   border: 1px solid var(--sg-border);
-  border-radius: 16px;
-  padding: 22px;
+  border-radius: 14px;
+  padding: 16px 18px;
   box-shadow: var(--sg-shadow);
+}
+
+.sg-tour-card .sg-frame {
+  width: fit-content;
+  max-width: 100%;
+  margin: 10px auto 0;
+}
+
+.sg-tour-card .sg-media-stage {
+  max-height: var(--sg-tour-stage-max-h, calc(100dvh - 260px));
+  max-width: 100%;
+  width: auto;
+  margin: 0 auto;
+}
+
+.sg-tour-card .sg-stage-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.sg-tour-card .sg-diagram-img {
+  max-height: var(--sg-tour-stage-max-h, calc(100dvh - 260px));
 }
 
 .sg-step-head {

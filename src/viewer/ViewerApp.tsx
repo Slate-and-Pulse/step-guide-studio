@@ -232,7 +232,14 @@ export function ViewerApp({
     window.setTimeout(() => window.print(), 80);
   };
 
+  const activeTheme = GUIDE_THEMES[themeId] ?? GUIDE_THEMES['paper-light'];
   const themeVars = getThemeCssVars(themeId, guide.brand?.accentColor);
+  const shellStyle: JSX.CSSProperties = standalone
+    ? ({ colorScheme: activeTheme.colorScheme } as unknown as JSX.CSSProperties)
+    : ({
+        ...themeVars,
+        colorScheme: activeTheme.colorScheme,
+      } as unknown as JSX.CSSProperties);
   const progressValue = completed
     ? totalSteps
     : totalSteps > 0
@@ -241,9 +248,9 @@ export function ViewerApp({
 
   return (
     <div
-      class="sg-viewer-shell"
+      class={standalone ? 'sg-viewer-shell' : 'sg-viewer-shell sg-viewer-embedded'}
       data-sg-theme={themeId}
-      style={standalone ? undefined : (themeVars as unknown as JSX.CSSProperties)}
+      style={shellStyle}
     >
       <a href="#sg-main-content" class="sg-skip-link visually-hidden">
         Skip to walkthrough content
@@ -253,17 +260,28 @@ export function ViewerApp({
         {liveMessage}
       </div>
 
-      <header class="sg-topbar">
-        <div class="sg-title-group">
-          <h1 class="sg-guide-title">{guide.title}</h1>
-          {guide.subtitle ? <p class="sg-guide-subtitle">{guide.subtitle}</p> : null}
-          <div class="sg-guide-meta">
-            {guide.author ? <span>By {guide.author}</span> : null}
-            <span>
+      <header class={standalone ? 'sg-topbar' : 'sg-topbar sg-topbar-compact'}>
+        {standalone ? (
+          <div class="sg-title-group">
+            <h1 class="sg-guide-title">{guide.title}</h1>
+            {guide.subtitle ? <p class="sg-guide-subtitle">{guide.subtitle}</p> : null}
+            <div class="sg-guide-meta">
+              {guide.author ? <span>By {guide.author}</span> : null}
+              <span>
+                {totalSteps} {totalSteps === 1 ? 'step' : 'steps'}
+              </span>
+            </div>
+          </div>
+        ) : (
+          <div class="sg-topbar-summary">
+            <span class="sg-topbar-count">
               {totalSteps} {totalSteps === 1 ? 'step' : 'steps'}
             </span>
+            {guide.subtitle ? (
+              <span class="sg-topbar-sub">{guide.subtitle}</span>
+            ) : null}
           </div>
-        </div>
+        )}
 
         <nav class="sg-controls" aria-label="Walkthrough view and theme controls">
           <div class="sg-segmented" role="group" aria-label="View mode">
@@ -285,22 +303,24 @@ export function ViewerApp({
             </button>
           </div>
 
-          <label class="sg-theme-select-wrap">
-            <span class="visually-hidden">Theme</span>
-            <select
-              class="sg-select"
-              value={themeId}
-              onChange={e =>
-                setThemeId((e.currentTarget as HTMLSelectElement).value as GuideThemeId)
-              }
-            >
-              {THEME_LIST.map(t => (
-                <option key={t.id} value={t.id}>
-                  {t.label}
-                </option>
-              ))}
-            </select>
-          </label>
+          {standalone ? (
+            <label class="sg-theme-select-wrap">
+              <span class="visually-hidden">Theme</span>
+              <select
+                class="sg-select"
+                value={themeId}
+                onChange={e =>
+                  setThemeId((e.currentTarget as HTMLSelectElement).value as GuideThemeId)
+                }
+              >
+                {THEME_LIST.map(t => (
+                  <option key={t.id} value={t.id}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
 
           {canPrint ? (
             <button type="button" class="sg-btn sg-btn-ghost" onClick={handlePrint}>
