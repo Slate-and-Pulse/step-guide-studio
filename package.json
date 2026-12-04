@@ -98,7 +98,7 @@
         "toolReferenceName": "stepguideCreate",
         "canBeReferencedInPrompt": true,
         "displayName": "Create Step Guide",
-        "modelDescription": "Create a new deterministic .stepguide file in the workspace with guide metadata and optional initial steps.",
+        "modelDescription": "Create a new deterministic .stepguide file in one pass with screenshots (actual PNG/WebP/JPEG/SVG dimensions auto-detected), annotations (using normalized integer permille coordinates 0..10000 where 0=left/top, 5000=center, 10000=right/bottom), notes, code blocks, SVG diagrams, and clickable workspace fileRef links. Pass openInEditor: true to open immediately in Preview mode.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -172,7 +172,26 @@
                   },
                   "imagePath": {
                     "type": "string",
-                    "description": "Optional path to an image asset for image steps."
+                    "description": "Guide-relative or workspace-relative path to a PNG/WebP/JPEG/SVG image. Actual pixel dimensions are auto-detected and preserved."
+                  },
+                  "annotations": {
+                    "type": "array",
+                    "description": "Visual overlays using integer permille coordinates 0..10000 (0=left/top edge, 5000=center, 10000=right/bottom edge; scales across any screenshot resolution). Examples: hotspot={\"type\":\"hotspot\",\"x\":5000,\"y\":4200,\"label\":\"Click Install\",\"advanceOnClick\":true}; highlight={\"type\":\"highlight\",\"x\":2000,\"y\":3000,\"w\":2400,\"h\":800,\"color\":\"amber\"}; arrow={\"type\":\"arrow\",\"x1\":2000,\"y1\":2000,\"x2\":4800,\"y2\":4100,\"color\":\"accent\"}; callout={\"type\":\"callout\",\"x\":6200,\"y\":2800,\"text\":\"Restart VS Code\"}; redaction={\"type\":\"redaction\",\"x\":1500,\"y\":6000,\"w\":3000,\"h\":500,\"mode\":\"pixelate\",\"strength\":6}; zoomLoupe={\"type\":\"zoomLoupe\",\"x\":4000,\"y\":3500,\"w\":1800,\"h\":1200,\"zoomFactor\":2}.",
+                    "items": {
+                      "type": "object"
+                    }
+                  },
+                  "callout": {
+                    "type": "object",
+                    "description": "Optional banner callout: {\"tone\":\"info|tip|warning\",\"text\":\"...\"}."
+                  },
+                  "codeBlock": {
+                    "type": "object",
+                    "description": "Optional code snippet: {\"language\":\"bash\",\"code\":\"npm test\",\"caption\":\"...\"}."
+                  },
+                  "diagramSvg": {
+                    "type": "string",
+                    "description": "Optional inline SVG markup for diagram steps."
                   },
                   "fileRef": {
                     "type": "object",
@@ -221,7 +240,7 @@
         "toolReferenceName": "stepguideEdit",
         "canBeReferencedInPrompt": true,
         "displayName": "Edit Step Guide",
-        "modelDescription": "Apply structured edit operations (updateMeta, addStep, updateStep, deleteStep, reorderSteps, addAnnotation, deleteAnnotation) to an existing .stepguide file and validate the result.",
+        "modelDescription": "Apply structured edit operations (updateMeta, addStep, updateStep, deleteStep, reorderSteps, addAnnotation, deleteAnnotation) to an existing .stepguide file and validate the result. Passing imagePath in updateStep replaces a step's screenshot (auto-detecting actual pixel dimensions) while preserving all existing 0..10000 normalized annotations.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -326,20 +345,22 @@
                   },
                   "imagePath": {
                     "type": "string",
-                    "description": "Optional image asset path to attach or replace on a step."
+                    "description": "Guide-relative or workspace-relative PNG/WebP/JPEG/SVG path. In updateStep, replaces the screenshot and refreshes actual pixel dimensions while keeping all existing 0..10000 annotations aligned."
                   },
                   "fileRef": {
                     "type": "object",
-                    "description": "Optional workspace code link (path, startLine, endLine, symbol)."
+                    "description": "Optional workspace code link: {\"path\":\"src/app.ts\",\"startLine\":10,\"endLine\":25,\"symbol\":\"init\"}."
                   },
                   "annotations": {
                     "type": "array",
+                    "description": "Full replacement list of annotations using integer permille coordinates 0..10000 (0=left/top, 5000=center, 10000=right/bottom).",
                     "items": {
                       "type": "object"
                     }
                   },
                   "annotation": {
-                    "type": "object"
+                    "type": "object",
+                    "description": "Single annotation for addAnnotation using integer permille coordinates 0..10000 (0=left/top, 5000=center, 10000=right/bottom). Examples: hotspot={\"type\":\"hotspot\",\"x\":5000,\"y\":4200,\"label\":\"Click Install\",\"advanceOnClick\":true}; highlight={\"type\":\"highlight\",\"x\":2000,\"y\":3000,\"w\":2400,\"h\":800,\"color\":\"amber\"}; arrow={\"type\":\"arrow\",\"x1\":2000,\"y1\":2000,\"x2\":4800,\"y2\":4100,\"color\":\"accent\"}; callout={\"type\":\"callout\",\"x\":6200,\"y\":2800,\"text\":\"Note text\"}; redaction={\"type\":\"redaction\",\"x\":1500,\"y\":6000,\"w\":3000,\"h\":500,\"mode\":\"pixelate\",\"strength\":6}; zoomLoupe={\"type\":\"zoomLoupe\",\"x\":4000,\"y\":3500,\"w\":1800,\"h\":1200,\"zoomFactor\":2}."
                   }
                 },
                 "required": [

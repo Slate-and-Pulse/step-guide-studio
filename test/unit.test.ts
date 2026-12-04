@@ -1254,4 +1254,86 @@ describe('Phase 3: StepFileRef, pure-Node PNG redaction baking, and stdio MCP se
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('resolves workspace-relative imagePath dimensions, creates 1-pass annotations, and replaces screenshots without losing annotations', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stepguide-1pass-'));
+    try {
+      const shotsDir = path.join(tmpDir, 'shots');
+      fs.mkdirSync(shotsDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(shotsDir, 'wide.png'),
+        encodeRgbaToPng(new Uint8ClampedArray(160 * 90 * 4).fill(200), 160, 90)
+      );
+      fs.writeFileSync(
+        path.join(shotsDir, 'tall.png'),
+        encodeRgbaToPng(new Uint8ClampedArray(80 * 120 * 4).fill(120), 80, 120)
+      );
+
+      // 1. Nested guide passes workspace-relative imagePath + inline annotations in one call
+      const createResp = handleMcpRequest(
+        {
+          jsonrpc: '2.0',
+          id: 10,
+          method: 'tools/call',
+          params: {
+            name: 'stepguide_create',
+            arguments: {
+              filePath: 'docs/install.stepguide',
+              title: 'Install Extension',
+              steps: [
+                {
+                  title: 'Click Install',
+                  imagePath: 'shots/wide.png',
+                  annotations: [
+                    { type: 'hotspot', x: 5000, y: 4200, label: 'Click Install', advanceOnClick: true },
+                    { type: 'callout', x: 6200, y: 2800, text: 'Restart VS Code' },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        tmpDir
+      );
+      assert.ok(!((createResp?.result as { isError?: boolean }).isError));
+
+      const created = JSON.parse(
+        fs.readFileSync(path.join(tmpDir, 'docs/install.stepguide'), 'utf8')
+      ) as StepGuideV1;
+      assert.equal(created.steps[0]?.media?.src, '../shots/wide.png');
+      assert.equal(created.steps[0]?.media?.width, 160);
+      assert.equal(created.steps[0]?.media?.height, 90);
+      assert.equal(created.steps[0]?.annotations.length, 2);
+
+      // 2. Replace screenshot via updateStep without recreating step -> preserves annotations + updates dimensions
+      const editResp = handleMcpRequest(
+        {
+          jsonrpc: '2.0',
+          id: 11,
+          method: 'tools/call',
+          params: {
+            name: 'stepguide_edit',
+            arguments: {
+              filePath: 'docs/install.stepguide',
+              operations: [
+                { op: 'updateStep', id: 'step-01', imagePath: 'shots/tall.png' },
+              ],
+            },
+          },
+        },
+        tmpDir
+      );
+      assert.ok(!((editResp?.result as { isError?: boolean }).isError));
+
+      const replaced = JSON.parse(
+        fs.readFileSync(path.join(tmpDir, 'docs/install.stepguide'), 'utf8')
+      ) as StepGuideV1;
+      assert.equal(replaced.steps[0]?.media?.src, '../shots/tall.png');
+      assert.equal(replaced.steps[0]?.media?.width, 80);
+      assert.equal(replaced.steps[0]?.media?.height, 120);
+      assert.equal(replaced.steps[0]?.annotations.length, 2);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

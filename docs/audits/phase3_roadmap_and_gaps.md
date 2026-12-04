@@ -68,6 +68,9 @@ Focus squarely on making Step Guide Studio the best standardized medium for **AI
    - Double-click hotspot/callout badges on canvas for inline text editing.
    - Add keyboard shortcut cheat sheet (`?`) and compact step-jump selector / mini ToC for 10+ step guides.
 3. **Workflow Templates:** Built-in starter templates (*PR / Feature Walkthrough*, *Bug Reproduction*, *Verification Runbook*, *Onboarding Checklist*) accessible from both VS Code (`New Step Guide from Template`) and Web App.
+4. **IDE Capture & Assisted Marker Placement (from AI Agent Field Feedback):**
+   - Native VS Code workspace screenshot picker / OS screen-capture command (bridging Electron's `getDisplayMedia` restriction in VS Code webviews).
+   - Optional local OCR / Playwright DOM-text lookup helper to suggest `0..10000` permille hotspot coordinates for button labels (e.g., `"Install"`, `"Save"`) automatically.
 
 ### Phase 5: Public Distribution & Validation (When Ready to Publish)
 1. Add `LICENSE` (e.g., MIT), `128x128` PNG extension icon, `192x192` & `512x512` PNG PWA icons, and Marketplace demo GIFs/screenshots.

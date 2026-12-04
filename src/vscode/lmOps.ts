@@ -52,34 +52,53 @@ export interface LmEditOp {
 }
 
 /**
- * Builds a StepMedia object from a workspace/guide-relative image path, reading
- * actual natural PNG/WebP/JPEG/SVG dimensions from disk when available.
+ * Builds a StepMedia object from a guide-relative, workspace-relative, or absolute
+ * image path, reading actual natural PNG/WebP/JPEG/SVG dimensions from disk when
+ * available and normalizing sidecar paths relative to `guideDir`.
  */
 export function buildStepMediaFromPath(
   imagePath: string,
   guideDir: string,
-  alt: string
+  alt: string,
+  workspaceRoot?: string
 ): StepMedia {
   const mimeType = detectMimeFromPath(imagePath);
-  const absPath = path.isAbsolute(imagePath)
-    ? imagePath
-    : path.resolve(guideDir, imagePath);
+  const candidates: string[] = path.isAbsolute(imagePath)
+    ? [path.resolve(imagePath)]
+    : [
+        path.resolve(guideDir, imagePath),
+        ...(workspaceRoot ? [path.resolve(workspaceRoot, imagePath)] : []),
+      ];
+
+  let foundAbsPath: string | undefined;
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      foundAbsPath = candidate;
+      break;
+    }
+  }
+
   let width = 1280;
   let height = 720;
-  if (fs.existsSync(absPath)) {
+  if (foundAbsPath) {
     try {
-      const dims = readImageDimensionsFromBuffer(fs.readFileSync(absPath), mimeType);
+      const dims = readImageDimensionsFromBuffer(fs.readFileSync(foundAbsPath), mimeType);
       width = dims.width;
       height = dims.height;
     } catch {
       // Fall back to default dimensions
     }
   }
-  let src = imagePath;
-  if (path.isAbsolute(imagePath)) {
+
+  let src = imagePath.replace(/\\/g, '/');
+  if (foundAbsPath) {
+    const rel = path.relative(guideDir, foundAbsPath).replace(/\\/g, '/');
+    src = rel.startsWith('.') ? rel : `./${rel}`;
+  } else if (path.isAbsolute(imagePath)) {
     const rel = path.relative(guideDir, imagePath).replace(/\\/g, '/');
     src = rel.startsWith('.') ? rel : `./${rel}`;
   }
+
   return {
     src,
     mimeType,
@@ -87,6 +106,36 @@ export function buildStepMediaFromPath(
     height,
     alt: alt.trim() || 'Screenshot',
   };
+}
+
+export function normalizeRawAnnotations(
+  rawAnnotations: readonly Record<string, unknown>[]
+): StepAnnotation[] {
+  const out: StepAnnotation[] = [];
+  for (const raw of rawAnnotations) {
+    if (!raw || typeof raw !== 'object') continue;
+    const prefix =
+      raw.type === 'hotspot'
+        ? 'hs'
+        : raw.type === 'highlight'
+          ? 'hl'
+          : raw.type === 'arrow'
+            ? 'ar'
+            : raw.type === 'callout'
+              ? 'co'
+              : raw.type === 'zoomLoupe'
+                ? 'zl'
+                : 'rd';
+    const annId =
+      typeof raw.id === 'string' && raw.id.trim()
+        ? raw.id.trim()
+        : nextAnnotationId(out, prefix);
+    out.push({
+      ...(raw as unknown as StepAnnotation),
+      id: annId,
+    });
+  }
+  return out;
 }
 
 /**
@@ -97,7 +146,8 @@ export function applyLmEditOps(
   guide: StepGuideV1,
   ops: readonly LmEditOp[],
   now = new Date().toISOString(),
-  guideDir?: string
+  guideDir?: string,
+  workspaceRoot?: string
 ): StepGuideV1 {
   const next: StepGuideV1 = structuredClone(guide);
   next.updatedAt = now;
@@ -139,7 +189,8 @@ export function applyLmEditOps(
             ? buildStepMediaFromPath(
                 op.imagePath.trim(),
                 guideDir ?? process.cwd(),
-                stepTitle
+                stepTitle,
+                workspaceRoot
               )
             : undefined);
         const kind: StepKind =
@@ -164,7 +215,11 @@ export function applyLmEditOps(
           ...(resolvedMedia ? { media: resolvedMedia } : {}),
           ...(op.codeBlock ? { codeBlock: op.codeBlock } : {}),
           ...(typeof op.diagramSvg === 'string' ? { diagramSvg: op.diagramSvg } : {}),
-          annotations: Array.isArray(op.annotations) ? op.annotations : [],
+          annotations: Array.isArray(op.annotations)
+            ? normalizeRawAnnotations(
+                op.annotations as unknown as Record<string, unknown>[]
+              )
+            : [],
           metadata: nextMeta,
         };
         if (typeof op.index === 'number' && Number.isFinite(op.index)) {
@@ -192,7 +247,8 @@ export function applyLmEditOps(
           step.media = buildStepMediaFromPath(
             op.imagePath.trim(),
             guideDir ?? process.cwd(),
-            step.title
+            step.title,
+            workspaceRoot
           );
         }
         if (op.codeBlock === null) delete step.codeBlock;
@@ -206,7 +262,11 @@ export function applyLmEditOps(
         } else if (op.fileRef) {
           step.metadata = { ...step.metadata, fileRef: op.fileRef };
         }
-        if (Array.isArray(op.annotations)) step.annotations = op.annotations;
+        if (Array.isArray(op.annotations)) {
+          step.annotations = normalizeRawAnnotations(
+            op.annotations as unknown as Record<string, unknown>[]
+          );
+        }
         break;
       }
 

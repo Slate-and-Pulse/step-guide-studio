@@ -25,6 +25,7 @@ import {
   type LmEditOp,
   applyLmEditOps,
   buildStepMediaFromPath,
+  normalizeRawAnnotations,
   resolveWorkspaceFilePath,
 } from './lmOps.js';
 import {
@@ -91,6 +92,7 @@ interface CreateToolInput {
     codeBlock?: StepItem['codeBlock'];
     diagramSvg?: string;
     fileRef?: StepFileRef;
+    annotations?: Array<Record<string, unknown>>;
   }>;
   overwrite?: boolean;
   openInEditor?: boolean;
@@ -151,7 +153,7 @@ export function registerStepGuideLmTools(
       },
       async invoke(options) {
         const rawPath = options.input.filePath || options.input.path || '';
-        const { absPath } = resolveWorkspaceFilePath(rawPath, getWorkspaceRootPaths());
+        const { absPath, rootDir } = resolveWorkspaceFilePath(rawPath, getWorkspaceRootPaths());
 
         if (!options.input.overwrite && fs.existsSync(absPath)) {
           throw new Error(
@@ -174,7 +176,7 @@ export function registerStepGuideLmTools(
             const id = rawStep.id?.trim() || nextStepId(guide.steps);
             const stepTitle = rawStep.title || `Step ${guide.steps.length + 1}`;
             const media = rawStep.imagePath
-              ? buildStepMediaFromPath(rawStep.imagePath, guideDir, stepTitle)
+              ? buildStepMediaFromPath(rawStep.imagePath, guideDir, stepTitle, rootDir)
               : undefined;
             const kind: StepKind =
               rawStep.kind ??
@@ -194,7 +196,9 @@ export function registerStepGuideLmTools(
               ...(rawStep.codeBlock ? { codeBlock: rawStep.codeBlock } : {}),
               ...(rawStep.diagramSvg ? { diagramSvg: rawStep.diagramSvg } : {}),
               ...(media ? { media } : {}),
-              annotations: [],
+              annotations: Array.isArray(rawStep.annotations)
+                ? normalizeRawAnnotations(rawStep.annotations)
+                : [],
               metadata: {
                 source: 'agent',
                 ...(rawStep.fileRef ? { fileRef: rawStep.fileRef } : {}),
@@ -235,14 +239,15 @@ export function registerStepGuideLmTools(
       },
       async invoke(options) {
         const rawPath = options.input.filePath || options.input.path || '';
-        const { absPath } = resolveWorkspaceFilePath(rawPath, getWorkspaceRootPaths());
+        const { absPath, rootDir } = resolveWorkspaceFilePath(rawPath, getWorkspaceRootPaths());
         const guide = await readGuideFile(absPath);
         const ops = options.input.operations ?? options.input.ops ?? [];
         const updated = applyLmEditOps(
           guide,
           ops,
           new Date().toISOString(),
-          path.dirname(absPath)
+          path.dirname(absPath),
+          rootDir
         );
         await writeGuideFile(absPath, updated);
         return textResult({

@@ -26,6 +26,7 @@ import {
   type LmEditOp,
   applyLmEditOps,
   buildStepMediaFromPath,
+  normalizeRawAnnotations,
   resolveWorkspaceFilePath,
 } from '../vscode/lmOps.js';
 import {
@@ -61,11 +62,21 @@ export interface McpToolDefinition {
 
 const MCP_PROTOCOL_VERSION = '2024-11-05';
 
+const ANNOTATION_SCHEMA_DESC =
+  'Normalized integer permille coordinates (0..10000 where 0=left/top edge, 5000=center, 10000=right/bottom edge; scales cleanly across any screenshot size). ' +
+  'Examples: ' +
+  'hotspot: {"type":"hotspot","x":5000,"y":4200,"label":"Click Install","advanceOnClick":true}; ' +
+  'highlight: {"type":"highlight","x":2000,"y":3000,"w":2400,"h":800,"color":"amber"}; ' +
+  'arrow: {"type":"arrow","x1":2000,"y1":2000,"x2":4800,"y2":4100,"color":"accent"}; ' +
+  'callout: {"type":"callout","x":6200,"y":2800,"text":"Restart after install"}; ' +
+  'redaction: {"type":"redaction","x":1500,"y":6000,"w":3000,"h":500,"mode":"pixelate","strength":6}; ' +
+  'zoomLoupe: {"type":"zoomLoupe","x":4000,"y":3500,"w":1800,"h":1200,"zoomFactor":2}.';
+
 export const MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: 'stepguide_read',
     description:
-      'Read and inspect a .stepguide file in the workspace. Returns metadata, step summaries, code links, and annotations without large base64 blobs.',
+      'Read and inspect a .stepguide file in the workspace. Returns metadata, step summaries, natural image dimensions, code links, and annotations (0..10000 permille coordinates) without large base64 blobs.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -82,7 +93,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: 'stepguide_create',
     description:
-      'Create a new deterministic .stepguide walkthrough file with optional initial steps (screenshots, notes, code blocks, SVG diagrams, and clickable workspace fileRef links).',
+      'Create a new deterministic .stepguide walkthrough in one pass with screenshots (actual PNG/WebP/JPEG/SVG dimensions auto-detected), annotations (0..10000 normalized permille scale), notes, code blocks, SVG diagrams, and clickable workspace fileRef links.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -108,9 +119,24 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
               kind: { type: 'string', enum: ['image', 'note', 'code', 'diagram'] },
               title: { type: 'string' },
               bodyMarkdown: { type: 'string' },
-              imagePath: { type: 'string' },
-              callout: { type: 'object' },
-              codeBlock: { type: 'object' },
+              imagePath: {
+                type: 'string',
+                description:
+                  'Guide-relative or workspace-relative path to a PNG/WebP/JPEG/SVG image. Actual pixel dimensions are auto-detected.',
+              },
+              annotations: {
+                type: 'array',
+                description: ANNOTATION_SCHEMA_DESC,
+                items: { type: 'object' },
+              },
+              callout: {
+                type: 'object',
+                description: 'Step banner callout, e.g. {"tone":"tip","text":"Press Ctrl+S to save."}',
+              },
+              codeBlock: {
+                type: 'object',
+                description: 'Code snippet, e.g. {"language":"bash","code":"npm test","caption":"Run tests"}',
+              },
               diagramSvg: { type: 'string' },
               fileRef: {
                 type: 'object',
@@ -134,14 +160,17 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: 'stepguide_edit',
     description:
-      'Apply batch edit operations (updateMeta, addStep, updateStep, deleteStep, reorderSteps, addAnnotation, deleteAnnotation) to an existing .stepguide file.',
+      'Apply batch edit operations (updateMeta, addStep, updateStep, deleteStep, reorderSteps, addAnnotation, deleteAnnotation) to an existing .stepguide file. Passing imagePath in updateStep replaces the screenshot (auto-detecting new dimensions) while preserving all existing 0..10000 annotations.',
     inputSchema: {
       type: 'object',
       properties: {
         filePath: { type: 'string', description: 'Path to the .stepguide file to edit.' },
         operations: {
           type: 'array',
-          items: { type: 'object' },
+          items: {
+            type: 'object',
+            description: ANNOTATION_SCHEMA_DESC,
+          },
           description: 'Ordered list of edit operations.',
         },
       },
@@ -253,7 +282,9 @@ export function executeMcpToolCall(
           typeof rawStep.imagePath === 'string' && rawStep.imagePath.trim()
             ? rawStep.imagePath.trim()
             : undefined;
-        const media = imagePath ? buildStepMediaFromPath(imagePath, guideDir, title) : undefined;
+        const media = imagePath
+          ? buildStepMediaFromPath(imagePath, guideDir, title, roots[0])
+          : undefined;
         const kind: StepKind =
           (rawStep.kind as StepKind | undefined) ??
           (media
@@ -267,6 +298,9 @@ export function executeMcpToolCall(
           rawStep.fileRef && typeof rawStep.fileRef === 'object'
             ? (rawStep.fileRef as StepFileRef)
             : undefined;
+        const annotations = Array.isArray(rawStep.annotations)
+          ? normalizeRawAnnotations(rawStep.annotations as Record<string, unknown>[])
+          : [];
 
         const step: StepItem = {
           id,
@@ -285,7 +319,7 @@ export function executeMcpToolCall(
           ...(typeof rawStep.diagramSvg === 'string'
             ? { diagramSvg: rawStep.diagramSvg }
             : {}),
-          annotations: [],
+          annotations,
           metadata: {
             source: 'agent',
             ...(fileRef ? { fileRef } : {}),
@@ -314,7 +348,13 @@ export function executeMcpToolCall(
         : Array.isArray(args.ops)
           ? args.ops
           : []) as LmEditOp[];
-      const updated = applyLmEditOps(guide, ops, new Date().toISOString(), path.dirname(absPath));
+      const updated = applyLmEditOps(
+        guide,
+        ops,
+        new Date().toISOString(),
+        path.dirname(absPath),
+        roots[0]
+      );
       writeGuide(absPath, updated);
       return {
         updated: rawPath,
