@@ -33,7 +33,7 @@ self.addEventListener('fetch', event => {
   if (url.origin !== self.location.origin) return;
 
   event.respondWith(
-    caches.match(event.request).then(cached => {
+    caches.match(event.request, { ignoreSearch: true }).then(cached => {
       const networkFetch = fetch(event.request)
         .then(res => {
           if (res.ok) {

@@ -8,18 +8,19 @@ description: Create, inspect, edit, validate, and export offline interactive ste
 **Step Guide Studio** bridges human-to-human and human-to-AI visual workflows via deterministic `.stepguide` Schema v1 JSON files and single-file offline interactive HTML walkthroughs.
 
 ## Core Rules for Agents
-1. **Always inspect with `inspect --compact` first:** Never `cat` a `.stepguide` file with inline screenshots directly into your context window. `node dist/cli.js inspect <file.stepguide> --compact` strips raw base64 blobs while preserving all step titles, normalized coordinates (`0..10000`), hotspot labels, selectors, and redaction flags.
-2. **Use normalized integer permille coordinates (`0..10000`):** Every image annotation (`hotspot`, `highlight`, `arrow`, `callout`, `redaction`) uses integers from `0` to `10000` relative to natural image width and height.
+1. **Inspect with `--compact` first, then `--full` / `--step` as needed:** Never `cat` a `.stepguide` file with inline screenshots directly into your context window. Start with `node dist/cli.js inspect <file.stepguide> --compact` to see titles, normalized coordinates (`0..10000`), hotspot labels, selectors, and redaction flags. When you need full `bodyMarkdown`, `callout`, `codeBlock`, `diagramSvg`, `metadata`, or `annotations` without base64 bloat, run `inspect <file.stepguide> --full` (or `--no-compact`) and optionally `--step <id>`.
+2. **Use normalized integer permille coordinates (`0..10000`):** Every image annotation (`hotspot`, `highlight`, `arrow`, `callout`, `redaction`, `zoomLoupe`) uses integers from `0` to `10000` relative to natural image width and height.
 3. **Never bypass PII redaction:** If a `.stepguide` contains unbaked `type: "redaction"` annotations, `export-html` and `export-md` refuse to export by default. Ask the human to bake redactions permanently in the Step Guide Studio Web App (or bake pixels via offscreen canvas) before publishing.
 4. **Mix media when it clarifies the walkthrough:** Combine `image` steps (screenshots + hotspots), `code` steps (copyable terminal commands), `diagram` steps (clean inline SVG), and `note` steps (prerequisites & checklists).
 
 ## CLI Quick Reference
 
 ```bash
-# 1. Create a new guide
+# 1. Create a new guide (with optional frame style and default view mode)
 node dist/cli.js create ./walkthrough.stepguide \
   --title "Configure Webhook Signing" \
   --theme paper-light \
+  --frame browser \
   --mode tour
 
 # 2. Add an annotated screenshot step (sidecar path by default; pass --inline to embed)
@@ -28,25 +29,61 @@ node dist/cli.js add-step ./walkthrough.stepguide \
   --image ./assets/step-01.png \
   --hotspot "2400,3200:Click Webhooks" \
   --highlight "1800,2800,1500,800:accent" \
-  --note "Open **Settings -> Webhooks** to copy your signing secret."
+  --callout "warning:Never commit signing secrets to git." \
+  --note-file ./notes/step-01.md
 
-# 3. Add a copyable terminal command step
+# 3. Add a copyable terminal command step (inline --code or --code-file)
 node dist/cli.js add-step ./walkthrough.stepguide \
   --kind code \
   --title "Verify webhook signature locally" \
   --lang bash \
-  --code "npm run test:webhooks" \
+  --code-file ./scripts/verify-webhooks.sh \
   --caption "Run local signature verification"
 
-# 4. Inspect a guide compactly (safe for LLM context windows)
-node dist/cli.js inspect ./walkthrough.stepguide --compact
+# 4. Add an inline SVG diagram step without creating a temp file
+node dist/cli.js add-step ./walkthrough.stepguide \
+  --kind diagram \
+  --title "Webhook Verification Flow" \
+  --svg '<svg viewBox="0 0 640 160"><rect width="640" height="160" rx="12" fill="#0f172a"/></svg>'
 
-# 5. Validate and auto-normalize coordinates / sanitize SVGs
+# 5. Inspect compactly or fetch full step content (safe for LLM context windows)
+node dist/cli.js inspect ./walkthrough.stepguide --compact
+node dist/cli.js inspect ./walkthrough.stepguide --full --step step-01
+
+# 6. Apply batch edits (meta, step updates/inserts, reordering, annotation deletes)
+node dist/cli.js edit ./walkthrough.stepguide --ops ./ops.json
+
+# 7. Validate and auto-normalize coordinates / sanitize SVGs
 node dist/cli.js validate ./walkthrough.stepguide --fix
 
-# 6. Export self-contained offline Interactive HTML or Markdown
+# 8. Export self-contained offline Interactive HTML or Markdown (resolves sidecar assets automatically)
 node dist/cli.js export-html ./walkthrough.stepguide -o ./walkthrough.html --mode tour
 node dist/cli.js export-md ./walkthrough.stepguide -o ./walkthrough.md --assets-dir ./assets
+```
+
+### Batch Operations (`edit --ops <ops.json>`)
+
+Pass a JSON array of deterministic operations:
+
+```json
+[
+  { "op": "updateMeta", "frameStyle": "window", "defaultViewMode": "tour", "author": "Coding Agent" },
+  {
+    "op": "updateStep",
+    "id": "step-01",
+    "callout": { "tone": "tip", "text": "Use test mode keys while verifying locally." },
+    "metadata": { "selector": "[data-testid='webhooks-link']", "source": "agent" }
+  },
+  {
+    "op": "addStep",
+    "index": 0,
+    "kind": "note",
+    "title": "Prerequisites",
+    "bodyMarkdown": "- [x] Node 22 installed"
+  },
+  { "op": "reorderSteps", "order": ["step-04", "step-01", "step-02", "step-03"] },
+  { "op": "deleteAnnotation", "stepId": "step-01", "annotationId": "hl-01" }
+]
 ```
 
 ## Playwright Automation Helper

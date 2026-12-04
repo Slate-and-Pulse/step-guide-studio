@@ -4,8 +4,10 @@ import path from 'node:path';
 
 const watch = process.argv.includes('--watch');
 const webOnly = process.argv.includes('--web-only');
+const vscodeOnly = process.argv.includes('--vscode-only');
 const outDir = path.resolve('dist');
 const webOutDir = path.join(outDir, 'web');
+const vscodeOutDir = path.join(outDir, 'vscode');
 
 fs.mkdirSync(outDir, { recursive: true });
 fs.mkdirSync(webOutDir, { recursive: true });
@@ -13,16 +15,20 @@ fs.mkdirSync(webOutDir, { recursive: true });
 const pkg = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf8'));
 
 function copyAssets() {
+  fs.mkdirSync(vscodeOutDir, { recursive: true });
+
   const appCss = path.resolve('src/ui/styles/app.css');
   if (fs.existsSync(appCss)) {
     fs.copyFileSync(appCss, path.join(outDir, 'app.css'));
     fs.copyFileSync(appCss, path.join(webOutDir, 'app.css'));
+    fs.copyFileSync(appCss, path.join(vscodeOutDir, 'app.css'));
   }
 
   const viewerCss = path.resolve('src/viewer/viewer.css');
   if (fs.existsSync(viewerCss)) {
     fs.copyFileSync(viewerCss, path.join(outDir, 'viewer.css'));
     fs.copyFileSync(viewerCss, path.join(webOutDir, 'viewer.css'));
+    fs.copyFileSync(viewerCss, path.join(vscodeOutDir, 'viewer.css'));
   }
 
   const builtViewer = path.join(outDir, 'viewer.js');
@@ -88,6 +94,7 @@ const viewerConfig = {
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
   },
+  plugins: [assetsPlugin],
 };
 
 const webAppConfig = {
@@ -105,6 +112,36 @@ const webAppConfig = {
     __APP_VERSION__: JSON.stringify(pkg.version),
   },
   plugins: [assetsPlugin],
+};
+
+const extensionConfig = {
+  entryPoints: ['src/vscode/extension.ts'],
+  bundle: true,
+  platform: 'node',
+  format: 'cjs',
+  target: 'node20',
+  outfile: 'dist/extension.cjs',
+  external: ['vscode'],
+  sourcemap: true,
+  define: {
+    __APP_VERSION__: JSON.stringify(pkg.version),
+  },
+};
+
+const webviewConfig = {
+  entryPoints: ['src/vscode/webviewMain.tsx'],
+  bundle: true,
+  minify: true,
+  platform: 'browser',
+  format: 'iife',
+  target: 'es2022',
+  outfile: 'dist/vscode/webview.js',
+  jsx: 'automatic',
+  jsxImportSource: 'preact',
+  sourcemap: true,
+  define: {
+    __APP_VERSION__: JSON.stringify(pkg.version),
+  },
 };
 
 const testConfigs = [
@@ -128,7 +165,13 @@ function existing(configs) {
 
 async function run() {
   if (watch) {
-    const watchConfigs = existing([viewerConfig, webAppConfig, cliConfig]);
+    const watchConfigs = existing([
+      viewerConfig,
+      webAppConfig,
+      cliConfig,
+      extensionConfig,
+      webviewConfig,
+    ]);
     const ctxs = await Promise.all(watchConfigs.map(c => esbuild.context(c)));
     await Promise.all(ctxs.map(c => c.watch()));
     console.log('Watching Step Guide Studio bundles...');
@@ -142,7 +185,21 @@ async function run() {
     return;
   }
 
-  const allConfigs = existing([cliConfig, viewerConfig, webAppConfig, ...testConfigs]);
+  if (vscodeOnly) {
+    const vscodeConfigs = existing([viewerConfig, extensionConfig, webviewConfig]);
+    await Promise.all(vscodeConfigs.map(c => esbuild.build(c)));
+    copyAssets();
+    return;
+  }
+
+  const allConfigs = existing([
+    cliConfig,
+    viewerConfig,
+    webAppConfig,
+    extensionConfig,
+    webviewConfig,
+    ...testConfigs,
+  ]);
   await Promise.all(allConfigs.map(c => esbuild.build(c)));
   copyAssets();
 }

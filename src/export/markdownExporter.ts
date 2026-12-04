@@ -3,6 +3,7 @@ import {
   type StepGuideV1,
   slugifyId,
 } from '../core/schema.js';
+import { sanitizeSvgMarkup } from '../core/validate.js';
 import { UnbakedRedactionError, findUnbakedRedactionStepIds } from './htmlExporter.js';
 
 export interface MarkdownExportAsset {
@@ -89,6 +90,13 @@ export function exportGuideToMarkdown(
       }
     }
 
+    const callouts = step.annotations.filter(a => a.type === 'callout');
+    for (const co of callouts) {
+      if (co.text.trim()) {
+        lines.push('', `**Note:** ${co.text.trim()}`);
+      }
+    }
+
     if (step.codeBlock) {
       if (step.codeBlock.caption) {
         lines.push('', `_${step.codeBlock.caption}_`);
@@ -118,7 +126,8 @@ export function exportGuideToMarkdown(
     }
 
     if (step.kind === 'diagram' && step.diagramSvg && assetMode !== 'omit') {
-      const dataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(step.diagramSvg.trim())}`;
+      const safeSvg = sanitizeSvgMarkup(step.diagramSvg).svg;
+      const dataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(safeSvg)}`;
       if (assetMode === 'inline') {
         lines.push('', `![${escapeMdAlt(step.title)}](${dataUrl})`);
       } else {

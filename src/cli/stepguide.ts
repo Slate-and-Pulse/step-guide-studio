@@ -5,20 +5,30 @@ import { parseArgs } from 'node:util';
 import { STARTER_DEMOS } from '../core/demos.js';
 import {
   type AnnotationColor,
+  type CalloutTone,
+  type FrameStyle,
   type GuideThemeId,
   type MediaMimeType,
   type RedactionMode,
   type StepAnnotation,
+  type StepCallout,
+  type StepCodeBlock,
   type StepGuideV1,
   type StepItem,
   type StepKind,
+  type StepMetadata,
   type ViewMode,
   createEmptyGuide,
   nextAnnotationId,
   nextStepId,
   serializeStepGuide,
 } from '../core/schema.js';
-import { createCompactDigest, sanitizeSvgMarkup, validateStepGuide } from '../core/validate.js';
+import {
+  createCompactDigest,
+  createFullDigest,
+  sanitizeSvgMarkup,
+  validateStepGuide,
+} from '../core/validate.js';
 import {
   UnbakedRedactionError,
   exportGuideToInteractiveHtml,
@@ -220,18 +230,40 @@ function parseArrowArg(raw: string, existing: readonly StepAnnotation[]): StepAn
   };
 }
 
+function parseCalloutArg(raw: string): StepCallout {
+  const trimmed = raw.trim();
+  const colonIdx = trimmed.indexOf(':');
+  let tone: CalloutTone = 'info';
+  let text = trimmed;
+  if (colonIdx > 0) {
+    const maybeTone = trimmed.slice(0, colonIdx).trim().toLowerCase();
+    if (maybeTone === 'info' || maybeTone === 'tip' || maybeTone === 'warning') {
+      tone = maybeTone;
+      text = trimmed.slice(colonIdx + 1).trim();
+    }
+  } else if (colonIdx === 0) {
+    text = trimmed.slice(1).trim();
+  }
+  if (!text) {
+    throw new Error('Invalid --callout value. Expected <tone:text> or <text>.');
+  }
+  return { tone, text };
+}
+
 function printHelp(): void {
   const version = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.1.0';
   console.log(`Step Guide Studio CLI v${version}
 
 Usage:
-  stepguide create <file.stepguide> --title "<Title>" [--subtitle "..."] [--theme paper-light] [--mode tour|guide]
-  stepguide inspect <file.stepguide> [--compact]
+  stepguide create <file.stepguide> --title "<Title>" [--subtitle "..."] [--author "..."] [--theme paper-light] [--frame none|browser|window|minimal] [--mode tour|guide]
+  stepguide inspect <file.stepguide> [--compact | --full | --no-compact] [--step <id>]
   stepguide add-step <file.stepguide> --title "<Title>" [--kind image|note|code|diagram]
-            [--image ./shot.png] [--inline] [--note "<Markdown>"]
+            [--image ./shot.png] [--inline] [--note "<Markdown>"] [--note-file ./note.md]
+            [--callout info|tip|warning:text]
             [--hotspot x,y[:label]] [--highlight x,y,w,h[:color]]
             [--arrow x1,y1,x2,y2[:color]] [--redact x,y,w,h[:pixelate|solid|blur]]
-            [--code "<Snippet>"] [--lang bash] [--svg-file ./diagram.svg]
+            [--code "<Snippet>"] [--code-file ./snippet.sh] [--lang bash] [--caption "..."]
+            [--svg "<svg>...</svg>"] [--svg-file ./diagram.svg]
   stepguide edit <file.stepguide> --ops <ops.json>
   stepguide validate <file.stepguide> [--fix]
   stepguide export-html <file.stepguide> -o <out.html> [--mode tour|guide] [--allow-unbaked]
@@ -250,8 +282,28 @@ function applyBatchOps(
     if (type === 'updateMeta') {
       if (typeof op.title === 'string') next.title = op.title;
       if (typeof op.subtitle === 'string') next.subtitle = op.subtitle;
+      else if (op.subtitle === null) delete next.subtitle;
       if (typeof op.author === 'string') next.author = op.author;
+      else if (op.author === null) delete next.author;
       if (typeof op.theme === 'string') next.theme = op.theme as GuideThemeId;
+      if (typeof op.frameStyle === 'string') next.frameStyle = op.frameStyle as FrameStyle;
+      if (typeof op.defaultViewMode === 'string') {
+        next.defaultViewMode = op.defaultViewMode as ViewMode;
+      }
+      if (op.brand === null) {
+        delete next.brand;
+      } else if (op.brand && typeof op.brand === 'object' && !Array.isArray(op.brand)) {
+        const b = op.brand as Record<string, unknown>;
+        next.brand = {
+          ...next.brand,
+          ...(typeof b.accentColor === 'string' ? { accentColor: b.accentColor } : {}),
+          ...(typeof b.logoSrc === 'string' ? { logoSrc: b.logoSrc } : {}),
+          ...(typeof b.footerText === 'string' ? { footerText: b.footerText } : {}),
+          ...(typeof b.hideAttribution === 'boolean'
+            ? { hideAttribution: b.hideAttribution }
+            : {}),
+        };
+      }
     } else if (type === 'addStep') {
       const id =
         typeof op.id === 'string' && op.id.trim() ? op.id.trim() : nextStepId(next.steps);
@@ -259,39 +311,126 @@ function applyBatchOps(
         op.kind === 'image' || op.kind === 'code' || op.kind === 'diagram'
           ? op.kind
           : 'note';
-      next.steps.push({
+      const newStep: StepItem = {
         id,
         kind,
         title: typeof op.title === 'string' ? op.title : `Step ${next.steps.length + 1}`,
         bodyMarkdown: typeof op.bodyMarkdown === 'string' ? op.bodyMarkdown : undefined,
+        callout:
+          op.callout && typeof op.callout === 'object' && !Array.isArray(op.callout)
+            ? (op.callout as StepCallout)
+            : undefined,
         annotations: Array.isArray(op.annotations)
           ? (op.annotations as StepAnnotation[])
           : [],
         codeBlock:
-          op.codeBlock && typeof op.codeBlock === 'object'
-            ? (op.codeBlock as StepItem['codeBlock'])
+          op.codeBlock && typeof op.codeBlock === 'object' && !Array.isArray(op.codeBlock)
+            ? (op.codeBlock as StepCodeBlock)
             : undefined,
         diagramSvg: typeof op.diagramSvg === 'string' ? op.diagramSvg : undefined,
-        metadata: { source: 'agent' },
-      });
+        metadata:
+          op.metadata && typeof op.metadata === 'object' && !Array.isArray(op.metadata)
+            ? (op.metadata as StepMetadata)
+            : { source: 'agent' },
+      };
+      if (typeof op.index === 'number' && Number.isFinite(op.index)) {
+        const insertAt = Math.max(0, Math.min(next.steps.length, Math.trunc(op.index)));
+        next.steps.splice(insertAt, 0, newStep);
+      } else {
+        next.steps.push(newStep);
+      }
     } else if (type === 'updateStep' && typeof op.id === 'string') {
       const target = next.steps.find(s => s.id === op.id);
       if (target) {
+        if (
+          op.kind === 'image' ||
+          op.kind === 'note' ||
+          op.kind === 'code' ||
+          op.kind === 'diagram'
+        ) {
+          target.kind = op.kind;
+        }
         if (typeof op.title === 'string') target.title = op.title;
         if (typeof op.bodyMarkdown === 'string') target.bodyMarkdown = op.bodyMarkdown;
+        else if (op.bodyMarkdown === null) delete target.bodyMarkdown;
+
+        if (op.callout === null) {
+          delete target.callout;
+        } else if (op.callout && typeof op.callout === 'object' && !Array.isArray(op.callout)) {
+          target.callout = op.callout as StepCallout;
+        }
+
+        if (op.codeBlock === null) {
+          delete target.codeBlock;
+        } else if (
+          op.codeBlock &&
+          typeof op.codeBlock === 'object' &&
+          !Array.isArray(op.codeBlock)
+        ) {
+          target.codeBlock = op.codeBlock as StepCodeBlock;
+        }
+
+        if (op.diagramSvg === null) {
+          delete target.diagramSvg;
+        } else if (typeof op.diagramSvg === 'string') {
+          target.diagramSvg = op.diagramSvg;
+        }
+
+        if (op.metadata === null) {
+          delete target.metadata;
+        } else if (op.metadata && typeof op.metadata === 'object' && !Array.isArray(op.metadata)) {
+          target.metadata = {
+            ...target.metadata,
+            ...(op.metadata as StepMetadata),
+          };
+        }
+
+        if (Array.isArray(op.annotations)) {
+          target.annotations = op.annotations as StepAnnotation[];
+        }
       }
     } else if (type === 'deleteStep' && typeof op.id === 'string') {
       next.steps = next.steps.filter(s => s.id !== op.id);
+    } else if (type === 'reorderSteps' && Array.isArray(op.order)) {
+      const byId = new Map(next.steps.map(s => [s.id, s]));
+      const seen = new Set<string>();
+      const reordered: StepItem[] = [];
+      for (const rawId of op.order) {
+        if (typeof rawId !== 'string' || seen.has(rawId)) continue;
+        const found = byId.get(rawId);
+        if (found) {
+          reordered.push(found);
+          seen.add(rawId);
+        }
+      }
+      for (const step of next.steps) {
+        if (!seen.has(step.id)) {
+          reordered.push(step);
+        }
+      }
+      next.steps = reordered;
     } else if (type === 'addAnnotation' && typeof op.stepId === 'string' && op.annotation) {
       const target = next.steps.find(s => s.id === op.stepId);
       if (target && typeof op.annotation === 'object') {
         target.annotations.push(op.annotation as StepAnnotation);
       }
+    } else if (
+      type === 'deleteAnnotation' &&
+      typeof op.stepId === 'string' &&
+      typeof op.annotationId === 'string'
+    ) {
+      const target = next.steps.find(s => s.id === op.stepId);
+      if (target) {
+        target.annotations = target.annotations.filter(a => a.id !== op.annotationId);
+      }
     }
   }
   const validated = validateStepGuide(next, { fix: true });
-  if (!validated.guide) {
-    throw new Error('Batch edit produced an invalid guide.');
+  if (!validated.guide || !validated.valid) {
+    const detail = validated.issues
+      .map(i => `${i.path} [${i.code}]: ${i.message}`)
+      .join('; ');
+    throw new Error(`Batch edit produced an invalid guide${detail ? `: ${detail}` : '.'}`);
   }
   return validated.guide;
 }
@@ -313,16 +452,32 @@ export function runCli(argv: string[]): number {
           subtitle: { type: 'string' },
           author: { type: 'string' },
           theme: { type: 'string' },
+          frame: { type: 'string' },
           mode: { type: 'string' },
         },
       });
       const outPath = positionals[0];
       if (!outPath) throw new Error('Missing output .stepguide path.');
+      if (
+        values.frame &&
+        values.frame !== 'none' &&
+        values.frame !== 'browser' &&
+        values.frame !== 'window' &&
+        values.frame !== 'minimal'
+      ) {
+        throw new Error(
+          `Invalid --frame "${values.frame}". Expected none, browser, window, or minimal.`
+        );
+      }
+      if (values.mode && values.mode !== 'tour' && values.mode !== 'guide') {
+        throw new Error(`Invalid --mode "${values.mode}". Expected tour or guide.`);
+      }
       const guide = createEmptyGuide({
         title: values.title || 'Untitled Step Guide',
         subtitle: values.subtitle,
         author: values.author,
         theme: (values.theme as GuideThemeId) || 'paper-light',
+        frameStyle: (values.frame as FrameStyle) || 'browser',
         defaultViewMode: (values.mode as ViewMode) || 'tour',
       });
       saveGuideFile(outPath, guide);
@@ -331,17 +486,24 @@ export function runCli(argv: string[]): number {
     }
 
     if (command === 'inspect') {
-      const { positionals } = parseArgs({
+      const { values, positionals } = parseArgs({
         args: rest,
         allowPositionals: true,
+        allowNegative: true,
         options: {
           compact: { type: 'boolean', default: true },
+          full: { type: 'boolean', default: false },
+          step: { type: 'string' },
         },
       });
       const filePath = positionals[0];
       if (!filePath) throw new Error('Missing .stepguide file path.');
       const guide = loadGuideFile(filePath);
-      const digest = createCompactDigest(guide);
+      const stepId = values.step?.trim() || undefined;
+      const useFull = values.full || !values.compact || Boolean(stepId);
+      const digest = useFull
+        ? createFullDigest(guide, stepId)
+        : createCompactDigest(guide);
       console.log(JSON.stringify(digest, null, 2));
       return 0;
     }
@@ -356,9 +518,13 @@ export function runCli(argv: string[]): number {
           image: { type: 'string' },
           inline: { type: 'boolean', default: false },
           note: { type: 'string' },
+          'note-file': { type: 'string' },
+          callout: { type: 'string' },
           code: { type: 'string' },
+          'code-file': { type: 'string' },
           lang: { type: 'string' },
           caption: { type: 'string' },
+          svg: { type: 'string' },
           'svg-file': { type: 'string' },
           hotspot: { type: 'string', multiple: true },
           highlight: { type: 'string', multiple: true },
@@ -370,13 +536,26 @@ export function runCli(argv: string[]): number {
       if (!filePath) throw new Error('Missing .stepguide file path.');
       const guide = loadGuideFile(filePath);
 
+      const noteContent = values['note-file']
+        ? fs.readFileSync(path.resolve(values['note-file']), 'utf8')
+        : values.note;
+      const codeContent = values['code-file']
+        ? fs.readFileSync(path.resolve(values['code-file']), 'utf8')
+        : values.code;
+      const svgMarkup =
+        values.svg !== undefined
+          ? values.svg
+          : values['svg-file']
+            ? fs.readFileSync(path.resolve(values['svg-file']), 'utf8')
+            : undefined;
+
       const inferredKind: StepKind = values.kind
         ? (values.kind as StepKind)
         : values.image
           ? 'image'
-          : values.code
+          : codeContent !== undefined
             ? 'code'
-            : values['svg-file']
+            : svgMarkup !== undefined
               ? 'diagram'
               : 'note';
 
@@ -399,7 +578,8 @@ export function runCli(argv: string[]): number {
         id: stepId,
         kind: inferredKind,
         title: values.title?.trim() || `Step ${guide.steps.length + 1}`,
-        bodyMarkdown: values.note,
+        bodyMarkdown: noteContent,
+        callout: values.callout !== undefined ? parseCalloutArg(values.callout) : undefined,
         annotations,
         metadata: { source: 'agent' },
       };
@@ -427,17 +607,16 @@ export function runCli(argv: string[]): number {
         };
       }
 
-      if (values.code) {
+      if (codeContent !== undefined) {
         step.codeBlock = {
           language: values.lang || 'bash',
-          code: values.code,
+          code: codeContent,
           caption: values.caption,
         };
       }
 
-      if (values['svg-file']) {
-        const rawSvg = fs.readFileSync(path.resolve(values['svg-file']), 'utf8');
-        step.diagramSvg = sanitizeSvgMarkup(rawSvg).svg;
+      if (svgMarkup !== undefined) {
+        step.diagramSvg = sanitizeSvgMarkup(svgMarkup).svg;
       }
 
       guide.steps.push(step);
@@ -551,7 +730,11 @@ export function runCli(argv: string[]): number {
       if (!filePath || !outPath) {
         throw new Error('Usage: stepguide export-md <file.stepguide> -o <out.md>');
       }
-      const guide = loadGuideFile(filePath);
+      const rawGuide = loadGuideFile(filePath);
+      const guide = resolveSidecarMediaForExport(
+        rawGuide,
+        path.dirname(path.resolve(filePath))
+      );
       const absOut = path.resolve(outPath);
       const assetsDirName = values['assets-dir'] || './assets';
       const result = exportGuideToMarkdown(guide, {

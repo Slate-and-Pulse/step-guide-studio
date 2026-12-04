@@ -19,6 +19,7 @@ import {
 import { STARTER_DEMOS } from '../src/core/demos.js';
 import {
   createCompactDigest,
+  createFullDigest,
   sanitizeSvgMarkup,
   validateStepGuide,
 } from '../src/core/validate.js';
@@ -46,6 +47,15 @@ import {
   rewriteGuideForAudience,
 } from '../src/ai/guideAssist.js';
 import { createDefaultAiConfig } from '../src/ai/providers.js';
+import {
+  hydrateSidecarMedia,
+  restoreSidecarMedia,
+} from '../src/vscode/sidecarBridge.js';
+import {
+  applyLmEditOps,
+  resolveWorkspaceFilePath,
+} from '../src/vscode/lmOps.js';
+import { isWebviewToExtensionMessage } from '../src/vscode/protocol.js';
 
 describe('Schema v1 determinism and coordinate normalization', () => {
   it('converts pixel coordinates to integer permille 0..10000 and back cleanly', () => {
@@ -202,6 +212,62 @@ describe('Validator, SVG sanitizer, and compact agent digest', () => {
     assert.ok(!svg.includes('onload'));
     assert.ok(!svg.includes('https://evil.test'));
   });
+
+  it('injects xmlns on svg, warns on empty diagram steps, and builds full single-step digests without data URIs', () => {
+    const injected = sanitizeSvgMarkup("<svg viewBox='0 0 10 10'><rect width='10' height='10'/></svg>");
+    assert.ok(injected.svg.includes('xmlns="http://www.w3.org/2000/svg"'));
+
+    const emptyDiagramGuide = createEmptyGuide({ title: 'Diagram Warning Check' });
+    emptyDiagramGuide.steps.push({
+      id: 'step-01',
+      kind: 'diagram',
+      title: 'Missing SVG',
+      annotations: [],
+    });
+    const validation = validateStepGuide(emptyDiagramGuide, { fix: false });
+    assert.ok(validation.issues.some(i => i.code === 'DIAGRAM_STEP_WITHOUT_SVG' && i.severity === 'warning'));
+
+    const twoStepGuide = createEmptyGuide({ title: 'Full Digest Check' });
+    twoStepGuide.steps.push(
+      {
+        id: 'step-01',
+        kind: 'image',
+        title: 'Inspect Target',
+        bodyMarkdown: 'Full markdown instructions for **step one**.',
+        callout: { tone: 'tip', text: 'Use keyboard shortcuts' },
+        codeBlock: { language: 'bash', code: 'echo "hello"', caption: 'Check output' },
+        media: {
+          src: 'data:image/png;base64,' + 'B'.repeat(256),
+          mimeType: 'image/png',
+          width: 800,
+          height: 600,
+          alt: 'Screenshot',
+        },
+        annotations: [],
+      },
+      {
+        id: 'step-02',
+        kind: 'note',
+        title: 'Summary',
+        bodyMarkdown: 'Second step copy',
+        annotations: [],
+      }
+    );
+
+    const fullDigest = createFullDigest(twoStepGuide, 'step-01');
+    assert.equal(fullDigest.stepCount, 2);
+    assert.equal(fullDigest.steps.length, 1);
+    assert.equal(fullDigest.steps[0]?.id, 'step-01');
+    assert.equal(fullDigest.steps[0]?.bodyMarkdown, 'Full markdown instructions for **step one**.');
+    assert.deepEqual(fullDigest.steps[0]?.callout, { tone: 'tip', text: 'Use keyboard shortcuts' });
+    assert.deepEqual(fullDigest.steps[0]?.codeBlock, {
+      language: 'bash',
+      code: 'echo "hello"',
+      caption: 'Check output',
+    });
+    assert.ok(fullDigest.steps[0]?.media?.src.startsWith('[inline-data-uri:'));
+    assert.ok(!JSON.stringify(fullDigest).includes('BBBB'));
+  });
 });
 
 describe('CSP-safe Markdown parser and themes', () => {
@@ -246,6 +312,37 @@ describe('CSP-safe Markdown parser and themes', () => {
     const cssBlock = serializeThemeCssBlock('warm-editorial');
     assert.ok(cssBlock.includes('color-scheme: light;'));
     assert.ok(cssBlock.includes('--sg-bg: #f8f4ec;'));
+  });
+
+  it('includes contrast vars across all 4 themes and computes dynamic accent contrast from luminance', () => {
+    for (const themeId of ['paper-light', 'midnight-slate', 'warm-editorial', 'high-contrast'] as const) {
+      const vars = getThemeCssVars(themeId);
+      assert.ok(vars['--sg-hotspot-contrast'], `${themeId} must define --sg-hotspot-contrast`);
+      assert.ok(vars['--sg-green-contrast'], `${themeId} must define --sg-green-contrast`);
+    }
+    assert.equal(getThemeCssVars('high-contrast')['--sg-hotspot-contrast'], '#000000');
+    assert.equal(getThemeCssVars('high-contrast')['--sg-green-contrast'], '#000000');
+    assert.equal(getThemeCssVars('midnight-slate')['--sg-hotspot-contrast'], '#0b1220');
+    assert.equal(getThemeCssVars('midnight-slate')['--sg-green-contrast'], '#0b1220');
+
+    assert.equal(getThemeCssVars('paper-light', '#facc15')['--sg-accent-contrast'], '#0b1220');
+    assert.equal(getThemeCssVars('paper-light', '#1e3a8a')['--sg-accent-contrast'], '#ffffff');
+  });
+
+  it('parses underscore _italic_ tokens without splitting snake_case_identifier', () => {
+    const blocks = parseSafeMarkdown('Use _italic_ emphasis with snake_case_identifier intact.');
+    assert.equal(blocks.length, 1);
+    assert.equal(blocks[0]?.type, 'paragraph');
+    if (blocks[0]?.type === 'paragraph') {
+      const emNodes = blocks[0].children.filter(c => c.type === 'em');
+      assert.equal(emNodes.length, 1);
+      assert.deepEqual(emNodes[0], {
+        type: 'em',
+        children: [{ type: 'text', text: 'italic' }],
+      });
+      const textNodes = blocks[0].children.filter(c => c.type === 'text');
+      assert.ok(textNodes.some(t => t.type === 'text' && t.text.includes('snake_case_identifier')));
+    }
   });
 });
 
@@ -473,6 +570,39 @@ describe('Starter demos, HTML exporter, and Markdown exporter', () => {
     assert.ok(result.markdown.includes('./guide-assets/step-03.svg'));
     assert.equal(result.assets.length, 2);
   });
+
+  it('exports callout annotations and sanitizes diagramSvg in Markdown export', () => {
+    const guide = createEmptyGuide({ title: 'Markdown Diagram Security' });
+    guide.steps.push({
+      id: 'step-01',
+      kind: 'diagram',
+      title: 'Pipeline Diagram',
+      diagramSvg:
+        '<svg viewBox="0 0 10 10"><script>alert(1)</script><rect onclick="evil()" width="10" height="10"/></svg>',
+      annotations: [
+        {
+          id: 'co-01',
+          type: 'callout',
+          x: 4000,
+          y: 4000,
+          text: 'Inspect retry budget',
+        },
+      ],
+    });
+
+    const result = exportGuideToMarkdown(guide, {
+      assetMode: 'relative',
+      assetsDir: './assets',
+    });
+    assert.ok(result.markdown.includes('**Note:** Inspect retry budget'));
+    assert.equal(result.assets.length, 1);
+    const commaIdx = result.assets[0]!.dataUrl.indexOf(',');
+    assert.ok(commaIdx > 0);
+    const exportedSvg = decodeURIComponent(result.assets[0]!.dataUrl.slice(commaIdx + 1));
+    assert.ok(exportedSvg.includes('xmlns="http://www.w3.org/2000/svg"'));
+    assert.ok(!exportedSvg.includes('<script'));
+    assert.ok(!exportedSvg.includes('onclick'));
+  });
 });
 
 describe('Optional zero-backend AI Assist', () => {
@@ -626,5 +756,252 @@ describe('Zero-dependency Agent CLI (dist/cli.js)', () => {
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it('supports minimal frames, callout/svg steps, full single-step inspect, batch edit ops, and sidecar Markdown asset export', () => {
+    const cliPath = path.resolve('dist/cli.js');
+    assert.ok(fs.existsSync(cliPath), 'dist/cli.js must be built');
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stepguide-cli-track1-'));
+    try {
+      const guideFile = path.join(tmpDir, 'track1.stepguide');
+      const svgAsset = path.join(tmpDir, 'sidecar-screen.svg');
+      const opsFile = path.join(tmpDir, 'ops.json');
+      const outMd = path.join(tmpDir, 'exported', 'guide.md');
+
+      fs.writeFileSync(
+        svgAsset,
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450"><rect width="800" height="450" fill="#0f172a"/></svg>',
+        'utf8'
+      );
+
+      // 1. create --frame minimal
+      execFileSync(process.execPath, [
+        cliPath,
+        'create',
+        guideFile,
+        '--title',
+        'Track 1 CLI Guide',
+        '--frame',
+        'minimal',
+      ]);
+      const created = JSON.parse(fs.readFileSync(guideFile, 'utf8')) as StepGuideV1;
+      assert.equal(created.frameStyle, 'minimal');
+
+      // 2. add-step with sidecar image, hotspot, highlight, callout, note, and code
+      execFileSync(process.execPath, [
+        cliPath,
+        'add-step',
+        guideFile,
+        '--title',
+        'Keyboard Navigation',
+        '--image',
+        svgAsset,
+        '--hotspot',
+        '5000,4000:Next Step',
+        '--highlight',
+        '1000,1000,2000,2000:amber',
+        '--callout',
+        'tip:Use keyboard',
+        '--note',
+        'Full markdown body for step one.',
+        '--code',
+        'echo ok',
+        '--lang',
+        'bash',
+      ]);
+
+      // 3. add-step --svg
+      execFileSync(process.execPath, [
+        cliPath,
+        'add-step',
+        guideFile,
+        '--title',
+        'Inline Diagram',
+        '--svg',
+        "<svg viewBox='0 0 10 10'><rect width='10' height='10'/></svg>",
+      ]);
+
+      // 4. inspect --full --step step-01
+      const inspectOut = execFileSync(
+        process.execPath,
+        [cliPath, 'inspect', guideFile, '--full', '--step', 'step-01'],
+        { encoding: 'utf8' }
+      );
+      const fullDigest = JSON.parse(inspectOut) as {
+        stepCount: number;
+        steps: Array<{
+          id: string;
+          bodyMarkdown?: string;
+          callout?: { tone: string; text: string };
+          codeBlock?: { language: string; code: string };
+          media?: { src: string };
+          annotations: Array<{ id: string; type: string }>;
+        }>;
+      };
+      assert.equal(fullDigest.stepCount, 2);
+      assert.equal(fullDigest.steps.length, 1);
+      assert.equal(fullDigest.steps[0]?.id, 'step-01');
+      assert.equal(fullDigest.steps[0]?.bodyMarkdown, 'Full markdown body for step one.');
+      assert.deepEqual(fullDigest.steps[0]?.callout, { tone: 'tip', text: 'Use keyboard' });
+      assert.equal(fullDigest.steps[0]?.codeBlock?.code, 'echo ok');
+      assert.equal(fullDigest.steps[0]?.media?.src, './sidecar-screen.svg');
+      assert.equal(fullDigest.steps[0]?.annotations.length, 2);
+
+      // 5. edit --ops (deleteAnnotation + reorderSteps)
+      const highlightAnn = fullDigest.steps[0]?.annotations.find(a => a.type === 'highlight');
+      assert.ok(highlightAnn);
+      fs.writeFileSync(
+        opsFile,
+        JSON.stringify([
+          { op: 'deleteAnnotation', stepId: 'step-01', annotationId: highlightAnn.id },
+          { op: 'reorderSteps', order: ['step-02', 'step-01'] },
+        ]),
+        'utf8'
+      );
+      execFileSync(process.execPath, [cliPath, 'edit', guideFile, '--ops', opsFile]);
+
+      const edited = JSON.parse(fs.readFileSync(guideFile, 'utf8')) as StepGuideV1;
+      assert.deepEqual(
+        edited.steps.map(s => s.id),
+        ['step-02', 'step-01']
+      );
+      assert.ok(edited.steps[0]?.diagramSvg?.includes('xmlns="http://www.w3.org/2000/svg"'));
+      assert.equal(edited.steps[1]?.annotations.length, 1);
+      assert.equal(edited.steps[1]?.annotations[0]?.type, 'hotspot');
+
+      // 6. export-md on sidecar .stepguide writes assets and valid relative links
+      const exportOut = execFileSync(
+        process.execPath,
+        [cliPath, 'export-md', guideFile, '-o', outMd, '--assets-dir', './md-assets'],
+        { encoding: 'utf8' }
+      );
+      const exportResult = JSON.parse(exportOut) as { ok: boolean; assetsWritten: number };
+      assert.equal(exportResult.ok, true);
+      assert.equal(exportResult.assetsWritten, 2);
+
+      const md = fs.readFileSync(outMd, 'utf8');
+      assert.ok(md.includes('> **Tip:** Use keyboard'));
+      assert.ok(md.includes('(./md-assets/step-02.svg)'));
+      assert.ok(md.includes('(./md-assets/step-01.svg)'));
+      assert.ok(fs.existsSync(path.join(path.dirname(outMd), 'md-assets', 'step-02.svg')));
+      assert.ok(fs.existsSync(path.join(path.dirname(outMd), 'md-assets', 'step-01.svg')));
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('VS Code Extension sidecar bridge, protocol, LM ops, and bundles', () => {
+  it('hydrates sidecar assets for webview editing and restores unchanged relative paths on save', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stepguide-vscode-sidecar-'));
+    try {
+      const assetsDir = path.join(tmpDir, 'assets');
+      fs.mkdirSync(assetsDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(assetsDir, 'step-01.svg'),
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 60"><rect width="100" height="60" fill="#2563eb"/></svg>',
+        'utf8'
+      );
+
+      const guide = createEmptyGuide({ title: 'Sidecar Guide' });
+      guide.steps.push({
+        id: 'step-01',
+        kind: 'image',
+        title: 'Open Panel',
+        media: {
+          src: './assets/step-01.svg',
+          mimeType: 'image/svg+xml',
+          width: 100,
+          height: 60,
+          alt: 'Panel',
+        },
+        annotations: [],
+      });
+
+      const hydrated = hydrateSidecarMedia(guide, tmpDir, { allowedRootDir: tmpDir });
+      assert.equal(hydrated.missingAssets.length, 0);
+      assert.ok(hydrated.guide.steps[0]?.media?.src.startsWith('data:image/svg+xml;charset=utf-8,'));
+
+      // Unchanged image restores back to ./assets/step-01.svg
+      const restored = restoreSidecarMedia(hydrated.guide, hydrated.sidecarMap);
+      assert.equal(restored.steps[0]?.media?.src, './assets/step-01.svg');
+
+      // Replaced/baked image keeps its new data URI
+      const bakedCopy = structuredClone(hydrated.guide);
+      bakedCopy.steps[0]!.media!.src = 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4';
+      const restoredBaked = restoreSidecarMedia(bakedCopy, hydrated.sidecarMap);
+      assert.equal(restoredBaked.steps[0]?.media?.src, 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4');
+
+      // Path escape is rejected
+      const escapeGuide = createEmptyGuide({ title: 'Escape Test' });
+      escapeGuide.steps.push({
+        id: 'step-01',
+        kind: 'image',
+        title: 'Bad Path',
+        media: {
+          src: '../../etc/passwd',
+          mimeType: 'image/png',
+          width: 100,
+          height: 60,
+          alt: 'Bad',
+        },
+        annotations: [],
+      });
+      const escaped = hydrateSidecarMedia(escapeGuide, tmpDir, { allowedRootDir: tmpDir });
+      assert.deepEqual(escaped.missingAssets, ['../../etc/passwd']);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('applies VS Code LM edit ops cleanly and enforces workspace path boundaries', () => {
+    const base = createEmptyGuide({ title: 'Initial Guide' });
+    const updated = applyLmEditOps(base, [
+      { op: 'updateMeta', title: 'Agent Walkthrough', author: 'Copilot', frameStyle: 'minimal' },
+      { op: 'addStep', id: 'step-01', kind: 'note', title: 'Overview', bodyMarkdown: 'Start here.' },
+      {
+        op: 'addStep',
+        id: 'step-02',
+        kind: 'code',
+        title: 'Run Build',
+        codeBlock: { language: 'bash', code: 'npm run build' },
+      },
+      {
+        op: 'addAnnotation',
+        stepId: 'step-01',
+        annotation: { type: 'callout', x: 5000, y: 5000, text: 'Key point' },
+      },
+      { op: 'reorderSteps', order: ['step-02', 'step-01'] },
+    ]);
+
+    assert.equal(updated.title, 'Agent Walkthrough');
+    assert.equal(updated.author, 'Copilot');
+    assert.equal(updated.frameStyle, 'minimal');
+    assert.deepEqual(
+      updated.steps.map(s => s.id),
+      ['step-02', 'step-01']
+    );
+    assert.equal(updated.steps[1]?.annotations.length, 1);
+
+    const workspaceRoot = path.resolve('/tmp/fake-workspace');
+    const okPath = resolveWorkspaceFilePath('docs/demo.stepguide', [workspaceRoot]);
+    assert.equal(okPath.absPath, path.join(workspaceRoot, 'docs', 'demo.stepguide'));
+    assert.throws(() => resolveWorkspaceFilePath('../secret.stepguide', [workspaceRoot]));
+
+    assert.equal(isWebviewToExtensionMessage({ type: 'ready' }), true);
+    assert.equal(isWebviewToExtensionMessage({ type: 'copyText', requestId: '1', text: 'hi' }), true);
+    assert.equal(isWebviewToExtensionMessage({ type: 'unknown' }), false);
+  });
+
+  it('builds dist/extension.cjs and dist/vscode/webview.js cleanly', () => {
+    const extBundle = path.resolve('dist/extension.cjs');
+    const webviewBundle = path.resolve('dist/vscode/webview.js');
+    const webviewCss = path.resolve('dist/vscode/app.css');
+    assert.ok(fs.existsSync(extBundle), 'dist/extension.cjs must exist');
+    assert.ok(fs.existsSync(webviewBundle), 'dist/vscode/webview.js must exist');
+    assert.ok(fs.existsSync(webviewCss), 'dist/vscode/app.css must exist');
+    assert.ok(fs.statSync(extBundle).size > 1000);
+    assert.ok(fs.statSync(webviewBundle).size > 1000);
   });
 });

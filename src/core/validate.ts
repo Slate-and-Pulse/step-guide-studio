@@ -3,14 +3,19 @@ import {
   type CalloutTone,
   COORD_MAX,
   type FrameStyle,
+  type GuideBrand,
   type GuideThemeId,
   type MediaMimeType,
   type RedactionMode,
   SCHEMA_VERSION,
   type StepAnnotation,
+  type StepCallout,
+  type StepCodeBlock,
   type StepGuideV1,
   type StepItem,
   type StepKind,
+  type StepMedia,
+  type StepMetadata,
   type ViewMode,
   canonicalizeStepGuide,
   clampCoord,
@@ -87,7 +92,15 @@ export function sanitizeSvgMarkup(rawSvg: string): { svg: string; modified: bool
   svg = svg.replace(/@import\b[^;]+;?/gi, '');
   svg = svg.replace(/url\s*\(\s*['"]?\s*(?:https?:|\/\/|javascript:|data:)[^)]*\)/gi, 'none');
 
-  return { svg: svg.trim(), modified: svg.trim() !== original };
+  const sanitized = svg.trim();
+  const modified = sanitized !== original;
+
+  // Ensure the opening <svg ...> tag includes xmlns so data:image/svg+xml <img> elements render reliably
+  const withXmlns = sanitized.replace(/<svg\b([^>]*)>/i, (full, attrs: string) =>
+    /\bxmlns\s*=/i.test(attrs) ? full : `<svg xmlns="http://www.w3.org/2000/svg"${attrs}>`
+  );
+
+  return { svg: withXmlns, modified };
 }
 
 export function validateStepGuide(
@@ -566,6 +579,13 @@ export function validateStepGuide(
         });
       }
       step.diagramSvg = fix ? sanitized.svg : rawStep.diagramSvg;
+    } else if (kind === 'diagram') {
+      issues.push({
+        severity: 'warning',
+        path: `${stepPath}.diagramSvg`,
+        code: 'DIAGRAM_STEP_WITHOUT_SVG',
+        message: 'Diagram step does not have diagramSvg attached yet.',
+      });
     }
 
     if (isRecord(rawStep.metadata)) {
@@ -751,4 +771,117 @@ export function createCompactDigest(guide: StepGuideV1): CompactGuideDigest {
     unbakedRedactionStepIds,
     steps,
   };
+}
+
+export interface FullStepDigest {
+  index: number;
+  id: string;
+  kind: StepKind;
+  title: string;
+  bodyMarkdown?: string;
+  callout?: StepCallout;
+  media?: StepMedia;
+  codeBlock?: StepCodeBlock;
+  diagramSvg?: string;
+  annotations: StepAnnotation[];
+  metadata?: StepMetadata;
+}
+
+export interface FullGuideDigest {
+  schemaVersion: 1;
+  id: string;
+  title: string;
+  subtitle?: string;
+  author?: string;
+  createdAt: string;
+  updatedAt: string;
+  theme: GuideThemeId;
+  frameStyle: FrameStyle;
+  defaultViewMode: ViewMode;
+  brand?: GuideBrand;
+  stepCount: number;
+  unbakedRedactionStepIds: string[];
+  steps: FullStepDigest[];
+}
+
+function redactInlineDataUri(src: string): string {
+  return src.startsWith('data:') ? `[inline-data-uri: ${src.length} chars]` : src;
+}
+
+/**
+ * Produces a full JSON-friendly guide digest (optionally filtered to a single stepId),
+ * preserving complete step content while replacing inline data: URIs with short placeholders.
+ */
+export function createFullDigest(guide: StepGuideV1, stepId?: string): FullGuideDigest {
+  const unbakedRedactionStepIds: string[] = [];
+  const steps: FullStepDigest[] = [];
+
+  for (let index = 0; index < guide.steps.length; index += 1) {
+    const step = guide.steps[index]!;
+    const hasUnbaked =
+      step.annotations.some(a => a.type === 'redaction') && !step.media?.redactionsBaked;
+    if (hasUnbaked) {
+      unbakedRedactionStepIds.push(step.id);
+    }
+    if (stepId && step.id !== stepId) {
+      continue;
+    }
+
+    const digestStep: FullStepDigest = {
+      index: index + 1,
+      id: step.id,
+      kind: step.kind,
+      title: step.title,
+      annotations: structuredClone(step.annotations),
+    };
+    if (step.bodyMarkdown !== undefined) {
+      digestStep.bodyMarkdown = step.bodyMarkdown;
+    }
+    if (step.callout) {
+      digestStep.callout = { ...step.callout };
+    }
+    if (step.media) {
+      digestStep.media = {
+        ...step.media,
+        src: redactInlineDataUri(step.media.src),
+      };
+    }
+    if (step.codeBlock) {
+      digestStep.codeBlock = { ...step.codeBlock };
+    }
+    if (step.diagramSvg !== undefined) {
+      digestStep.diagramSvg = step.diagramSvg;
+    }
+    if (step.metadata) {
+      digestStep.metadata = { ...step.metadata };
+    }
+    steps.push(digestStep);
+  }
+
+  const out: FullGuideDigest = {
+    schemaVersion: SCHEMA_VERSION,
+    id: guide.id,
+    title: guide.title,
+    createdAt: guide.createdAt,
+    updatedAt: guide.updatedAt,
+    theme: guide.theme,
+    frameStyle: guide.frameStyle,
+    defaultViewMode: guide.defaultViewMode,
+    stepCount: guide.steps.length,
+    unbakedRedactionStepIds,
+    steps,
+  };
+  if (guide.subtitle !== undefined) {
+    out.subtitle = guide.subtitle;
+  }
+  if (guide.author !== undefined) {
+    out.author = guide.author;
+  }
+  if (guide.brand) {
+    out.brand = {
+      ...guide.brand,
+      logoSrc: guide.brand.logoSrc ? redactInlineDataUri(guide.brand.logoSrc) : undefined,
+    };
+  }
+  return out;
 }

@@ -34,13 +34,16 @@ async function bootWebApp(): Promise<void> {
 
   let initialGuide: StepGuideV1 | null = null;
   let readOnlyUrl: string | null = null;
+  let initialError: string | null = null;
 
   if (srcParam) {
     try {
       initialGuide = await fetchRemoteStepGuide(srcParam);
       readOnlyUrl = srcParam;
-    } catch {
+    } catch (err) {
       initialGuide = null;
+      const reason = err instanceof Error ? err.message : String(err);
+      initialError = `Could not load shared guide from URL (${srcParam}): ${reason}. Loaded your local workspace instead.`;
     }
   }
 
@@ -53,7 +56,11 @@ async function bootWebApp(): Promise<void> {
   }
 
   render(
-    <EditorApp initialGuide={initialGuide} initialReadOnlyUrl={readOnlyUrl} />,
+    <EditorApp
+      initialGuide={initialGuide}
+      initialReadOnlyUrl={readOnlyUrl}
+      initialError={initialError}
+    />,
     rootEl
   );
 }

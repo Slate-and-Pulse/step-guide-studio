@@ -1,4 +1,5 @@
 import type { JSX } from 'preact';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import {
   type AnnotationColor,
   COORD_MAX,
@@ -6,6 +7,7 @@ import {
   type StepItem,
 } from '../core/schema.js';
 import { sanitizeSvgMarkup } from '../core/validate.js';
+import type { CopyCodeHandler } from '../ui/SafeMarkdownView.js';
 
 export interface StepMediaStageProps {
   step: StepItem;
@@ -15,7 +17,7 @@ export interface StepMediaStageProps {
   nudgeHotspot?: boolean;
   onHotspotClick?: (stepIndexAdvance: boolean) => void;
   onStageBackgroundClick?: () => void;
-  onCopyCode?: (code: string) => void;
+  onCopyCode?: CopyCodeHandler;
 }
 
 function colorToken(color?: AnnotationColor): string {
@@ -64,7 +66,33 @@ export function StepMediaStage({
   onStageBackgroundClick,
   onCopyCode,
 }: StepMediaStageProps): JSX.Element | null {
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    setCopied(false);
+  }, [step.id]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== undefined) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
   if (step.kind === 'code' && step.codeBlock) {
+    const handleCopy = async () => {
+      if (!onCopyCode) return;
+      const result = await onCopyCode(step.codeBlock!.code);
+      if (result === false) return;
+      setCopied(true);
+      if (copyTimerRef.current !== undefined) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => setCopied(false), 1800);
+    };
+
     return (
       <div class="sg-stage-card sg-stage-code">
         <div class="sg-code-header">
@@ -76,9 +104,9 @@ export function StepMediaStage({
             <button
               type="button"
               class="sg-btn sg-btn-ghost sg-btn-xs"
-              onClick={() => onCopyCode(step.codeBlock!.code)}
+              onClick={handleCopy}
             >
-              Copy command
+              {copied ? 'Copied' : 'Copy'}
             </button>
           ) : null}
         </div>
@@ -111,17 +139,28 @@ export function StepMediaStage({
   const arrows = step.annotations.filter(a => a.type === 'arrow');
   const callouts = step.annotations.filter(a => a.type === 'callout');
   const hotspots = step.annotations.filter(a => a.type === 'hotspot');
+  const zoomLoupes = step.annotations.filter(a => a.type === 'zoomLoupe');
   // Unbaked redactions are masked as a defensive fallback if previewing a raw source file
   const fallbackRedactions = step.media.redactionsBaked
     ? []
     : step.annotations.filter(a => a.type === 'redaction');
+
+  const mediaW = step.media.width;
+  const mediaH = step.media.height;
+  const minDim = Math.min(mediaW, mediaH);
+  const sx = (v: number): number => (v / COORD_MAX) * mediaW;
+  const sy = (v: number): number => (v / COORD_MAX) * mediaH;
+  const hlStroke = Math.max(2, minDim * 0.0045);
+  const arrowStroke = Math.max(2.5, minDim * 0.0055);
+  const rectRx = Math.max(4, minDim * 0.009);
+  const escapedBgSrc = step.media.src.replace(/["\\]/g, '\\$&');
 
   return (
     <figure class={`sg-frame sg-frame-${frameStyle}`}>
       {renderFrameChrome(frameStyle, step.title, step.metadata?.url)}
       <div
         class="sg-media-stage"
-        style={{ aspectRatio: `${step.media.width} / ${step.media.height}` }}
+        style={{ aspectRatio: `${mediaW} / ${mediaH}` }}
         onClick={
           interactive && onStageBackgroundClick
             ? () => onStageBackgroundClick()
@@ -131,8 +170,8 @@ export function StepMediaStage({
         <img
           src={step.media.src}
           alt={step.media.alt}
-          width={step.media.width}
-          height={step.media.height}
+          width={mediaW}
+          height={mediaH}
           class="sg-stage-img"
           draggable={false}
         />
@@ -140,8 +179,7 @@ export function StepMediaStage({
         {/* Vector annotation layer (highlights, arrows, defensive redaction mask) */}
         <svg
           class="sg-overlay-svg"
-          viewBox={`0 0 ${COORD_MAX} ${COORD_MAX}`}
-          preserveAspectRatio="none"
+          viewBox={`0 0 ${mediaW} ${mediaH}`}
           aria-hidden="true"
         >
           <defs>
@@ -163,11 +201,11 @@ export function StepMediaStage({
           {fallbackRedactions.map(red => (
             <rect
               key={red.id}
-              x={red.x}
-              y={red.y}
-              width={red.w}
-              height={red.h}
-              rx={60}
+              x={sx(red.x)}
+              y={sy(red.y)}
+              width={sx(red.w)}
+              height={sy(red.h)}
+              rx={rectRx * 0.75}
               fill="#181e29"
               fill-opacity="0.98"
             />
@@ -176,15 +214,15 @@ export function StepMediaStage({
           {highlights.map(hl => (
             <rect
               key={hl.id}
-              x={hl.x}
-              y={hl.y}
-              width={hl.w}
-              height={hl.h}
-              rx={80}
+              x={sx(hl.x)}
+              y={sy(hl.y)}
+              width={sx(hl.w)}
+              height={sy(hl.h)}
+              rx={rectRx}
               fill={colorToken(hl.color)}
               fill-opacity="0.12"
               stroke={colorToken(hl.color)}
-              stroke-width="38"
+              stroke-width={hlStroke}
             />
           ))}
 
@@ -193,12 +231,12 @@ export function StepMediaStage({
             return (
               <line
                 key={ar.id}
-                x1={ar.x1}
-                y1={ar.y1}
-                x2={ar.x2}
-                y2={ar.y2}
+                x1={sx(ar.x1)}
+                y1={sy(ar.y1)}
+                x2={sx(ar.x2)}
+                y2={sy(ar.y2)}
                 stroke={colorToken(colorKey)}
-                stroke-width="46"
+                stroke-width={arrowStroke}
                 stroke-linecap="round"
                 marker-end={`url(#sg-arrowhead-${step.id}-${colorKey})`}
               />
@@ -206,16 +244,58 @@ export function StepMediaStage({
           })}
         </svg>
 
+        {/* Zoom loupe magnified insets */}
+        {zoomLoupes.map(zl => {
+          const safeW = Math.max(1, zl.w);
+          const safeH = Math.max(1, zl.h);
+          const zoom = Math.max(1.1, zl.zoomFactor);
+          const scaleX = (zoom * COORD_MAX) / safeW;
+          const scaleY = (zoom * COORD_MAX) / safeH;
+          const cx = (zl.x + safeW / 2) / COORD_MAX;
+          const cy = (zl.y + safeH / 2) / COORD_MAX;
+          const posX =
+            scaleX > 1 ? Math.max(0, Math.min(100, ((cx * scaleX - 0.5) / (scaleX - 1)) * 100)) : 50;
+          const posY =
+            scaleY > 1 ? Math.max(0, Math.min(100, ((cy * scaleY - 0.5) / (scaleY - 1)) * 100)) : 50;
+          return (
+            <div
+              key={zl.id}
+              class="sg-zoom-loupe"
+              aria-hidden="true"
+              style={{
+                left: pct(zl.x),
+                top: pct(zl.y),
+                width: pct(zl.w),
+                height: pct(zl.h),
+                backgroundImage: `url("${escapedBgSrc}")`,
+                backgroundSize: `${scaleX * 100}% ${scaleY * 100}%`,
+                backgroundPosition: `${posX}% ${posY}%`,
+              }}
+            >
+              <span class="sg-zoom-badge">{zl.zoomFactor}x</span>
+            </div>
+          );
+        })}
+
         {/* Callout badges */}
-        {callouts.map(co => (
-          <div
-            key={co.id}
-            class="sg-callout-badge"
-            style={{ left: pct(co.x), top: pct(co.y) }}
-          >
-            {co.text}
-          </div>
-        ))}
+        {callouts.map(co => {
+          const coClass = [
+            'sg-callout-badge',
+            co.x < 1800 ? 'sg-callout-left' : co.x > 8200 ? 'sg-callout-right' : '',
+            co.y < 1400 ? 'sg-callout-top' : co.y > 8600 ? 'sg-callout-bottom' : '',
+          ]
+            .filter(Boolean)
+            .join(' ');
+          return (
+            <div
+              key={co.id}
+              class={coClass}
+              style={{ left: pct(co.x), top: pct(co.y) }}
+            >
+              {co.text}
+            </div>
+          );
+        })}
 
         {/* Hotspots: native interactive <button> in Tour Mode, numbered static badge in Guide Mode */}
         {hotspots.map(hs => {

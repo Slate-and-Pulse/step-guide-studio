@@ -9,6 +9,8 @@ export interface ViewerAppProps {
   guide: StepGuideV1;
   initialMode?: ViewMode;
   standalone?: boolean;
+  canPrint?: boolean;
+  onCopyText?: (text: string) => Promise<boolean>;
 }
 
 function applyThemeToDocument(themeId: GuideThemeId, accentColor?: string): void {
@@ -43,10 +45,28 @@ function CalloutBanner({ step }: { step: StepItem }): JSX.Element | null {
   );
 }
 
+function StepMetaStrip({ step }: { step: StepItem }): JSX.Element | null {
+  const source = step.metadata?.source;
+  const selector = step.metadata?.selector;
+  if (!source && !selector) return null;
+  return (
+    <div class="sg-step-meta-strip">
+      {source ? <span class="sg-meta-chip">Source: {source}</span> : null}
+      {selector ? (
+        <span class="sg-meta-selector">
+          Selector: <code>{selector}</code>
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
 export function ViewerApp({
   guide,
   initialMode,
   standalone = true,
+  canPrint = true,
+  onCopyText,
 }: ViewerAppProps): JSX.Element {
   const [mode, setMode] = useState<ViewMode>(initialMode ?? guide.defaultViewMode);
   const [themeId, setThemeId] = useState<GuideThemeId>(guide.theme);
@@ -55,6 +75,10 @@ export function ViewerApp({
   const [nudgeHotspot, setNudgeHotspot] = useState<boolean>(false);
   const [liveMessage, setLiveMessage] = useState<string>('');
   const nudgeTimerRef = useRef<number | undefined>(undefined);
+  const tourCardRef = useRef<HTMLElement | null>(null);
+  const stepHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const completeHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const pendingFocusRef = useRef<boolean>(false);
 
   const totalSteps = guide.steps.length;
   const clampedIndex = totalSteps > 0 ? Math.min(stepIndex, totalSteps - 1) : 0;
@@ -75,6 +99,7 @@ export function ViewerApp({
 
   const goToStep = (nextIndex: number) => {
     if (totalSteps === 0) return;
+    pendingFocusRef.current = true;
     if (nextIndex >= totalSteps) {
       setCompleted(true);
       setLiveMessage(`Completed all ${totalSteps} steps of ${guide.title}.`);
@@ -90,6 +115,23 @@ export function ViewerApp({
   };
 
   useEffect(() => {
+    if (mode !== 'tour' || !pendingFocusRef.current) return;
+    pendingFocusRef.current = false;
+    if (completed) {
+      completeHeadingRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    const card = tourCardRef.current;
+    if (card) {
+      const rect = card.getBoundingClientRect();
+      if (rect.top < 72 || rect.bottom > window.innerHeight) {
+        card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      }
+    }
+    stepHeadingRef.current?.focus({ preventScroll: true });
+  }, [clampedIndex, completed, mode]);
+
+  useEffect(() => {
     if (mode !== 'tour' || totalSteps === 0) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return;
@@ -99,7 +141,8 @@ export function ViewerApp({
         (target.tagName === 'INPUT' ||
           target.tagName === 'TEXTAREA' ||
           target.tagName === 'SELECT' ||
-          target.isContentEditable)
+          target.isContentEditable ||
+          Boolean(target.closest('.sg-controls')))
       ) {
         return;
       }
@@ -113,6 +156,12 @@ export function ViewerApp({
         } else if (clampedIndex > 0) {
           goToStep(clampedIndex - 1);
         }
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        goToStep(0);
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        goToStep(totalSteps - 1);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -128,17 +177,54 @@ export function ViewerApp({
     nudgeTimerRef.current = window.setTimeout(() => setNudgeHotspot(false), 1400);
   };
 
-  const handleCopyCode = async (code: string) => {
+  const handleCopyCode = async (code: string): Promise<boolean> => {
+    if (onCopyText) {
+      try {
+        const ok = await onCopyText(code);
+        if (ok) {
+          setLiveMessage('Copied snippet to clipboard.');
+          return true;
+        }
+      } catch {
+        // Fallback below
+      }
+    }
     try {
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(code);
         setLiveMessage('Copied snippet to clipboard.');
-        return;
+        return true;
       }
     } catch {
       // Fallback below
     }
+    if (typeof document !== 'undefined' && document.body) {
+      try {
+        const active = document.activeElement as HTMLElement | null;
+        const ta = document.createElement('textarea');
+        ta.value = code;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        ta.style.top = '0';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        ta.setSelectionRange(0, code.length);
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        active?.focus?.();
+        if (ok) {
+          setLiveMessage('Copied snippet to clipboard.');
+          return true;
+        }
+      } catch {
+        // Ignore fallback failure
+      }
+    }
     setLiveMessage('Copy unavailable in this browser context.');
+    return false;
   };
 
   const handlePrint = () => {
@@ -171,6 +257,12 @@ export function ViewerApp({
         <div class="sg-title-group">
           <h1 class="sg-guide-title">{guide.title}</h1>
           {guide.subtitle ? <p class="sg-guide-subtitle">{guide.subtitle}</p> : null}
+          <div class="sg-guide-meta">
+            {guide.author ? <span>By {guide.author}</span> : null}
+            <span>
+              {totalSteps} {totalSteps === 1 ? 'step' : 'steps'}
+            </span>
+          </div>
         </div>
 
         <nav class="sg-controls" aria-label="Walkthrough view and theme controls">
@@ -210,9 +302,11 @@ export function ViewerApp({
             </select>
           </label>
 
-          <button type="button" class="sg-btn sg-btn-ghost" onClick={handlePrint}>
-            Print / PDF
-          </button>
+          {canPrint ? (
+            <button type="button" class="sg-btn sg-btn-ghost" onClick={handlePrint}>
+              Print / PDF
+            </button>
+          ) : null}
         </nav>
       </header>
 
@@ -243,7 +337,9 @@ export function ViewerApp({
                 <div class="sg-complete-badge" aria-hidden="true">
                   ✓
                 </div>
-                <h2>Walkthrough Complete</h2>
+                <h2 ref={completeHeadingRef} tabIndex={-1}>
+                  Walkthrough Complete
+                </h2>
                 <p>
                   You finished all {totalSteps} steps of <strong>{guide.title}</strong>.
                 </p>
@@ -265,10 +361,12 @@ export function ViewerApp({
                 </div>
               </div>
             ) : currentStep ? (
-              <article class="sg-tour-card">
+              <article ref={tourCardRef} class="sg-tour-card">
                 <div class="sg-step-head">
                   <span class="sg-step-pill">Step {clampedIndex + 1}</span>
-                  <h2 class="sg-step-title">{currentStep.title}</h2>
+                  <h2 ref={stepHeadingRef} class="sg-step-title" tabIndex={-1}>
+                    {currentStep.title}
+                  </h2>
                 </div>
 
                 {currentStep.bodyMarkdown ? (
@@ -298,6 +396,8 @@ export function ViewerApp({
                   }
                   onCopyCode={handleCopyCode}
                 />
+
+                <StepMetaStrip step={currentStep} />
 
                 <div class="sg-tour-footer">
                   <button
@@ -340,9 +440,9 @@ export function ViewerApp({
         ) : (
           <ol class="sg-guide-list">
             {guide.steps.map((step, idx) => (
-              <li key={step.id} class="sg-guide-step-card">
+              <li key={step.id} id={`step-${step.id}`} class="sg-guide-step-card">
                 <div class="sg-step-head">
-                  <span class="sg-step-pill">{idx + 1}</span>
+                  <span class="sg-step-pill">Step {idx + 1}</span>
                   <h2 class="sg-step-title">{step.title}</h2>
                 </div>
                 {step.bodyMarkdown ? (
@@ -359,6 +459,7 @@ export function ViewerApp({
                   interactive={false}
                   onCopyCode={handleCopyCode}
                 />
+                <StepMetaStrip step={step} />
               </li>
             ))}
           </ol>

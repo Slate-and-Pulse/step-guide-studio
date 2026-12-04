@@ -1,0 +1,16 @@
+src/**
+test/**
+docs/**
+dist/web/**
+dist/test/**
+node_modules/**
+.github/**
+.vscode/**
+*.map
+**/*.map
+.mise.toml
+tsconfig.json
+esbuild.config.mjs
+STATE.md
+AGENTS.md
+DEVELOPMENT.md

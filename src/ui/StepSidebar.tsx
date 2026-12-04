@@ -132,7 +132,7 @@ export function StepSidebar({
                   ) : null}
                   {redactionCount > 0 ? (
                     <span class="sg-mini-pill sg-mini-pill-warn" title="Unbaked redactions">
-                      Redacted {redactionCount}
+                      Unbaked {redactionCount}
                     </span>
                   ) : null}
                 </div>

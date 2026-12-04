@@ -98,6 +98,41 @@ export function parseInlineMarkdown(input: string): MdInlineNode[] {
       }
     }
 
+    // Emphasis: _text_ (word-boundary aware so snake_case_identifiers stay intact)
+    if (
+      input[i] === '_' &&
+      (i === 0 || !/[a-zA-Z0-9_]/.test(input[i - 1] ?? '')) &&
+      i + 1 < input.length &&
+      !/[\s_]/.test(input[i + 1] ?? '')
+    ) {
+      let searchFrom = i + 1;
+      let end = -1;
+      while (searchFrom < input.length) {
+        const candidate = input.indexOf('_', searchFrom);
+        if (candidate === -1) break;
+        const prevChar = input[candidate - 1] ?? '';
+        const nextChar = input[candidate + 1] ?? '';
+        if (
+          candidate > i + 1 &&
+          !/\s/.test(prevChar) &&
+          (candidate + 1 >= input.length || !/[a-zA-Z0-9_]/.test(nextChar))
+        ) {
+          end = candidate;
+          break;
+        }
+        searchFrom = candidate + 1;
+      }
+      if (end > i + 1) {
+        flushText();
+        nodes.push({
+          type: 'em',
+          children: parseInlineMarkdown(input.slice(i + 1, end)),
+        });
+        i = end + 1;
+        continue;
+      }
+    }
+
     textBuf += input[i];
     i += 1;
   }

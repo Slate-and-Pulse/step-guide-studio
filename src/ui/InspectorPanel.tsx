@@ -4,14 +4,22 @@ import type {
   CalloutTone,
   RedactionMode,
   StepAnnotation,
+  StepGuideV1,
   StepItem,
   StepKind,
+  ViewMode,
 } from '../core/schema.js';
+import { GUIDE_THEMES } from '../core/themes.js';
 
 export interface InspectorPanelProps {
+  guide: StepGuideV1;
   step: StepItem | null;
   selectedAnnotationId: string | null;
+  onSelectAnnotation: (id: string | null) => void;
+  onUpdateGuide: (updater: (guide: StepGuideV1) => StepGuideV1) => void;
+  onUpdateGuideDebounced?: (updater: (guide: StepGuideV1) => StepGuideV1) => void;
   onUpdateStep: (updater: (step: StepItem) => StepItem) => void;
+  onUpdateStepDebounced?: (updater: (step: StepItem) => StepItem) => void;
   onDeleteAnnotation: (id: string) => void;
   onReplaceScreenshot: () => void;
   onBakeStepRedactions: () => void;
@@ -20,10 +28,52 @@ export interface InspectorPanelProps {
   bakingRedactions: boolean;
 }
 
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+function describeAnnotation(ann: StepAnnotation): { tag: string; detail: string } {
+  switch (ann.type) {
+    case 'hotspot':
+      return {
+        tag: 'Hotspot',
+        detail: ann.label?.trim() || (ann.stepBadge ? `Badge ${ann.stepBadge}` : 'Click target'),
+      };
+    case 'highlight':
+      return {
+        tag: 'Highlight',
+        detail: ann.color ?? 'accent',
+      };
+    case 'arrow':
+      return {
+        tag: 'Arrow',
+        detail: ann.color ?? 'accent',
+      };
+    case 'callout':
+      return {
+        tag: 'Callout',
+        detail: ann.text.trim() || 'Note',
+      };
+    case 'redaction':
+      return {
+        tag: 'Redact',
+        detail: `${ann.mode} (${ann.strength ?? 7}/10)`,
+      };
+    case 'zoomLoupe':
+      return {
+        tag: 'Zoom',
+        detail: `${ann.zoomFactor}x`,
+      };
+  }
+}
+
 export function InspectorPanel({
+  guide,
   step,
   selectedAnnotationId,
+  onSelectAnnotation,
+  onUpdateGuide,
+  onUpdateGuideDebounced,
   onUpdateStep,
+  onUpdateStepDebounced,
   onDeleteAnnotation,
   onReplaceScreenshot,
   onBakeStepRedactions,
@@ -31,10 +81,154 @@ export function InspectorPanel({
   aiBusy = false,
   bakingRedactions,
 }: InspectorPanelProps): JSX.Element {
+  const updateStepTyping = onUpdateStepDebounced ?? onUpdateStep;
+  const updateGuideTyping = onUpdateGuideDebounced ?? onUpdateGuide;
+
+  const themeDefaultAccent =
+    GUIDE_THEMES[guide.theme]?.vars['--sg-accent'] ?? '#2563eb';
+  const currentAccent = guide.brand?.accentColor ?? '';
+  const pickerAccent = HEX_COLOR_RE.test(currentAccent.trim())
+    ? currentAccent.trim()
+    : themeDefaultAccent;
+
+  const updateBrand = (
+    patch: Partial<{ accentColor: string | undefined; footerText: string | undefined }>,
+    debounced: boolean
+  ) => {
+    const apply = debounced ? updateGuideTyping : onUpdateGuide;
+    apply(prev => {
+      const nextBrand = {
+        ...prev.brand,
+        ...patch,
+      };
+      if (!nextBrand.accentColor?.trim()) delete nextBrand.accentColor;
+      if (!nextBrand.footerText?.trim()) delete nextBrand.footerText;
+      const hasAny =
+        Boolean(nextBrand.accentColor) ||
+        Boolean(nextBrand.footerText) ||
+        Boolean(nextBrand.logoSrc) ||
+        Boolean(nextBrand.hideAttribution);
+      return {
+        ...prev,
+        brand: hasAny ? nextBrand : undefined,
+      };
+    });
+  };
+
+  const guideSettingsBlock = (
+    <details class="sg-inspector-section sg-guide-settings">
+      <summary class="sg-details-summary">Guide Settings</summary>
+      <div class="sg-details-body">
+        <label class="sg-field">
+          <span class="sg-field-label">Subtitle</span>
+          <input
+            type="text"
+            class="sg-input"
+            value={guide.subtitle ?? ''}
+            placeholder="Optional short summary shown in header"
+            onInput={e => {
+              const val = (e.currentTarget as HTMLInputElement).value;
+              updateGuideTyping(prev => ({
+                ...prev,
+                subtitle: val.trim() ? val : undefined,
+              }));
+            }}
+          />
+        </label>
+
+        <label class="sg-field">
+          <span class="sg-field-label">Author</span>
+          <input
+            type="text"
+            class="sg-input"
+            value={guide.author ?? ''}
+            placeholder="Team or author name"
+            onInput={e => {
+              const val = (e.currentTarget as HTMLInputElement).value;
+              updateGuideTyping(prev => ({
+                ...prev,
+                author: val.trim() ? val : undefined,
+              }));
+            }}
+          />
+        </label>
+
+        <label class="sg-field">
+          <span class="sg-field-label">Default view mode</span>
+          <select
+            class="sg-select sg-input-full"
+            value={guide.defaultViewMode}
+            onChange={e => {
+              const defaultViewMode = (e.currentTarget as HTMLSelectElement)
+                .value as ViewMode;
+              onUpdateGuide(prev => ({ ...prev, defaultViewMode }));
+            }}
+          >
+            <option value="tour">Interactive Tour</option>
+            <option value="guide">Scrollable Guide</option>
+          </select>
+        </label>
+
+        <div class="sg-field">
+          <span class="sg-field-label">Brand accent color</span>
+          <div class="sg-inline-row">
+            <input
+              type="color"
+              class="sg-color-picker"
+              aria-label="Brand accent color picker"
+              value={pickerAccent}
+              onInput={e => {
+                const hex = (e.currentTarget as HTMLInputElement).value;
+                updateBrand({ accentColor: hex }, true);
+              }}
+            />
+            <input
+              type="text"
+              class="sg-input sg-mono"
+              aria-label="Brand accent hex color"
+              placeholder={themeDefaultAccent}
+              value={currentAccent}
+              onInput={e => {
+                const val = (e.currentTarget as HTMLInputElement).value;
+                updateBrand({ accentColor: val || undefined }, true);
+              }}
+            />
+            {currentAccent ? (
+              <button
+                type="button"
+                class="sg-btn sg-btn-ghost sg-btn-xs"
+                onClick={() => updateBrand({ accentColor: undefined }, false)}
+              >
+                Reset
+              </button>
+            ) : null}
+          </div>
+        </div>
+
+        <label class="sg-field">
+          <span class="sg-field-label">Footer text</span>
+          <input
+            type="text"
+            class="sg-input"
+            value={guide.brand?.footerText ?? ''}
+            placeholder="Optional custom footer note"
+            onInput={e => {
+              const val = (e.currentTarget as HTMLInputElement).value;
+              updateBrand({ footerText: val || undefined }, true);
+            }}
+          />
+        </label>
+      </div>
+    </details>
+  );
+
   if (!step) {
     return (
       <aside class="sg-inspector" aria-label="Step inspector">
-        <p class="sg-muted-hint">Select or add a step to inspect and edit its details.</p>
+        <div class="sg-inspector-section">
+          <p class="sg-muted-hint">Select or add a step to inspect and edit its details.</p>
+        </div>
+        {guideSettingsBlock}
       </aside>
     );
   }
@@ -45,9 +239,13 @@ export function InspectorPanel({
     ? 0
     : step.annotations.filter(a => a.type === 'redaction').length;
 
-  const updateAnnotation = (updater: (ann: StepAnnotation) => StepAnnotation) => {
+  const updateAnnotation = (
+    updater: (ann: StepAnnotation) => StepAnnotation,
+    debounced = false
+  ) => {
     if (!selectedAnn) return;
-    onUpdateStep(prev => ({
+    const apply = debounced ? updateStepTyping : onUpdateStep;
+    apply(prev => ({
       ...prev,
       annotations: prev.annotations.map(a =>
         a.id === selectedAnn.id ? updater(a) : a
@@ -68,7 +266,7 @@ export function InspectorPanel({
               title="Polish step title and notes with optional AI Assist"
               onClick={onPolishStepWithAi}
             >
-              AI Polish
+              {aiBusy ? 'Polishing...' : 'AI Polish'}
             </button>
           ) : null}
         </div>
@@ -81,7 +279,7 @@ export function InspectorPanel({
             value={step.title}
             onInput={e => {
               const title = (e.currentTarget as HTMLInputElement).value;
-              onUpdateStep(prev => ({ ...prev, title }));
+              updateStepTyping(prev => ({ ...prev, title }));
             }}
             onKeyDown={e => {
               if (e.isComposing || e.keyCode === 229) return;
@@ -122,7 +320,7 @@ export function InspectorPanel({
             placeholder="Explain what to do. Supports **bold**, `code`, and - [ ] checklists."
             onInput={e => {
               const bodyMarkdown = (e.currentTarget as HTMLTextAreaElement).value;
-              onUpdateStep(prev => ({ ...prev, bodyMarkdown }));
+              updateStepTyping(prev => ({ ...prev, bodyMarkdown }));
             }}
           />
         </label>
@@ -163,7 +361,7 @@ export function InspectorPanel({
               value={step.callout.text}
               onInput={e => {
                 const text = (e.currentTarget as HTMLInputElement).value;
-                onUpdateStep(prev =>
+                updateStepTyping(prev =>
                   prev.callout ? { ...prev, callout: { ...prev.callout, text } } : prev
                 );
               }}
@@ -211,7 +409,7 @@ export function InspectorPanel({
               value={step.codeBlock?.language ?? 'bash'}
               onInput={e => {
                 const language = (e.currentTarget as HTMLInputElement).value;
-                onUpdateStep(prev => ({
+                updateStepTyping(prev => ({
                   ...prev,
                   codeBlock: {
                     language,
@@ -230,7 +428,7 @@ export function InspectorPanel({
               value={step.codeBlock?.caption ?? ''}
               onInput={e => {
                 const caption = (e.currentTarget as HTMLInputElement).value;
-                onUpdateStep(prev => ({
+                updateStepTyping(prev => ({
                   ...prev,
                   codeBlock: {
                     language: prev.codeBlock?.language ?? 'bash',
@@ -249,7 +447,7 @@ export function InspectorPanel({
               value={step.codeBlock?.code ?? ''}
               onInput={e => {
                 const code = (e.currentTarget as HTMLTextAreaElement).value;
-                onUpdateStep(prev => ({
+                updateStepTyping(prev => ({
                   ...prev,
                   codeBlock: {
                     language: prev.codeBlock?.language ?? 'bash',
@@ -275,7 +473,7 @@ export function InspectorPanel({
               placeholder='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 200">...</svg>'
               onInput={e => {
                 const diagramSvg = (e.currentTarget as HTMLTextAreaElement).value;
-                onUpdateStep(prev => ({ ...prev, diagramSvg }));
+                updateStepTyping(prev => ({ ...prev, diagramSvg }));
               }}
             />
           </label>
@@ -305,7 +503,7 @@ export function InspectorPanel({
                   value={selectedAnn.label ?? ''}
                   onInput={e => {
                     const label = (e.currentTarget as HTMLInputElement).value;
-                    updateAnnotation(a => (a.type === 'hotspot' ? { ...a, label } : a));
+                    updateAnnotation(a => (a.type === 'hotspot' ? { ...a, label } : a), true);
                   }}
                 />
               </label>
@@ -318,7 +516,10 @@ export function InspectorPanel({
                   placeholder="Auto step number"
                   onInput={e => {
                     const stepBadge = (e.currentTarget as HTMLInputElement).value;
-                    updateAnnotation(a => (a.type === 'hotspot' ? { ...a, stepBadge } : a));
+                    updateAnnotation(
+                      a => (a.type === 'hotspot' ? { ...a, stepBadge } : a),
+                      true
+                    );
                   }}
                 />
               </label>
@@ -347,7 +548,7 @@ export function InspectorPanel({
                 value={selectedAnn.text}
                 onInput={e => {
                   const text = (e.currentTarget as HTMLInputElement).value;
-                  updateAnnotation(a => (a.type === 'callout' ? { ...a, text } : a));
+                  updateAnnotation(a => (a.type === 'callout' ? { ...a, text } : a), true);
                 }}
               />
             </label>
@@ -400,7 +601,10 @@ export function InspectorPanel({
                   value={selectedAnn.strength ?? 7}
                   onInput={e => {
                     const strength = Number((e.currentTarget as HTMLInputElement).value);
-                    updateAnnotation(a => (a.type === 'redaction' ? { ...a, strength } : a));
+                    updateAnnotation(
+                      a => (a.type === 'redaction' ? { ...a, strength } : a),
+                      true
+                    );
                   }}
                 />
               </label>
@@ -408,6 +612,51 @@ export function InspectorPanel({
           ) : null}
         </div>
       ) : null}
+
+      {step.kind === 'image' || step.annotations.length > 0 ? (
+        <div class="sg-inspector-section">
+          <h3 class="sg-panel-subheading">Annotations ({step.annotations.length})</h3>
+          {step.annotations.length === 0 ? (
+            <p class="sg-muted-hint">
+              No annotations yet. Pick a tool above to mark up this screenshot.
+            </p>
+          ) : (
+            <ul class="sg-ann-list">
+              {step.annotations.map(ann => {
+                const { tag, detail } = describeAnnotation(ann);
+                const isSelected = ann.id === selectedAnnotationId;
+                return (
+                  <li
+                    key={ann.id}
+                    class={isSelected ? 'sg-ann-item sg-ann-item-active' : 'sg-ann-item'}
+                  >
+                    <button
+                      type="button"
+                      class="sg-ann-select-btn"
+                      aria-pressed={isSelected}
+                      onClick={() => onSelectAnnotation(ann.id)}
+                    >
+                      <span class="sg-ann-tag">{tag}</span>
+                      <span class="sg-ann-detail">{detail}</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="sg-icon-btn sg-icon-btn-danger"
+                      aria-label={`Delete ${ann.type} annotation`}
+                      title="Delete annotation"
+                      onClick={() => onDeleteAnnotation(ann.id)}
+                    >
+                      ×
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      ) : null}
+
+      {guideSettingsBlock}
     </aside>
   );
 }

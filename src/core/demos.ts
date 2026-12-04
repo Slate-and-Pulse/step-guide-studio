@@ -160,7 +160,7 @@ export const STARTER_DEMOS: readonly StepGuideV1[] = [
           {
             id: 'ann-01',
             type: 'hotspot',
-            x: 938,
+            x: 1580,
             y: 3083,
             label: 'Click Security & 2FA',
             stepBadge: '1',
@@ -173,7 +173,7 @@ export const STARTER_DEMOS: readonly StepGuideV1[] = [
             y: 2778,
             w: 1625,
             h: 611,
-            color: 'accent',
+            color: 'amber',
           },
           {
             id: 'ann-03',
@@ -227,7 +227,7 @@ export const STARTER_DEMOS: readonly StepGuideV1[] = [
           {
             id: 'ann-03',
             type: 'hotspot',
-            x: 8438,
+            x: 7720,
             y: 8361,
             label: 'Save Security Policy',
             stepBadge: '2',
@@ -248,7 +248,7 @@ export const STARTER_DEMOS: readonly StepGuideV1[] = [
         ].join('\n'),
         callout: {
           tone: 'tip',
-          text: 'Switch to Guide Mode at the top right to print or save this SOP as a clean PDF.',
+          text: 'Switch to Scrollable Guide at the top right to print or save this SOP as a clean PDF.',
         },
         annotations: [],
       },

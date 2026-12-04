@@ -1,14 +1,69 @@
 import type { JSX } from 'preact';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import {
   type MdBlockNode,
   type MdInlineNode,
   parseSafeMarkdown,
 } from '../core/safeMarkdown.js';
 
+export type CopyCodeHandler = (code: string) => void | boolean | Promise<boolean | void>;
+
 export interface SafeMarkdownViewProps {
   markdown: string;
   className?: string;
-  onCopyCode?: (code: string) => void;
+  onCopyCode?: CopyCodeHandler;
+}
+
+function CodeBlockView({
+  language,
+  code,
+  onCopyCode,
+}: {
+  language: string;
+  code: string;
+  onCopyCode?: CopyCodeHandler;
+}): JSX.Element {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== undefined) {
+        window.clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopy = async () => {
+    if (!onCopyCode) return;
+    const result = await onCopyCode(code);
+    if (result === false) return;
+    setCopied(true);
+    if (timerRef.current !== undefined) {
+      window.clearTimeout(timerRef.current);
+    }
+    timerRef.current = window.setTimeout(() => setCopied(false), 1800);
+  };
+
+  return (
+    <div class="sg-code-wrap">
+      <div class="sg-code-header">
+        <span class="sg-code-lang">{language}</span>
+        {onCopyCode ? (
+          <button
+            type="button"
+            class="sg-btn sg-btn-ghost sg-btn-xs"
+            onClick={handleCopy}
+          >
+            {copied ? 'Copied' : 'Copy'}
+          </button>
+        ) : null}
+      </div>
+      <pre class="sg-code-pre">
+        <code>{code}</code>
+      </pre>
+    </div>
+  );
 }
 
 function renderInlineNodes(nodes: readonly MdInlineNode[], keyPrefix: string): JSX.Element[] {
@@ -48,7 +103,7 @@ function renderInlineNodes(nodes: readonly MdInlineNode[], keyPrefix: string): J
 function renderBlock(
   block: MdBlockNode,
   index: number,
-  onCopyCode?: (code: string) => void
+  onCopyCode?: CopyCodeHandler
 ): JSX.Element {
   const key = `b-${index}`;
   switch (block.type) {
@@ -72,23 +127,12 @@ function renderBlock(
       );
     case 'codeBlock':
       return (
-        <div key={key} class="sg-code-wrap">
-          <div class="sg-code-header">
-            <span class="sg-code-lang">{block.language}</span>
-            {onCopyCode ? (
-              <button
-                type="button"
-                class="sg-btn sg-btn-ghost sg-btn-xs"
-                onClick={() => onCopyCode(block.code)}
-              >
-                Copy
-              </button>
-            ) : null}
-          </div>
-          <pre class="sg-code-pre">
-            <code>{block.code}</code>
-          </pre>
-        </div>
+        <CodeBlockView
+          key={key}
+          language={block.language}
+          code={block.code}
+          onCopyCode={onCopyCode}
+        />
       );
     case 'list': {
       const ListTag = block.ordered ? 'ol' : 'ul';
