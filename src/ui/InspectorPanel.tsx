@@ -2,23 +2,16 @@ import type { JSX } from 'preact';
 import type {
   AnnotationColor,
   CalloutTone,
-  FrameStyle,
   RedactionMode,
   StepAnnotation,
-  StepGuideV1,
   StepItem,
   StepKind,
-  ViewMode,
 } from '../core/schema.js';
-import { GUIDE_THEMES } from '../core/themes.js';
 
 export interface InspectorPanelProps {
-  guide: StepGuideV1;
   step: StepItem | null;
   selectedAnnotationId: string | null;
   onSelectAnnotation: (id: string | null) => void;
-  onUpdateGuide: (updater: (guide: StepGuideV1) => StepGuideV1) => void;
-  onUpdateGuideDebounced?: (updater: (guide: StepGuideV1) => StepGuideV1) => void;
   onUpdateStep: (updater: (step: StepItem) => StepItem) => void;
   onUpdateStepDebounced?: (updater: (step: StepItem) => StepItem) => void;
   onDeleteAnnotation: (id: string) => void;
@@ -28,8 +21,6 @@ export interface InspectorPanelProps {
   aiBusy?: boolean;
   bakingRedactions: boolean;
 }
-
-const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 function describeAnnotation(ann: StepAnnotation): { tag: string; detail: string } {
   switch (ann.type) {
@@ -67,12 +58,9 @@ function describeAnnotation(ann: StepAnnotation): { tag: string; detail: string 
 }
 
 export function InspectorPanel({
-  guide,
   step,
   selectedAnnotationId,
   onSelectAnnotation,
-  onUpdateGuide,
-  onUpdateGuideDebounced,
   onUpdateStep,
   onUpdateStepDebounced,
   onDeleteAnnotation,
@@ -83,162 +71,6 @@ export function InspectorPanel({
   bakingRedactions,
 }: InspectorPanelProps): JSX.Element {
   const updateStepTyping = onUpdateStepDebounced ?? onUpdateStep;
-  const updateGuideTyping = onUpdateGuideDebounced ?? onUpdateGuide;
-
-  const themeDefaultAccent =
-    GUIDE_THEMES[guide.theme]?.vars['--sg-accent'] ?? '#2563eb';
-  const currentAccent = guide.brand?.accentColor ?? '';
-  const pickerAccent = HEX_COLOR_RE.test(currentAccent.trim())
-    ? currentAccent.trim()
-    : themeDefaultAccent;
-
-  const updateBrand = (
-    patch: Partial<{ accentColor: string | undefined; footerText: string | undefined }>,
-    debounced: boolean
-  ) => {
-    const apply = debounced ? updateGuideTyping : onUpdateGuide;
-    apply(prev => {
-      const nextBrand = {
-        ...prev.brand,
-        ...patch,
-      };
-      if (!nextBrand.accentColor?.trim()) delete nextBrand.accentColor;
-      if (!nextBrand.footerText?.trim()) delete nextBrand.footerText;
-      const hasAny =
-        Boolean(nextBrand.accentColor) ||
-        Boolean(nextBrand.footerText) ||
-        Boolean(nextBrand.logoSrc) ||
-        Boolean(nextBrand.hideAttribution);
-      return {
-        ...prev,
-        brand: hasAny ? nextBrand : undefined,
-      };
-    });
-  };
-
-  const guideSettingsBlock = (
-    <details class="sg-inspector-section sg-guide-settings">
-      <summary class="sg-details-summary">Guide Settings</summary>
-      <div class="sg-details-body">
-        <label class="sg-field">
-          <span class="sg-field-label">Subtitle</span>
-          <input
-            type="text"
-            class="sg-input"
-            value={guide.subtitle ?? ''}
-            placeholder="Optional short summary shown in header"
-            onInput={e => {
-              const val = (e.currentTarget as HTMLInputElement).value;
-              updateGuideTyping(prev => ({
-                ...prev,
-                subtitle: val.trim() ? val : undefined,
-              }));
-            }}
-          />
-        </label>
-
-        <label class="sg-field">
-          <span class="sg-field-label">Author</span>
-          <input
-            type="text"
-            class="sg-input"
-            value={guide.author ?? ''}
-            placeholder="Team or author name"
-            onInput={e => {
-              const val = (e.currentTarget as HTMLInputElement).value;
-              updateGuideTyping(prev => ({
-                ...prev,
-                author: val.trim() ? val : undefined,
-              }));
-            }}
-          />
-        </label>
-
-        <label class="sg-field">
-          <span class="sg-field-label">Default view mode</span>
-          <select
-            class="sg-select sg-input-full"
-            value={guide.defaultViewMode}
-            onChange={e => {
-              const defaultViewMode = (e.currentTarget as HTMLSelectElement)
-                .value as ViewMode;
-              onUpdateGuide(prev => ({ ...prev, defaultViewMode }));
-            }}
-          >
-            <option value="tour">Interactive Tour</option>
-            <option value="guide">Scrollable Guide</option>
-          </select>
-        </label>
-
-        <label class="sg-field">
-          <span class="sg-field-label">Screenshot frame style</span>
-          <select
-            class="sg-select sg-input-full"
-            value={guide.frameStyle}
-            onChange={e => {
-              const frameStyle = (e.currentTarget as HTMLSelectElement).value as FrameStyle;
-              onUpdateGuide(prev => ({ ...prev, frameStyle }));
-            }}
-          >
-            <option value="browser">Browser Frame</option>
-            <option value="window">Window Frame</option>
-            <option value="minimal">Minimal Border</option>
-            <option value="none">No Frame</option>
-          </select>
-        </label>
-
-        <div class="sg-field">
-          <span class="sg-field-label">Brand accent color</span>
-          <div class="sg-inline-row">
-            <input
-              type="color"
-              class="sg-color-picker"
-              aria-label="Brand accent color picker"
-              value={pickerAccent}
-              onInput={e => {
-                const hex = (e.currentTarget as HTMLInputElement).value;
-                updateBrand({ accentColor: hex }, true);
-              }}
-            />
-            <input
-              type="text"
-              class="sg-input sg-mono"
-              aria-label="Brand accent hex color"
-              placeholder={themeDefaultAccent}
-              value={currentAccent}
-              onInput={e => {
-                const val = (e.currentTarget as HTMLInputElement).value;
-                updateBrand({ accentColor: val || undefined }, true);
-              }}
-            />
-            {currentAccent ? (
-              <button
-                type="button"
-                class="sg-btn sg-btn-ghost sg-btn-xs"
-                onClick={() => updateBrand({ accentColor: undefined }, false)}
-              >
-                Reset
-              </button>
-            ) : null}
-          </div>
-        </div>
-
-        <label class="sg-field">
-          <span class="sg-field-label">Footer text</span>
-          <input
-            type="text"
-            class="sg-input"
-            value={guide.brand?.footerText ?? ''}
-            placeholder="Optional custom footer note"
-            onInput={e => {
-              const val = (e.currentTarget as HTMLInputElement).value;
-              updateBrand({ footerText: val || undefined }, true);
-            }}
-          />
-        </label>
-      </div>
-    </details>
-  );
 
   if (!step) {
     return (
@@ -246,7 +78,6 @@ export function InspectorPanel({
         <div class="sg-inspector-section">
           <p class="sg-muted-hint">Select or add a step to inspect and edit its details.</p>
         </div>
-        {guideSettingsBlock}
       </aside>
     );
   }
@@ -677,8 +508,6 @@ export function InspectorPanel({
           )}
         </div>
       ) : null}
-
-      {guideSettingsBlock}
     </aside>
   );
 }

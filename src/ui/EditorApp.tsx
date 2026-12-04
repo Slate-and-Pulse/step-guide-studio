@@ -170,6 +170,7 @@ export function EditorApp({
   const exportDialogRef = useRef<HTMLDialogElement | null>(null);
   const libraryDialogRef = useRef<HTMLDialogElement | null>(null);
   const aiDialogRef = useRef<HTMLDialogElement | null>(null);
+  const settingsDialogRef = useRef<HTMLDialogElement | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
 
   const selectedStepIndex = guide.steps.findIndex(s => s.id === selectedStepId);
@@ -1318,6 +1319,14 @@ export function EditorApp({
           <button
             type="button"
             class="sg-btn sg-btn-ghost"
+            onClick={() => settingsDialogRef.current?.showModal()}
+          >
+            Settings
+          </button>
+
+          <button
+            type="button"
+            class="sg-btn sg-btn-ghost"
             onClick={() => aiDialogRef.current?.showModal()}
           >
             AI Assist
@@ -1550,12 +1559,9 @@ export function EditorApp({
             </main>
 
             <InspectorPanel
-              guide={guide}
               step={selectedStep}
               selectedAnnotationId={selectedAnnotationId}
               onSelectAnnotation={setSelectedAnnotationId}
-              onUpdateGuide={commitGuide}
-              onUpdateGuideDebounced={updateGuideDebounced}
               onUpdateStep={updateSelectedStep}
               onUpdateStepDebounced={updater => {
                 if (selectedStep) updateStepDebounced(selectedStep.id, updater);
@@ -1721,6 +1727,184 @@ export function EditorApp({
               {busyKind === 'remote' ? 'Loading...' : 'Load URL'}
             </button>
           </div>
+        </div>
+      </dialog>
+
+      {/* Native <dialog> for Guide Settings */}
+      <dialog
+        ref={settingsDialogRef}
+        class="sg-dialog"
+        aria-labelledby="sg-settings-title"
+        {...({ closedby: 'any' } as Record<string, string>)}
+      >
+        <div class="sg-dialog-head">
+          <h1 id="sg-settings-title" class="sg-dialog-title">
+            Guide Settings
+          </h1>
+          <form method="dialog">
+            <button type="submit" class="sg-btn sg-btn-ghost sg-btn-xs" aria-label="Close dialog">
+              Close
+            </button>
+          </form>
+        </div>
+
+        <div class="sg-dialog-body">
+          <label class="sg-field">
+            <span class="sg-field-label">Subtitle</span>
+            <input
+              type="text"
+              class="sg-input"
+              value={guide.subtitle ?? ''}
+              placeholder="Optional short summary shown in header"
+              onInput={e => {
+                const val = (e.currentTarget as HTMLInputElement).value;
+                updateGuideDebounced(prev => ({
+                  ...prev,
+                  subtitle: val.trim() ? val : undefined,
+                }));
+              }}
+            />
+          </label>
+
+          <label class="sg-field">
+            <span class="sg-field-label">Author</span>
+            <input
+              type="text"
+              class="sg-input"
+              value={guide.author ?? ''}
+              placeholder="Team or author name"
+              onInput={e => {
+                const val = (e.currentTarget as HTMLInputElement).value;
+                updateGuideDebounced(prev => ({
+                  ...prev,
+                  author: val.trim() ? val : undefined,
+                }));
+              }}
+            />
+          </label>
+
+          <div class="sg-export-options">
+            <label class="sg-field">
+              <span class="sg-field-label">Default view mode</span>
+              <select
+                class="sg-select sg-input-full"
+                value={guide.defaultViewMode}
+                onChange={e => {
+                  const defaultViewMode = (e.currentTarget as HTMLSelectElement)
+                    .value as ViewMode;
+                  commitGuide(prev => ({ ...prev, defaultViewMode }));
+                }}
+              >
+                <option value="tour">Interactive Tour</option>
+                <option value="guide">Scrollable Guide</option>
+              </select>
+            </label>
+
+            <label class="sg-field">
+              <span class="sg-field-label">Screenshot frame style</span>
+              <select
+                class="sg-select sg-input-full"
+                value={guide.frameStyle}
+                onChange={e => {
+                  const frameStyle = (e.currentTarget as HTMLSelectElement).value as FrameStyle;
+                  commitGuide(prev => ({ ...prev, frameStyle }));
+                }}
+              >
+                <option value="browser">Browser Frame</option>
+                <option value="window">Window Frame</option>
+                <option value="minimal">Minimal Border</option>
+                <option value="none">No Frame</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="sg-field">
+            <span class="sg-field-label">Brand accent color</span>
+            <div class="sg-inline-row">
+              <input
+                type="color"
+                class="sg-color-picker"
+                aria-label="Brand accent color picker"
+                value={
+                  /^#[0-9a-fA-F]{6}$/.test((guide.brand?.accentColor ?? '').trim())
+                    ? (guide.brand?.accentColor ?? '').trim()
+                    : (GUIDE_THEMES[guide.theme]?.vars['--sg-accent'] ?? '#2563eb')
+                }
+                onInput={e => {
+                  const hex = (e.currentTarget as HTMLInputElement).value;
+                  updateGuideDebounced(prev => ({
+                    ...prev,
+                    brand: { ...prev.brand, accentColor: hex },
+                  }));
+                }}
+              />
+              <input
+                type="text"
+                class="sg-input sg-mono"
+                aria-label="Brand accent hex color"
+                placeholder={GUIDE_THEMES[guide.theme]?.vars['--sg-accent'] ?? '#2563eb'}
+                value={guide.brand?.accentColor ?? ''}
+                onInput={e => {
+                  const val = (e.currentTarget as HTMLInputElement).value;
+                  updateGuideDebounced(prev => {
+                    const nextBrand = { ...prev.brand, accentColor: val || undefined };
+                    if (!nextBrand.accentColor?.trim()) delete nextBrand.accentColor;
+                    const hasAny = Boolean(
+                      nextBrand.accentColor ||
+                        nextBrand.footerText ||
+                        nextBrand.logoSrc ||
+                        nextBrand.hideAttribution
+                    );
+                    return { ...prev, brand: hasAny ? nextBrand : undefined };
+                  });
+                }}
+              />
+              {guide.brand?.accentColor ? (
+                <button
+                  type="button"
+                  class="sg-btn sg-btn-ghost sg-btn-xs"
+                  onClick={() =>
+                    commitGuide(prev => {
+                      const nextBrand = { ...prev.brand };
+                      delete nextBrand.accentColor;
+                      const hasAny = Boolean(
+                        nextBrand.footerText ||
+                          nextBrand.logoSrc ||
+                          nextBrand.hideAttribution
+                      );
+                      return { ...prev, brand: hasAny ? nextBrand : undefined };
+                    })
+                  }
+                >
+                  Reset
+                </button>
+              ) : null}
+            </div>
+          </div>
+
+          <label class="sg-field">
+            <span class="sg-field-label">Footer text</span>
+            <input
+              type="text"
+              class="sg-input"
+              value={guide.brand?.footerText ?? ''}
+              placeholder="Optional custom footer note"
+              onInput={e => {
+                const val = (e.currentTarget as HTMLInputElement).value;
+                updateGuideDebounced(prev => {
+                  const nextBrand = { ...prev.brand, footerText: val || undefined };
+                  if (!nextBrand.footerText?.trim()) delete nextBrand.footerText;
+                  const hasAny = Boolean(
+                    nextBrand.accentColor ||
+                      nextBrand.footerText ||
+                      nextBrand.logoSrc ||
+                      nextBrand.hideAttribution
+                  );
+                  return { ...prev, brand: hasAny ? nextBrand : undefined };
+                });
+              }}
+            />
+          </label>
         </div>
       </dialog>
 
