@@ -72,6 +72,7 @@ export interface EditorAppProps {
   initialGuide: StepGuideV1;
   initialReadOnlyUrl?: string | null;
   initialError?: string | null;
+  initialWorkspaceMode?: 'edit' | 'preview';
   host?: StudioHostAdapter;
 }
 
@@ -132,6 +133,7 @@ export function EditorApp({
   initialGuide,
   initialReadOnlyUrl = null,
   initialError = null,
+  initialWorkspaceMode = 'edit',
   host,
 }: EditorAppProps): JSX.Element {
   const caps = host?.capabilities ?? DEFAULT_WEB_CAPABILITIES;
@@ -140,7 +142,7 @@ export function EditorApp({
   const [readOnlySource, setReadOnlySource] = useState<string | null>(initialReadOnlyUrl);
   const [historyPast, setHistoryPast] = useState<StepGuideV1[]>([]);
   const [historyFuture, setHistoryFuture] = useState<StepGuideV1[]>([]);
-  const [workspaceMode, setWorkspaceMode] = useState<'edit' | 'preview'>('edit');
+  const [workspaceMode, setWorkspaceMode] = useState<'edit' | 'preview'>(initialWorkspaceMode);
   const [selectedStepId, setSelectedStepId] = useState<string | null>(
     initialGuide.steps[0]?.id ?? null
   );
@@ -1381,6 +1383,7 @@ export function EditorApp({
             standalone={false}
             canPrint={caps.canPrint}
             onCopyText={host?.copyText}
+            onOpenFileRef={host?.openFileRef ? ref => void host.openFileRef!(ref) : undefined}
           />
         </div>
       ) : (

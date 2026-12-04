@@ -1,17 +1,21 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import {
   type FrameStyle,
   type GuideThemeId,
   type StepAnnotation,
+  type StepFileRef,
   type StepGuideV1,
   type StepItem,
   type StepKind,
+  type StepMedia,
   type ViewMode,
   nextAnnotationId,
   nextStepId,
 } from '../core/schema.js';
 import { validateStepGuide } from '../core/validate.js';
-import { isPathInsideRoot } from './sidecarBridge.js';
+import { readImageDimensionsFromBuffer } from '../media/imageDimensions.js';
+import { detectMimeFromPath, isPathInsideRoot } from './sidecarBridge.js';
 
 export interface LmEditOp {
   op:
@@ -39,19 +43,61 @@ export interface LmEditOp {
   callout?: StepItem['callout'] | null;
   codeBlock?: StepItem['codeBlock'] | null;
   diagramSvg?: string | null;
+  imagePath?: string | null;
+  media?: StepMedia | null;
+  fileRef?: StepFileRef | null;
   metadata?: StepItem['metadata'] | null;
   annotations?: StepAnnotation[];
   annotation?: Record<string, unknown>;
 }
 
 /**
- * Pure batch edit engine shared by the VS Code Language Model Tool (`stepguide_edit`)
- * and unit tests. Validates and normalizes the resulting guide.
+ * Builds a StepMedia object from a workspace/guide-relative image path, reading
+ * actual natural PNG/WebP/JPEG/SVG dimensions from disk when available.
+ */
+export function buildStepMediaFromPath(
+  imagePath: string,
+  guideDir: string,
+  alt: string
+): StepMedia {
+  const mimeType = detectMimeFromPath(imagePath);
+  const absPath = path.isAbsolute(imagePath)
+    ? imagePath
+    : path.resolve(guideDir, imagePath);
+  let width = 1280;
+  let height = 720;
+  if (fs.existsSync(absPath)) {
+    try {
+      const dims = readImageDimensionsFromBuffer(fs.readFileSync(absPath), mimeType);
+      width = dims.width;
+      height = dims.height;
+    } catch {
+      // Fall back to default dimensions
+    }
+  }
+  let src = imagePath;
+  if (path.isAbsolute(imagePath)) {
+    const rel = path.relative(guideDir, imagePath).replace(/\\/g, '/');
+    src = rel.startsWith('.') ? rel : `./${rel}`;
+  }
+  return {
+    src,
+    mimeType,
+    width,
+    height,
+    alt: alt.trim() || 'Screenshot',
+  };
+}
+
+/**
+ * Pure batch edit engine shared by the VS Code Language Model Tool (`stepguide_edit`),
+ * the stdio MCP server (`stepguide mcp`), and unit tests. Validates and normalizes the guide.
  */
 export function applyLmEditOps(
   guide: StepGuideV1,
   ops: readonly LmEditOp[],
-  now = new Date().toISOString()
+  now = new Date().toISOString(),
+  guideDir?: string
 ): StepGuideV1 {
   const next: StepGuideV1 = structuredClone(guide);
   next.updatedAt = now;
@@ -83,21 +129,43 @@ export function applyLmEditOps(
           typeof op.id === 'string' && op.id.trim()
             ? op.id.trim()
             : nextStepId(next.steps);
+        const stepTitle =
+          typeof op.title === 'string' && op.title.trim()
+            ? op.title.trim()
+            : `Step ${next.steps.length + 1}`;
+        const resolvedMedia =
+          op.media ??
+          (typeof op.imagePath === 'string' && op.imagePath.trim()
+            ? buildStepMediaFromPath(
+                op.imagePath.trim(),
+                guideDir ?? process.cwd(),
+                stepTitle
+              )
+            : undefined);
         const kind: StepKind =
-          op.kind ?? (op.codeBlock ? 'code' : op.diagramSvg ? 'diagram' : 'note');
+          op.kind ??
+          (resolvedMedia
+            ? 'image'
+            : op.codeBlock
+              ? 'code'
+              : op.diagramSvg
+                ? 'diagram'
+                : 'note');
+        const nextMeta: StepItem['metadata'] = {
+          ...(op.metadata ?? { source: 'agent' }),
+          ...(op.fileRef ? { fileRef: op.fileRef } : {}),
+        };
         const step: StepItem = {
           id,
           kind,
-          title:
-            typeof op.title === 'string' && op.title.trim()
-              ? op.title.trim()
-              : `Step ${next.steps.length + 1}`,
+          title: stepTitle,
           ...(typeof op.bodyMarkdown === 'string' ? { bodyMarkdown: op.bodyMarkdown } : {}),
           ...(op.callout ? { callout: op.callout } : {}),
+          ...(resolvedMedia ? { media: resolvedMedia } : {}),
           ...(op.codeBlock ? { codeBlock: op.codeBlock } : {}),
           ...(typeof op.diagramSvg === 'string' ? { diagramSvg: op.diagramSvg } : {}),
           annotations: Array.isArray(op.annotations) ? op.annotations : [],
-          metadata: op.metadata ?? { source: 'agent' },
+          metadata: nextMeta,
         };
         if (typeof op.index === 'number' && Number.isFinite(op.index)) {
           const insertAt = Math.max(0, Math.min(next.steps.length, Math.trunc(op.index)));
@@ -118,12 +186,26 @@ export function applyLmEditOps(
         else if (typeof op.bodyMarkdown === 'string') step.bodyMarkdown = op.bodyMarkdown;
         if (op.callout === null) delete step.callout;
         else if (op.callout) step.callout = op.callout;
+        if (op.media === null || op.imagePath === null) delete step.media;
+        else if (op.media) step.media = op.media;
+        else if (typeof op.imagePath === 'string' && op.imagePath.trim()) {
+          step.media = buildStepMediaFromPath(
+            op.imagePath.trim(),
+            guideDir ?? process.cwd(),
+            step.title
+          );
+        }
         if (op.codeBlock === null) delete step.codeBlock;
         else if (op.codeBlock) step.codeBlock = op.codeBlock;
         if (op.diagramSvg === null) delete step.diagramSvg;
         else if (typeof op.diagramSvg === 'string') step.diagramSvg = op.diagramSvg;
         if (op.metadata === null) delete step.metadata;
         else if (op.metadata) step.metadata = { ...step.metadata, ...op.metadata };
+        if (op.fileRef === null && step.metadata) {
+          delete step.metadata.fileRef;
+        } else if (op.fileRef) {
+          step.metadata = { ...step.metadata, fileRef: op.fileRef };
+        }
         if (Array.isArray(op.annotations)) step.annotations = op.annotations;
         break;
       }

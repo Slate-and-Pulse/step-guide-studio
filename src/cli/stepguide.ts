@@ -34,6 +34,8 @@ import {
   exportGuideToInteractiveHtml,
 } from '../export/htmlExporter.js';
 import { exportGuideToMarkdown } from '../export/markdownExporter.js';
+import { runStdioMcpServer } from '../mcp/mcpServer.js';
+import { bakeStepGuideRedactionsInNode } from '../media/nodeRedactionBaker.js';
 
 declare const __APP_VERSION__: string | undefined;
 
@@ -530,6 +532,7 @@ export function runCli(argv: string[]): number {
           highlight: { type: 'string', multiple: true },
           arrow: { type: 'string', multiple: true },
           redact: { type: 'string', multiple: true },
+          'file-ref': { type: 'string' },
         },
       });
       const filePath = positionals[0];
@@ -619,9 +622,62 @@ export function runCli(argv: string[]): number {
         step.diagramSvg = sanitizeSvgMarkup(svgMarkup).svg;
       }
 
+      if (values['file-ref']?.trim()) {
+        const rawRef = values['file-ref'].trim();
+        const m = rawRef.match(/^(.+?)(?::(\d+)(?:-(\d+))?)?$/);
+        if (m && m[1]) {
+          step.metadata = {
+            ...step.metadata,
+            fileRef: {
+              path: m[1].trim(),
+              ...(m[2] ? { startLine: Number(m[2]) } : {}),
+              ...(m[3] ? { endLine: Number(m[3]) } : {}),
+            },
+          };
+        }
+      }
+
       guide.steps.push(step);
       saveGuideFile(filePath, guide);
       console.log(JSON.stringify({ ok: true, stepId, totalSteps: guide.steps.length }));
+      return 0;
+    }
+
+    if (command === 'mcp') {
+      const { values } = parseArgs({
+        args: rest,
+        allowPositionals: true,
+        options: {
+          root: { type: 'string' },
+        },
+      });
+      const rootDir = values.root ? path.resolve(values.root) : process.cwd();
+      runStdioMcpServer(rootDir);
+      return -1;
+    }
+
+    if (command === 'bake') {
+      const { positionals } = parseArgs({
+        args: rest,
+        allowPositionals: true,
+        options: {},
+      });
+      const filePath = positionals[0];
+      if (!filePath) throw new Error('Usage: stepguide bake <file.stepguide>');
+      const rawGuide = loadGuideFile(filePath);
+      const resolvedGuide = resolveSidecarMediaForExport(
+        rawGuide,
+        path.dirname(path.resolve(filePath))
+      );
+      const baked = bakeStepGuideRedactionsInNode(resolvedGuide);
+      saveGuideFile(filePath, baked.guide);
+      console.log(
+        JSON.stringify({
+          ok: true,
+          bakedStepIds: baked.bakedStepIds,
+          skippedStepIds: baked.skippedStepIds,
+        })
+      );
       return 0;
     }
 
@@ -684,6 +740,7 @@ export function runCli(argv: string[]): number {
         options: {
           output: { type: 'string', short: 'o' },
           mode: { type: 'string' },
+          bake: { type: 'boolean', default: false },
           'allow-unbaked': { type: 'boolean', default: false },
         },
       });
@@ -693,10 +750,13 @@ export function runCli(argv: string[]): number {
         throw new Error('Usage: stepguide export-html <file.stepguide> -o <out.html>');
       }
       const rawGuide = loadGuideFile(filePath);
-      const resolvedGuide = resolveSidecarMediaForExport(
+      let resolvedGuide = resolveSidecarMediaForExport(
         rawGuide,
         path.dirname(path.resolve(filePath))
       );
+      if (values.bake) {
+        resolvedGuide = bakeStepGuideRedactionsInNode(resolvedGuide).guide;
+      }
       const viewerJs = resolveDistAsset('viewer.js');
       const viewerCss = resolveDistAsset('viewer.css');
       const html = exportGuideToInteractiveHtml(resolvedGuide, {
@@ -722,6 +782,7 @@ export function runCli(argv: string[]): number {
           output: { type: 'string', short: 'o' },
           'assets-dir': { type: 'string' },
           inline: { type: 'boolean', default: false },
+          bake: { type: 'boolean', default: false },
           'allow-unbaked': { type: 'boolean', default: false },
         },
       });
@@ -731,10 +792,13 @@ export function runCli(argv: string[]): number {
         throw new Error('Usage: stepguide export-md <file.stepguide> -o <out.md>');
       }
       const rawGuide = loadGuideFile(filePath);
-      const guide = resolveSidecarMediaForExport(
+      let guide = resolveSidecarMediaForExport(
         rawGuide,
         path.dirname(path.resolve(filePath))
       );
+      if (values.bake) {
+        guide = bakeStepGuideRedactionsInNode(guide).guide;
+      }
       const absOut = path.resolve(outPath);
       const assetsDirName = values['assets-dir'] || './assets';
       const result = exportGuideToMarkdown(guide, {
@@ -811,5 +875,7 @@ const isMain =
 
 if (isMain) {
   const code = runCli(process.argv.slice(2));
-  process.exit(code);
+  if (code >= 0) {
+    process.exit(code);
+  }
 }

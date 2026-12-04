@@ -47,10 +47,18 @@ export interface StepCallout {
   text: string;
 }
 
+export interface StepFileRef {
+  path: string;
+  startLine?: number;
+  endLine?: number;
+  symbol?: string;
+}
+
 export interface StepMetadata {
   url?: string;
   selector?: string;
   source?: StepSource;
+  fileRef?: StepFileRef;
 }
 
 export interface HotspotAnnotation {
@@ -385,6 +393,29 @@ export function canonicalizeStep(step: StepItem): StepItem {
     if (step.metadata.url?.trim()) metadata.url = step.metadata.url.trim();
     if (step.metadata.selector?.trim()) metadata.selector = step.metadata.selector.trim();
     if (step.metadata.source) metadata.source = step.metadata.source;
+    if (step.metadata.fileRef?.path?.trim()) {
+      const ref: StepFileRef = {
+        path: step.metadata.fileRef.path.trim().replace(/\\/g, '/'),
+      };
+      if (
+        typeof step.metadata.fileRef.startLine === 'number' &&
+        Number.isFinite(step.metadata.fileRef.startLine) &&
+        step.metadata.fileRef.startLine >= 1
+      ) {
+        ref.startLine = Math.round(step.metadata.fileRef.startLine);
+      }
+      if (
+        typeof step.metadata.fileRef.endLine === 'number' &&
+        Number.isFinite(step.metadata.fileRef.endLine) &&
+        step.metadata.fileRef.endLine >= (ref.startLine ?? 1)
+      ) {
+        ref.endLine = Math.round(step.metadata.fileRef.endLine);
+      }
+      if (step.metadata.fileRef.symbol?.trim()) {
+        ref.symbol = step.metadata.fileRef.symbol.trim();
+      }
+      metadata.fileRef = ref;
+    }
     if (Object.keys(metadata).length > 0) {
       out.metadata = metadata;
     }

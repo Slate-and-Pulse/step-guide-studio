@@ -10,8 +10,16 @@ description: Create, inspect, edit, validate, and export offline interactive ste
 ## Core Rules for Agents
 1. **Inspect with `--compact` first, then `--full` / `--step` as needed:** Never `cat` a `.stepguide` file with inline screenshots directly into your context window. Start with `node dist/cli.js inspect <file.stepguide> --compact` to see titles, normalized coordinates (`0..10000`), hotspot labels, selectors, and redaction flags. When you need full `bodyMarkdown`, `callout`, `codeBlock`, `diagramSvg`, `metadata`, or `annotations` without base64 bloat, run `inspect <file.stepguide> --full` (or `--no-compact`) and optionally `--step <id>`.
 2. **Use normalized integer permille coordinates (`0..10000`):** Every image annotation (`hotspot`, `highlight`, `arrow`, `callout`, `redaction`, `zoomLoupe`) uses integers from `0` to `10000` relative to natural image width and height.
-3. **Never bypass PII redaction:** If a `.stepguide` contains unbaked `type: "redaction"` annotations, `export-html` and `export-md` refuse to export by default. Ask the human to bake redactions permanently in the Step Guide Studio Web App (or bake pixels via offscreen canvas) before publishing.
-4. **Mix media when it clarifies the walkthrough:** Combine `image` steps (screenshots + hotspots), `code` steps (copyable terminal commands), `diagram` steps (clean inline SVG), and `note` steps (prerequisites & checklists).
+3. **Never bypass PII redaction:** If a `.stepguide` contains unbaked `type: "redaction"` annotations, `export-html` and `export-md` refuse to export by default. Run `node dist/cli.js bake <file.stepguide>` or pass `--bake` (`bakeRedactions: true` in MCP / LM tools) to destructively pixel-bake PNG redactions in Node before exporting.
+4. **Mix media and link to code when explaining repos:** Combine `image` steps (screenshots + hotspots), `code` steps (copyable terminal commands), `diagram` steps (clean inline SVG), `note` steps (prerequisites & checklists), and `--file-ref src/auth.ts:12-40` so VS Code readers get a 1-click **Open** jump button beside the walkthrough.
+
+## MCP Server (Antigravity, Claude Code, Cursor, Codex, Windsurf)
+
+Start the zero-dependency stdio MCP server exposing `stepguide_read`, `stepguide_create`, `stepguide_edit`, and `stepguide_export`:
+
+```bash
+node dist/cli.js mcp --root /path/to/workspace
+```
 
 ## CLI Quick Reference
 
@@ -56,9 +64,10 @@ node dist/cli.js edit ./walkthrough.stepguide --ops ./ops.json
 # 7. Validate and auto-normalize coordinates / sanitize SVGs
 node dist/cli.js validate ./walkthrough.stepguide --fix
 
-# 8. Export self-contained offline Interactive HTML or Markdown (resolves sidecar assets automatically)
-node dist/cli.js export-html ./walkthrough.stepguide -o ./walkthrough.html --mode tour
-node dist/cli.js export-md ./walkthrough.stepguide -o ./walkthrough.md --assets-dir ./assets
+# 8. Destructively bake PNG PII redactions and export offline HTML or Markdown
+node dist/cli.js bake ./walkthrough.stepguide
+node dist/cli.js export-html ./walkthrough.stepguide -o ./walkthrough.html --mode tour --bake
+node dist/cli.js export-md ./walkthrough.stepguide -o ./walkthrough.md --assets-dir ./assets --bake
 ```
 
 ### Batch Operations (`edit --ops <ops.json>`)

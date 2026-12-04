@@ -221,6 +221,92 @@ export function InspectorPanel({
             ) : null}
           </div>
         </details>
+
+        <details class="sg-details" open={Boolean(step.metadata?.fileRef)}>
+          <summary class="sg-details-summary">
+            Code link {step.metadata?.fileRef ? `(${step.metadata.fileRef.path})` : ''}
+          </summary>
+          <div class="sg-details-body">
+            <label class="sg-field">
+              <span class="sg-field-label">Workspace file path</span>
+              <input
+                type="text"
+                class="sg-input sg-mono"
+                value={step.metadata?.fileRef?.path ?? ''}
+                placeholder="src/auth/login.ts"
+                onInput={e => {
+                  const raw = (e.currentTarget as HTMLInputElement).value;
+                  updateStepTyping(prev => {
+                    const trimmed = raw.trim();
+                    const nextMeta = { ...prev.metadata };
+                    if (!trimmed) {
+                      delete nextMeta.fileRef;
+                    } else {
+                      nextMeta.fileRef = {
+                        ...prev.metadata?.fileRef,
+                        path: trimmed,
+                      };
+                    }
+                    return {
+                      ...prev,
+                      metadata: Object.keys(nextMeta).length > 0 ? nextMeta : undefined,
+                    };
+                  });
+                }}
+              />
+            </label>
+            {step.metadata?.fileRef?.path ? (
+              <div class="sg-inline-row">
+                <label class="sg-field" style={{ flex: 1 }}>
+                  <span class="sg-field-label">Start line</span>
+                  <input
+                    type="number"
+                    min={1}
+                    class="sg-input"
+                    value={step.metadata.fileRef.startLine ?? ''}
+                    placeholder="1"
+                    onInput={e => {
+                      const num = Number((e.currentTarget as HTMLInputElement).value);
+                      updateStepTyping(prev => {
+                        if (!prev.metadata?.fileRef) return prev;
+                        const nextRef = { ...prev.metadata.fileRef };
+                        if (Number.isFinite(num) && num >= 1) nextRef.startLine = Math.round(num);
+                        else delete nextRef.startLine;
+                        return {
+                          ...prev,
+                          metadata: { ...prev.metadata, fileRef: nextRef },
+                        };
+                      });
+                    }}
+                  />
+                </label>
+                <label class="sg-field" style={{ flex: 1 }}>
+                  <span class="sg-field-label">End line</span>
+                  <input
+                    type="number"
+                    min={1}
+                    class="sg-input"
+                    value={step.metadata.fileRef.endLine ?? ''}
+                    placeholder="40"
+                    onInput={e => {
+                      const num = Number((e.currentTarget as HTMLInputElement).value);
+                      updateStepTyping(prev => {
+                        if (!prev.metadata?.fileRef) return prev;
+                        const nextRef = { ...prev.metadata.fileRef };
+                        if (Number.isFinite(num) && num >= 1) nextRef.endLine = Math.round(num);
+                        else delete nextRef.endLine;
+                        return {
+                          ...prev,
+                          metadata: { ...prev.metadata, fileRef: nextRef },
+                        };
+                      });
+                    }}
+                  />
+                </label>
+              </div>
+            ) : null}
+          </div>
+        </details>
       </div>
 
       {step.kind === 'image' && step.media ? (

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import * as vscode from 'vscode';
 import {
+  type StepFileRef,
   type StepGuideV1,
   createEmptyGuide,
   serializeStepGuide,
@@ -19,6 +20,7 @@ import {
   createEmptySidecarMap,
   decodeDataUrlToBuffer,
   hydrateSidecarMedia,
+  isPathInsideRoot,
   restoreSidecarMedia,
 } from './sidecarBridge.js';
 
@@ -298,11 +300,59 @@ export class StepGuideEditorProvider implements vscode.CustomTextEditorProvider 
         case 'ready': {
           const initial = parseAndHydrateDocument();
           sidecarMap = initial.sidecarMap;
+          const openMode: 'edit' | 'preview' =
+            initial.guide.steps.length > 0 &&
+            initial.guide.steps.some(
+              s => s.metadata?.source === 'agent' || s.metadata?.source === 'playwright'
+            )
+              ? 'preview'
+              : 'edit';
           postToWebview({
             type: 'init',
             guide: initial.guide,
             error: initial.error,
+            openMode,
           });
+          break;
+        }
+        case 'openFileRef': {
+          void (async (ref: StepFileRef) => {
+            try {
+              const folder =
+                vscode.workspace.getWorkspaceFolder(document.uri) ??
+                vscode.workspace.workspaceFolders?.[0];
+              const baseRoot = folder ? folder.uri.fsPath : path.dirname(document.uri.fsPath);
+              const candidate = path.resolve(baseRoot, ref.path);
+              if (!isPathInsideRoot(baseRoot, candidate)) {
+                void vscode.window.showWarningMessage(
+                  `Blocked code link outside workspace: ${ref.path}`
+                );
+                return;
+              }
+              const targetDoc = await vscode.workspace.openTextDocument(
+                vscode.Uri.file(candidate)
+              );
+              const startLine = Math.max(0, (ref.startLine ?? 1) - 1);
+              const endLine = Math.max(
+                startLine,
+                (ref.endLine ?? ref.startLine ?? 1) - 1
+              );
+              const selection = new vscode.Range(
+                new vscode.Position(startLine, 0),
+                new vscode.Position(endLine, 0)
+              );
+              await vscode.window.showTextDocument(targetDoc, {
+                viewColumn: vscode.ViewColumn.Beside,
+                preserveFocus: false,
+                selection,
+              });
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : String(err);
+              void vscode.window.showWarningMessage(
+                `Could not open linked file ${ref.path}: ${msg}`
+              );
+            }
+          })(raw.fileRef);
           break;
         }
         case 'applyGuide': {

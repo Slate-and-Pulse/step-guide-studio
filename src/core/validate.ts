@@ -589,6 +589,56 @@ export function validateStepGuide(
     }
 
     if (isRecord(rawStep.metadata)) {
+      let fileRef: StepItem['metadata'] extends infer M
+        ? M extends { fileRef?: infer F }
+          ? F
+          : undefined
+        : undefined;
+      if (isRecord(rawStep.metadata.fileRef)) {
+        const rawRef = rawStep.metadata.fileRef;
+        const refPath = typeof rawRef.path === 'string' ? rawRef.path.trim() : '';
+        if (refPath) {
+          const normalizedPath = refPath.replace(/\\/g, '/');
+          const hasTraversal =
+            normalizedPath.startsWith('/') ||
+            normalizedPath.split('/').some(seg => seg === '..');
+          if (hasTraversal) {
+            issues.push({
+              severity: fix ? 'warning' : 'error',
+              path: `${stepPath}.metadata.fileRef.path`,
+              code: 'UNSAFE_FILE_REF_PATH',
+              message: 'fileRef.path must be a workspace-relative path without ".." segments.',
+            });
+          } else {
+            const startLine =
+              typeof rawRef.startLine === 'number' &&
+              Number.isFinite(rawRef.startLine) &&
+              rawRef.startLine >= 1
+                ? Math.round(rawRef.startLine)
+                : undefined;
+            const rawEnd =
+              typeof rawRef.endLine === 'number' &&
+              Number.isFinite(rawRef.endLine) &&
+              rawRef.endLine >= 1
+                ? Math.round(rawRef.endLine)
+                : undefined;
+            const endLine =
+              rawEnd !== undefined && startLine !== undefined
+                ? Math.max(startLine, rawEnd)
+                : rawEnd;
+            const symbol =
+              typeof rawRef.symbol === 'string' && rawRef.symbol.trim()
+                ? rawRef.symbol.trim()
+                : undefined;
+            fileRef = {
+              path: normalizedPath,
+              ...(startLine !== undefined ? { startLine } : {}),
+              ...(endLine !== undefined ? { endLine } : {}),
+              ...(symbol ? { symbol } : {}),
+            };
+          }
+        }
+      }
       step.metadata = {
         url: typeof rawStep.metadata.url === 'string' ? rawStep.metadata.url : undefined,
         selector:
@@ -602,6 +652,7 @@ export function validateStepGuide(
           rawStep.metadata.source === 'agent'
             ? rawStep.metadata.source
             : undefined,
+        ...(fileRef ? { fileRef } : {}),
       };
     }
 

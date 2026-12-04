@@ -4,6 +4,7 @@ import * as vscode from 'vscode';
 import {
   type FrameStyle,
   type GuideThemeId,
+  type StepFileRef,
   type StepGuideV1,
   type StepItem,
   type StepKind,
@@ -19,9 +20,11 @@ import {
 } from '../core/validate.js';
 import { exportGuideToInteractiveHtml } from '../export/htmlExporter.js';
 import { exportGuideToMarkdown } from '../export/markdownExporter.js';
+import { bakeStepGuideRedactionsInNode } from '../media/nodeRedactionBaker.js';
 import {
   type LmEditOp,
   applyLmEditOps,
+  buildStepMediaFromPath,
   resolveWorkspaceFilePath,
 } from './lmOps.js';
 import {
@@ -87,6 +90,7 @@ interface CreateToolInput {
     callout?: StepItem['callout'];
     codeBlock?: StepItem['codeBlock'];
     diagramSvg?: string;
+    fileRef?: StepFileRef;
   }>;
   overwrite?: boolean;
   openInEditor?: boolean;
@@ -107,6 +111,7 @@ interface ExportToolInput {
   viewMode?: ViewMode;
   defaultMode?: ViewMode;
   inlineImages?: boolean;
+  bakeRedactions?: boolean;
   allowUnbaked?: boolean;
 }
 
@@ -164,11 +169,16 @@ export function registerStepGuideLmTools(
         });
 
         if (Array.isArray(options.input.steps)) {
+          const guideDir = path.dirname(absPath);
           for (const rawStep of options.input.steps) {
             const id = rawStep.id?.trim() || nextStepId(guide.steps);
+            const stepTitle = rawStep.title || `Step ${guide.steps.length + 1}`;
+            const media = rawStep.imagePath
+              ? buildStepMediaFromPath(rawStep.imagePath, guideDir, stepTitle)
+              : undefined;
             const kind: StepKind =
               rawStep.kind ??
-              (rawStep.imagePath
+              (media
                 ? 'image'
                 : rawStep.codeBlock
                   ? 'code'
@@ -178,31 +188,17 @@ export function registerStepGuideLmTools(
             const step: StepItem = {
               id,
               kind,
-              title: rawStep.title || `Step ${guide.steps.length + 1}`,
+              title: stepTitle,
               ...(rawStep.bodyMarkdown ? { bodyMarkdown: rawStep.bodyMarkdown } : {}),
               ...(rawStep.callout ? { callout: rawStep.callout } : {}),
               ...(rawStep.codeBlock ? { codeBlock: rawStep.codeBlock } : {}),
               ...(rawStep.diagramSvg ? { diagramSvg: rawStep.diagramSvg } : {}),
-              ...(rawStep.imagePath
-                ? {
-                    media: {
-                      src: rawStep.imagePath,
-                      mimeType: rawStep.imagePath.endsWith('.webp')
-                        ? 'image/webp'
-                        : rawStep.imagePath.endsWith('.svg')
-                          ? 'image/svg+xml'
-                          : rawStep.imagePath.endsWith('.jpg') ||
-                              rawStep.imagePath.endsWith('.jpeg')
-                            ? 'image/jpeg'
-                            : 'image/png',
-                      width: 1280,
-                      height: 720,
-                      alt: rawStep.title || 'Screenshot',
-                    },
-                  }
-                : {}),
+              ...(media ? { media } : {}),
               annotations: [],
-              metadata: { source: 'agent' },
+              metadata: {
+                source: 'agent',
+                ...(rawStep.fileRef ? { fileRef: rawStep.fileRef } : {}),
+              },
             };
             guide.steps.push(step);
           }
@@ -242,7 +238,12 @@ export function registerStepGuideLmTools(
         const { absPath } = resolveWorkspaceFilePath(rawPath, getWorkspaceRootPaths());
         const guide = await readGuideFile(absPath);
         const ops = options.input.operations ?? options.input.ops ?? [];
-        const updated = applyLmEditOps(guide, ops);
+        const updated = applyLmEditOps(
+          guide,
+          ops,
+          new Date().toISOString(),
+          path.dirname(absPath)
+        );
         await writeGuideFile(absPath, updated);
         return textResult({
           updated: rawPath,
@@ -269,6 +270,14 @@ export function registerStepGuideLmTools(
           allowedRootDir: rootDir,
         });
 
+        let exportGuide = hydrated.guide;
+        let bakedStepIds: string[] = [];
+        if (options.input.bakeRedactions) {
+          const baked = bakeStepGuideRedactionsInNode(exportGuide);
+          exportGuide = baked.guide;
+          bakedStepIds = baked.bakedStepIds;
+        }
+
         const defaultExt = options.input.format === 'html' ? '.html' : '.md';
         const targetOutRaw =
           options.input.outputPath ||
@@ -280,13 +289,13 @@ export function registerStepGuideLmTools(
             readExtensionDistText(context.extensionUri, 'viewer.js'),
             readExtensionDistText(context.extensionUri, 'viewer.css'),
           ]);
-          const html = exportGuideToInteractiveHtml(hydrated.guide, {
+          const html = exportGuideToInteractiveHtml(exportGuide, {
             viewerJs,
             viewerCss,
             defaultViewMode:
               options.input.viewMode ??
               options.input.defaultMode ??
-              hydrated.guide.defaultViewMode,
+              exportGuide.defaultViewMode,
             allowUnbakedRedactions: Boolean(options.input.allowUnbaked),
           });
           await vscode.workspace.fs.createDirectory(vscode.Uri.file(path.dirname(outAbsPath)));
@@ -298,11 +307,12 @@ export function registerStepGuideLmTools(
             exported: targetOutRaw,
             format: 'html',
             bytes: Buffer.byteLength(html, 'utf8'),
+            bakedStepIds,
             missingAssets: hydrated.missingAssets,
           });
         }
 
-        const exported = exportGuideToMarkdown(hydrated.guide, {
+        const exported = exportGuideToMarkdown(exportGuide, {
           assetMode: options.input.inlineImages ? 'inline' : 'relative',
           assetsDir: './assets',
           allowUnbakedRedactions: Boolean(options.input.allowUnbaked),
@@ -332,6 +342,7 @@ export function registerStepGuideLmTools(
           exported: targetOutRaw,
           format: 'markdown',
           assetsWritten: assetCount,
+          bakedStepIds,
           missingAssets: hydrated.missingAssets,
         });
       },

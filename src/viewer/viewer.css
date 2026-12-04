@@ -762,6 +762,41 @@ body {
   border: 1px solid var(--sg-border);
 }
 
+.sg-file-ref-btn,
+.sg-file-ref-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  border: 1px solid color-mix(in srgb, var(--sg-accent) 45%, var(--sg-border));
+  background: color-mix(in srgb, var(--sg-accent) 11%, var(--sg-surface));
+  color: var(--sg-text);
+}
+
+.sg-file-ref-btn {
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.sg-file-ref-btn:hover {
+  background: color-mix(in srgb, var(--sg-accent) 20%, var(--sg-surface));
+}
+
+.sg-file-ref-btn code,
+.sg-file-ref-badge code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.74rem;
+  color: var(--sg-accent);
+}
+
+.sg-file-ref-sym {
+  color: var(--sg-text-muted);
+  font-weight: 500;
+}
+
 .sg-complete-card,
 .sg-empty-state {
   text-align: center;

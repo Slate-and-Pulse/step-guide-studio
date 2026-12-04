@@ -25,9 +25,11 @@ When installed in VS Code, Step Guide Studio registers four native tools that co
 - **`#stepguideCreate`** (`stepguide_create`): Create a new `.stepguide` walkthrough with initial steps and optionally open it in the visual editor.
 - **`#stepguideRead`** (`stepguide_read`): Inspect a `.stepguide` file (compact or full digest) without flooding context with base64 image payloads.
 - **`#stepguideEdit`** (`stepguide_edit`): Apply structured edits (`updateMeta`, `addStep`, `updateStep`, `deleteStep`, `reorderSteps`, `addAnnotation`, `deleteAnnotation`) with live updates in the open visual editor.
-- **`#stepguideExport`** (`stepguide_export`): Export a `.stepguide` file to a self-contained offline `.html` walkthrough or Markdown.
+- **`#stepguideExport`** (`stepguide_export`): Export a `.stepguide` file to a self-contained offline `.html` walkthrough or Markdown (supports autonomous PNG redaction baking with `bakeRedactions: true`).
 
-CLI-based agents (Antigravity, Claude Code, Codex, Cursor, etc.) can also author and inspect `.stepguide` files using the zero-dependency `stepguide` CLI and [skills/step-guide-studio/SKILL.md](skills/step-guide-studio/SKILL.md).
+### Universal MCP Server & CLI for Any Coding Agent
+
+Use the built-in zero-dependency stdio MCP server (`stepguide mcp`) with Antigravity, Claude Code, Cursor, Windsurf, or Codex, or run the CLI directly (`stepguide bake`, `stepguide export-html --bake`, `stepguide add-step --file-ref src/auth.ts:10-40`). See [skills/step-guide-studio/SKILL.md](skills/step-guide-studio/SKILL.md).
 
 ---
 

@@ -80,6 +80,21 @@ declare module 'vscode' {
     readonly document: TextDocument;
   }
 
+  export enum ViewColumn {
+    Active = -1,
+    Beside = -2,
+    One = 1,
+    Two = 2,
+    Three = 3,
+  }
+
+  export interface TextDocumentShowOptions {
+    viewColumn?: ViewColumn;
+    preserveFocus?: boolean;
+    preview?: boolean;
+    selection?: Range;
+  }
+
   export interface TextDocumentContentChangeEvent {
     readonly range: Range;
     readonly rangeOffset: number;
@@ -228,6 +243,10 @@ declare module 'vscode' {
     export function showSaveDialog(options?: SaveDialogOptions): Thenable<Uri | undefined>;
     export function showOpenDialog(options?: OpenDialogOptions): Thenable<Uri[] | undefined>;
     export function showInputBox(options?: InputBoxOptions): Thenable<string | undefined>;
+    export function showTextDocument(
+      document: TextDocument | Uri,
+      options?: TextDocumentShowOptions
+    ): Thenable<TextEditor>;
     export function showInformationMessage<T extends string>(
       message: string,
       ...items: T[]

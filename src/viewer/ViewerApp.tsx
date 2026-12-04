@@ -1,6 +1,12 @@
 import type { JSX } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { GuideThemeId, StepGuideV1, StepItem, ViewMode } from '../core/schema.js';
+import type {
+  GuideThemeId,
+  StepFileRef,
+  StepGuideV1,
+  StepItem,
+  ViewMode,
+} from '../core/schema.js';
 import { GUIDE_THEMES, THEME_LIST, getThemeCssVars } from '../core/themes.js';
 import { SafeMarkdownView } from '../ui/SafeMarkdownView.js';
 import { StepMediaStage } from './StepMediaStage.js';
@@ -11,6 +17,7 @@ export interface ViewerAppProps {
   standalone?: boolean;
   canPrint?: boolean;
   onCopyText?: (text: string) => Promise<boolean>;
+  onOpenFileRef?: (fileRef: StepFileRef) => void;
 }
 
 function applyThemeToDocument(themeId: GuideThemeId, accentColor?: string): void {
@@ -45,12 +52,49 @@ function CalloutBanner({ step }: { step: StepItem }): JSX.Element | null {
   );
 }
 
-function StepMetaStrip({ step }: { step: StepItem }): JSX.Element | null {
+function formatFileRefLabel(fileRef: StepFileRef): string {
+  const linePart =
+    fileRef.startLine !== undefined
+      ? fileRef.endLine !== undefined && fileRef.endLine > fileRef.startLine
+        ? `:${fileRef.startLine}-${fileRef.endLine}`
+        : `:${fileRef.startLine}`
+      : '';
+  return `${fileRef.path}${linePart}`;
+}
+
+function StepMetaStrip({
+  step,
+  onOpenFileRef,
+}: {
+  step: StepItem;
+  onOpenFileRef?: (fileRef: StepFileRef) => void;
+}): JSX.Element | null {
   const source = step.metadata?.source;
   const selector = step.metadata?.selector;
-  if (!source && !selector) return null;
+  const fileRef = step.metadata?.fileRef;
+  if (!source && !selector && !fileRef) return null;
+  const refLabel = fileRef ? formatFileRefLabel(fileRef) : '';
   return (
     <div class="sg-step-meta-strip">
+      {fileRef ? (
+        onOpenFileRef ? (
+          <button
+            type="button"
+            class="sg-file-ref-btn"
+            title={`Open ${refLabel} in editor`}
+            onClick={() => onOpenFileRef(fileRef)}
+          >
+            <span>Open</span>
+            <code>{refLabel}</code>
+            {fileRef.symbol ? <span class="sg-file-ref-sym">({fileRef.symbol})</span> : null}
+          </button>
+        ) : (
+          <span class="sg-file-ref-badge">
+            <code>{refLabel}</code>
+            {fileRef.symbol ? <span class="sg-file-ref-sym">({fileRef.symbol})</span> : null}
+          </span>
+        )
+      ) : null}
       {source ? <span class="sg-meta-chip">Source: {source}</span> : null}
       {selector ? (
         <span class="sg-meta-selector">
@@ -67,6 +111,7 @@ export function ViewerApp({
   standalone = true,
   canPrint = true,
   onCopyText,
+  onOpenFileRef,
 }: ViewerAppProps): JSX.Element {
   const [mode, setMode] = useState<ViewMode>(initialMode ?? guide.defaultViewMode);
   const [themeId, setThemeId] = useState<GuideThemeId>(guide.theme);
@@ -417,7 +462,7 @@ export function ViewerApp({
                   onCopyCode={handleCopyCode}
                 />
 
-                <StepMetaStrip step={currentStep} />
+                <StepMetaStrip step={currentStep} onOpenFileRef={onOpenFileRef} />
 
                 <div class="sg-tour-footer">
                   <button
@@ -479,7 +524,7 @@ export function ViewerApp({
                   interactive={false}
                   onCopyCode={handleCopyCode}
                 />
-                <StepMetaStrip step={step} />
+                <StepMetaStrip step={step} onOpenFileRef={onOpenFileRef} />
               </li>
             ))}
           </ol>

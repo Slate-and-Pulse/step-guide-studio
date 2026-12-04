@@ -1,4 +1,4 @@
-import type { StepGuideV1, ViewMode } from '../core/schema.js';
+import type { StepFileRef, StepGuideV1, ViewMode } from '../core/schema.js';
 
 export interface StudioHostCapabilities {
   canCaptureTab: boolean;
@@ -17,6 +17,7 @@ export interface StudioHostAdapter {
   exportHtml?: (bakedGuide: StepGuideV1, defaultMode: ViewMode) => Promise<void>;
   exportMarkdown?: (bakedGuide: StepGuideV1, inlineImages: boolean) => Promise<void>;
   copyText?: (text: string) => Promise<boolean>;
+  openFileRef?: (fileRef: StepFileRef) => Promise<void> | void;
   notify?: (message: string, level?: 'info' | 'warning' | 'error') => void;
 }
 

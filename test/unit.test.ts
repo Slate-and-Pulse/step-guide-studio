@@ -56,6 +56,9 @@ import {
   resolveWorkspaceFilePath,
 } from '../src/vscode/lmOps.js';
 import { isWebviewToExtensionMessage } from '../src/vscode/protocol.js';
+import { decodePngToRgba, encodeRgbaToPng } from '../src/media/nodePngCodec.js';
+import { bakeStepGuideRedactionsInNode } from '../src/media/nodeRedactionBaker.js';
+import { handleMcpRequest } from '../src/mcp/mcpServer.js';
 
 describe('Schema v1 determinism and coordinate normalization', () => {
   it('converts pixel coordinates to integer permille 0..10000 and back cleanly', () => {
@@ -1003,5 +1006,252 @@ describe('VS Code Extension sidecar bridge, protocol, LM ops, and bundles', () =
     assert.ok(fs.existsSync(webviewCss), 'dist/vscode/app.css must exist');
     assert.ok(fs.statSync(extBundle).size > 1000);
     assert.ok(fs.statSync(webviewBundle).size > 1000);
+  });
+});
+
+describe('Phase 3: StepFileRef, pure-Node PNG redaction baking, and stdio MCP server', () => {
+  it('canonicalizes valid fileRef metadata and rejects path traversal in fileRef.path', () => {
+    const guide = createEmptyGuide({ title: 'Code Walkthrough' });
+    guide.steps.push({
+      id: 'step-01',
+      kind: 'code',
+      title: 'Check auth middleware',
+      codeBlock: { language: 'ts', code: 'verifyToken(req);' },
+      annotations: [],
+      metadata: {
+        source: 'agent',
+        fileRef: {
+          path: 'src\\auth\\middleware.ts',
+          startLine: 12.4,
+          endLine: 34.7,
+          symbol: 'verifyToken',
+        },
+      },
+    });
+    const res = validateStepGuide(guide, { fix: true });
+    assert.equal(res.valid, true);
+    assert.deepEqual(res.guide?.steps[0]?.metadata?.fileRef, {
+      path: 'src/auth/middleware.ts',
+      startLine: 12,
+      endLine: 35,
+      symbol: 'verifyToken',
+    });
+
+    const badGuide = structuredClone(guide);
+    badGuide.steps[0]!.metadata!.fileRef!.path = '../etc/passwd';
+    const strictBad = validateStepGuide(badGuide, { fix: false });
+    assert.equal(strictBad.valid, false);
+    assert.ok(strictBad.issues.some(i => i.code === 'UNSAFE_FILE_REF_PATH'));
+  });
+
+  it('decodes, destructively bakes PNG redactions in pure Node, and re-encodes valid PNGs', () => {
+    const w = 100;
+    const h = 80;
+    const rgba = new Uint8ClampedArray(w * h * 4);
+    // High-contrast vertical stripes inside x=20..79, y=20..59; flat blue outside
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        if (x >= 20 && x < 80 && y >= 20 && y < 60) {
+          const white = x % 2 === 0 ? 255 : 0;
+          rgba[i] = white;
+          rgba[i + 1] = white;
+          rgba[i + 2] = white;
+          rgba[i + 3] = 255;
+        } else {
+          rgba[i] = 37;
+          rgba[i + 1] = 99;
+          rgba[i + 2] = 235;
+          rgba[i + 3] = 255;
+        }
+      }
+    }
+
+    const pngBuf = encodeRgbaToPng(rgba, w, h);
+    const dataUrl = `data:image/png;base64,${pngBuf.toString('base64')}`;
+
+    const guide = createEmptyGuide({ title: 'Node Redaction Test' });
+    guide.steps.push({
+      id: 'step-01',
+      kind: 'image',
+      title: 'Sensitive Screen',
+      media: {
+        src: dataUrl,
+        mimeType: 'image/png',
+        width: w,
+        height: h,
+        alt: 'Screen',
+      },
+      annotations: [
+        {
+          id: 'rd-01',
+          type: 'redaction',
+          x: 2000,
+          y: 2500,
+          w: 6000,
+          h: 5000,
+          mode: 'solid',
+        },
+      ],
+    });
+
+    const baked = bakeStepGuideRedactionsInNode(guide);
+    assert.deepEqual(baked.bakedStepIds, ['step-01']);
+    assert.equal(baked.guide.steps[0]?.media?.redactionsBaked, true);
+    assert.equal(baked.guide.steps[0]?.annotations.length, 0);
+
+    const outPrefix = 'data:image/png;base64,';
+    const outSrc = baked.guide.steps[0]!.media!.src;
+    assert.ok(outSrc.startsWith(outPrefix));
+    const decoded = decodePngToRgba(Buffer.from(outSrc.slice(outPrefix.length), 'base64'));
+    assert.equal(decoded.width, w);
+    assert.equal(decoded.height, h);
+
+    // Interior stripes destroyed (uniform solid color)
+    const interiorIdxA = (40 * w + 40) * 4;
+    const interiorIdxB = (40 * w + 41) * 4;
+    assert.equal(decoded.rgba[interiorIdxA], decoded.rgba[interiorIdxB]);
+
+    // Exterior pixel untouched (blue)
+    const extIdx = (5 * w + 5) * 4;
+    assert.equal(decoded.rgba[extIdx], 37);
+    assert.equal(decoded.rgba[extIdx + 1], 99);
+    assert.equal(decoded.rgba[extIdx + 2], 235);
+  });
+
+  it('handles MCP initialize, tools/list, create, edit with fileRef, read, and baked HTML export', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stepguide-mcp-'));
+    try {
+      // Create a tiny real PNG asset on disk
+      const rgba = new Uint8ClampedArray(40 * 30 * 4).fill(255);
+      fs.writeFileSync(path.join(tmpDir, 'shot.png'), encodeRgbaToPng(rgba, 40, 30));
+
+      const initResp = handleMcpRequest(
+        { jsonrpc: '2.0', id: 1, method: 'initialize' },
+        tmpDir
+      );
+      assert.ok(initResp?.result);
+
+      const listResp = handleMcpRequest(
+        { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+        tmpDir
+      );
+      const listedTools = (listResp?.result as { tools: Array<{ name: string }> }).tools;
+      assert.deepEqual(
+        listedTools.map(t => t.name),
+        ['stepguide_read', 'stepguide_create', 'stepguide_edit', 'stepguide_export']
+      );
+
+      // Create guide with image + fileRef via MCP
+      const createResp = handleMcpRequest(
+        {
+          jsonrpc: '2.0',
+          id: 3,
+          method: 'tools/call',
+          params: {
+            name: 'stepguide_create',
+            arguments: {
+              filePath: 'walkthrough.stepguide',
+              title: 'MCP Auth Walkthrough',
+              steps: [
+                {
+                  title: 'Inspect Login Screen',
+                  imagePath: './shot.png',
+                  fileRef: { path: 'src/login.ts', startLine: 10, endLine: 25, symbol: 'login' },
+                },
+              ],
+            },
+          },
+        },
+        tmpDir
+      );
+      assert.ok(!((createResp?.result as { isError?: boolean }).isError));
+
+      // Add a redaction via stepguide_edit
+      const editResp = handleMcpRequest(
+        {
+          jsonrpc: '2.0',
+          id: 4,
+          method: 'tools/call',
+          params: {
+            name: 'stepguide_edit',
+            arguments: {
+              filePath: 'walkthrough.stepguide',
+              operations: [
+                {
+                  op: 'addAnnotation',
+                  stepId: 'step-01',
+                  annotation: {
+                    type: 'redaction',
+                    x: 1000,
+                    y: 1000,
+                    w: 4000,
+                    h: 4000,
+                    mode: 'pixelate',
+                  },
+                },
+              ],
+            },
+          },
+        },
+        tmpDir
+      );
+      assert.ok(!((editResp?.result as { isError?: boolean }).isError));
+
+      // Read full digest and verify auto-detected PNG dimensions (40x30) + fileRef
+      const readResp = handleMcpRequest(
+        {
+          jsonrpc: '2.0',
+          id: 5,
+          method: 'tools/call',
+          params: {
+            name: 'stepguide_read',
+            arguments: { filePath: 'walkthrough.stepguide', includeFull: true },
+          },
+        },
+        tmpDir
+      );
+      const readPayload = JSON.parse(
+        (readResp?.result as { content: Array<{ text: string }> }).content[0]!.text
+      ) as {
+        steps: Array<{
+          media?: { width: number; height: number };
+          metadata?: { fileRef?: { path: string; startLine: number } };
+        }>;
+      };
+      assert.equal(readPayload.steps[0]?.media?.width, 40);
+      assert.equal(readPayload.steps[0]?.media?.height, 30);
+      assert.equal(readPayload.steps[0]?.metadata?.fileRef?.path, 'src/login.ts');
+      assert.equal(readPayload.steps[0]?.metadata?.fileRef?.startLine, 10);
+
+      // Export with bakeRedactions: true succeeds autonomously!
+      const expResp = handleMcpRequest(
+        {
+          jsonrpc: '2.0',
+          id: 6,
+          method: 'tools/call',
+          params: {
+            name: 'stepguide_export',
+            arguments: {
+              filePath: 'walkthrough.stepguide',
+              format: 'html',
+              outputPath: 'walkthrough.html',
+              bakeRedactions: true,
+            },
+          },
+        },
+        tmpDir
+      );
+      const expResult = expResp?.result as { isError?: boolean; content: Array<{ text: string }> };
+      assert.ok(!expResult.isError, `Expected clean baked export, got: ${expResult.content[0]?.text}`);
+      const expData = JSON.parse(expResult.content[0]!.text) as { bakedStepIds: string[] };
+      assert.deepEqual(expData.bakedStepIds, ['step-01']);
+
+      const html = fs.readFileSync(path.join(tmpDir, 'walkthrough.html'), 'utf8');
+      assert.ok(html.includes('Content-Security-Policy'));
+      assert.ok(!html.includes('"type":"redaction"'));
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

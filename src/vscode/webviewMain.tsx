@@ -1,5 +1,5 @@
 import { render } from 'preact';
-import type { StepGuideV1, ViewMode } from '../core/schema.js';
+import type { StepFileRef, StepGuideV1, ViewMode } from '../core/schema.js';
 import { EditorApp } from '../ui/EditorApp.js';
 import type { StudioHostAdapter } from '../ui/hostAdapter.js';
 import type {
@@ -62,12 +62,19 @@ const hostAdapter: StudioHostAdapter = {
       vscodeApi.postMessage({ type: 'copyText', requestId, text });
     });
   },
+  openFileRef(fileRef: StepFileRef) {
+    vscodeApi.postMessage({ type: 'openFileRef', fileRef });
+  },
   notify(message: string, level?: 'info' | 'warning' | 'error') {
     vscodeApi.postMessage({ type: 'notify', message, level });
   },
 };
 
-function mountApp(initialGuide: StepGuideV1, initialError?: string | null): void {
+function mountApp(
+  initialGuide: StepGuideV1,
+  initialError?: string | null,
+  initialWorkspaceMode: 'edit' | 'preview' = 'edit'
+): void {
   const root = document.getElementById('app');
   if (!root) return;
   mounted = true;
@@ -75,6 +82,7 @@ function mountApp(initialGuide: StepGuideV1, initialError?: string | null): void
     <EditorApp
       initialGuide={initialGuide}
       initialError={initialError ?? undefined}
+      initialWorkspaceMode={initialWorkspaceMode}
       host={hostAdapter}
     />,
     root
@@ -87,7 +95,7 @@ window.addEventListener('message', (event: MessageEvent<ExtensionToWebviewMessag
 
   if (msg.type === 'init') {
     if (!mounted) {
-      mountApp(msg.guide, msg.error);
+      mountApp(msg.guide, msg.error, msg.openMode ?? 'edit');
     } else {
       for (const listener of externalListeners) {
         listener(msg.guide);

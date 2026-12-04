@@ -1,7 +1,7 @@
 {
   "name": "step-guide-studio",
   "displayName": "Step Guide Studio",
-  "version": "0.1.0",
+  "version": "0.2.1",
   "description": "Local-first, offline step-by-step guide and single-file interactive HTML walkthrough studio bridging humans and AI agents.",
   "publisher": "micstn",
   "license": "SEE LICENSE IN LICENSE",
@@ -173,6 +173,27 @@
                   "imagePath": {
                     "type": "string",
                     "description": "Optional path to an image asset for image steps."
+                  },
+                  "fileRef": {
+                    "type": "object",
+                    "description": "Optional workspace file/line link that opens beside the walkthrough in VS Code.",
+                    "properties": {
+                      "path": {
+                        "type": "string"
+                      },
+                      "startLine": {
+                        "type": "number"
+                      },
+                      "endLine": {
+                        "type": "number"
+                      },
+                      "symbol": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "path"
+                    ]
                   }
                 },
                 "required": [
@@ -183,6 +204,10 @@
             "overwrite": {
               "type": "boolean",
               "description": "Whether to overwrite an existing file at filePath."
+            },
+            "openInEditor": {
+              "type": "boolean",
+              "description": "When true, immediately open the created .stepguide file in the Step Guide Studio visual viewer."
             }
           },
           "required": [
@@ -299,6 +324,14 @@
                   "diagramSvg": {
                     "type": "string"
                   },
+                  "imagePath": {
+                    "type": "string",
+                    "description": "Optional image asset path to attach or replace on a step."
+                  },
+                  "fileRef": {
+                    "type": "object",
+                    "description": "Optional workspace code link (path, startLine, endLine, symbol)."
+                  },
                   "annotations": {
                     "type": "array",
                     "items": {
@@ -354,6 +387,10 @@
               ],
               "description": "Initial presentation mode for HTML export."
             },
+            "bakeRedactions": {
+              "type": "boolean",
+              "description": "When true, destructively bake PNG redaction regions into pixels before exporting."
+            },
             "allowUnbaked": {
               "type": "boolean",
               "description": "Allow export even when redactions are not destructively baked into pixels."
@@ -371,6 +408,7 @@
     "build": "node esbuild.config.mjs",
     "build:web": "node esbuild.config.mjs --web-only",
     "build:vscode": "node esbuild.config.mjs --vscode-only",
+    "package": "npm run build:vscode && npx -y @vscode/vsce package --no-dependencies",
     "watch": "node esbuild.config.mjs --watch",
     "typecheck": "tsc --noEmit",
     "test:unit": "node --test dist/test/unit.test.js",
