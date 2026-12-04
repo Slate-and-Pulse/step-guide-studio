@@ -57,6 +57,18 @@ function copyAssets() {
     }
   }
 
+  const srcIconsDir = path.resolve('src/web/icons');
+  if (fs.existsSync(srcIconsDir)) {
+    const outIconsDir = path.join(webOutDir, 'icons');
+    fs.mkdirSync(outIconsDir, { recursive: true });
+    for (const entry of fs.readdirSync(srcIconsDir)) {
+      const srcFile = path.join(srcIconsDir, entry);
+      if (fs.statSync(srcFile).isFile()) {
+        fs.copyFileSync(srcFile, path.join(outIconsDir, entry));
+      }
+    }
+  }
+
   fs.writeFileSync(path.join(webOutDir, '.nojekyll'), '', 'utf8');
 }
 

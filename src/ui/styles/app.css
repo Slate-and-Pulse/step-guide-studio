@@ -53,15 +53,19 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  padding: 4px 8px;
+  height: 34px;
   border-radius: 9px;
-  background: var(--sg-accent);
-  color: var(--sg-accent-contrast);
-  font-weight: 800;
-  font-size: 0.82rem;
-  letter-spacing: -0.02em;
+  background: #faf8f4;
+  border: 1px solid color-mix(in srgb, var(--sg-border) 85%, transparent);
   flex-shrink: 0;
+}
+
+.sg-brand-logo {
+  display: block;
+  height: 22px;
+  width: auto;
+  object-fit: contain;
 }
 
 .sg-title-input-wrap {

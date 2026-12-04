@@ -7,6 +7,9 @@ const CORE_ASSETS = [
   './web.js',
   './viewer.js',
   './manifest.webmanifest',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
+  './icons/favicon-32.png',
 ];
 
 self.addEventListener('install', event => {

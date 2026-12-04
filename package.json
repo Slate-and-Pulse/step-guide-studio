@@ -4,6 +4,8 @@
   "version": "0.1.0",
   "description": "Local-first, offline step-by-step guide and single-file interactive HTML walkthrough studio bridging humans and AI agents.",
   "publisher": "micstn",
+  "license": "SEE LICENSE IN LICENSE",
+  "icon": "assets/icon.png",
   "repository": {
     "type": "git",
     "url": "https://github.com/micstn/step-guide-studio.git"

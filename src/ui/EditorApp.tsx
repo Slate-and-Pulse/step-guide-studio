@@ -59,6 +59,11 @@ import {
   DEFAULT_WEB_CAPABILITIES,
   type StudioHostAdapter,
 } from './hostAdapter.js';
+import {
+  BRAND_LOGO_DATA_URL,
+  BRAND_LOGO_HEIGHT,
+  BRAND_LOGO_WIDTH,
+} from './brandLogo.js';
 import { InspectorPanel } from './InspectorPanel.js';
 import { type EditorTool, StageCanvas } from './StageCanvas.js';
 import { StepSidebar } from './StepSidebar.js';
@@ -1257,8 +1262,15 @@ export function EditorApp({
 
       <header class="sg-editor-header">
         <div class="sg-brand-group">
-          <span class="sg-brand-mark" aria-hidden="true">
-            SG
+          <span class="sg-brand-mark" title="Step Guide Studio">
+            <img
+              src={BRAND_LOGO_DATA_URL}
+              width={Math.round(BRAND_LOGO_WIDTH / 2)}
+              height={Math.round(BRAND_LOGO_HEIGHT / 2)}
+              alt="Step Guide Studio"
+              class="sg-brand-logo"
+              draggable={false}
+            />
           </span>
           <label class="sg-title-input-wrap">
             <span class="visually-hidden">Guide title</span>

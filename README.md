@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/media/step-guide-studio.png" alt="Step Guide Studio" width="320" />
+</p>
+
 # Step Guide Studio
 
 **A local-first, offline step-by-step guide and interactive walkthrough studio. Turn screenshots, code steps, notes, and SVG diagrams into polished SOPs and single-file clickable HTML demos with zero backend servers and zero cloud uploads.**
@@ -46,3 +50,7 @@ For building from source, running unit/Playwright E2E tests, packaging `.vsix` r
 | **[docs/ARCHITECTURE_AND_STRATEGY.md](docs/ARCHITECTURE_AND_STRATEGY.md)** | Strategy, `.stepguide` Schema v1, destructive redaction architecture, and roadmap |
 | **[docs/PRODUCT_BRIEF.md](docs/PRODUCT_BRIEF.md)** | Product thesis, target users, and competitive positioning |
 | **[skills/step-guide-studio/SKILL.md](skills/step-guide-studio/SKILL.md)** | Bundled AI agent skill for the `stepguide` CLI and Playwright recorder |
+
+## License
+
+Licensed under the [PolyForm Shield License 1.0.0](LICENSE).
