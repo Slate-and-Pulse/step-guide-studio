@@ -1,5 +1,6 @@
 src/**
 test/**
+scripts/**
 docs/**
 dist/web/**
 dist/test/**

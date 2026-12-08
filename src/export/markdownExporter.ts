@@ -147,7 +147,7 @@ export function exportGuideToMarkdown(
       '',
       '---',
       '',
-      `_${guide.brand?.footerText || 'Created offline with Step Guide Studio.'}_`
+      `_${guide.brand?.footerText || 'Created offline with [Step Guide Studio](https://stepguide.studio).'}_`
     );
   }
 

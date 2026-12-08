@@ -7,6 +7,7 @@ import {
   type StepItem,
 } from '../core/schema.js';
 import { sanitizeSvgMarkup } from '../core/validate.js';
+import { IconExpand } from '../ui/Icons.js';
 import type { CopyCodeHandler } from '../ui/SafeMarkdownView.js';
 
 export interface StepMediaStageProps {
@@ -18,6 +19,8 @@ export interface StepMediaStageProps {
   onHotspotClick?: (stepIndexAdvance: boolean) => void;
   onStageBackgroundClick?: () => void;
   onCopyCode?: CopyCodeHandler;
+  onOpenLightbox?: (step: StepItem, stepNumber: number) => void;
+  inLightbox?: boolean;
 }
 
 function colorToken(color?: AnnotationColor): string {
@@ -38,20 +41,26 @@ function pct(permille: number): string {
   return `${(permille / COORD_MAX) * 100}%`;
 }
 
-function renderFrameChrome(frameStyle: FrameStyle, title: string, url?: string): JSX.Element | null {
+function renderFrameChrome(
+  frameStyle: FrameStyle,
+  title: string,
+  url?: string,
+  zoomBtn?: JSX.Element | null
+): JSX.Element | null {
   if (frameStyle === 'none' || frameStyle === 'minimal') return null;
   return (
-    <div class="sg-frame-chrome" aria-hidden="true">
-      <div class="sg-frame-dots">
+    <div class="sg-frame-chrome">
+      <div class="sg-frame-dots" aria-hidden="true">
         <span class="sg-dot sg-dot-red" />
         <span class="sg-dot sg-dot-amber" />
         <span class="sg-dot sg-dot-green" />
       </div>
       {frameStyle === 'browser' ? (
-        <div class="sg-frame-url">{url || title}</div>
+        <div class="sg-frame-url" aria-hidden="true">{url || title}</div>
       ) : (
-        <div class="sg-frame-title">{title}</div>
+        <div class="sg-frame-title" aria-hidden="true">{title}</div>
       )}
+      {zoomBtn}
     </div>
   );
 }
@@ -65,6 +74,8 @@ export function StepMediaStage({
   onHotspotClick,
   onStageBackgroundClick,
   onCopyCode,
+  onOpenLightbox,
+  inLightbox = false,
 }: StepMediaStageProps): JSX.Element | null {
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<number | undefined>(undefined);
@@ -80,6 +91,27 @@ export function StepMediaStage({
       }
     };
   }, []);
+
+  const zoomActionButton =
+    !inLightbox && onOpenLightbox ? (
+      <button
+        type="button"
+        class={
+          frameStyle === 'browser' || frameStyle === 'window'
+            ? 'sg-frame-zoom-btn'
+            : 'sg-stage-zoom-float'
+        }
+        aria-label={`Zoom step ${stepNumber} image`}
+        title="Inspect full-size screenshot"
+        onClick={e => {
+          e.stopPropagation();
+          onOpenLightbox(step, stepNumber);
+        }}
+      >
+        <IconExpand size={13} />
+        <span>Zoom</span>
+      </button>
+    ) : null;
 
   if (step.kind === 'code' && step.codeBlock) {
     const handleCopy = async () => {
@@ -121,10 +153,12 @@ export function StepMediaStage({
     // Double defense-in-depth: sanitize SVG and render via non-scriptable <img> data URI
     const safeSvg = sanitizeSvgMarkup(step.diagramSvg).svg;
     const svgUri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(safeSvg)}`;
+    const hasChrome = frameStyle === 'browser' || frameStyle === 'window';
     return (
       <figure class={`sg-frame sg-frame-${frameStyle} sg-stage-diagram`}>
-        {renderFrameChrome(frameStyle, step.title, step.metadata?.url)}
+        {renderFrameChrome(frameStyle, step.title, step.metadata?.url, hasChrome ? zoomActionButton : null)}
         <div class="sg-diagram-body">
+          {!hasChrome ? zoomActionButton : null}
           <img src={svgUri} alt={step.title} class="sg-diagram-img" />
         </div>
       </figure>
@@ -140,7 +174,6 @@ export function StepMediaStage({
   const callouts = step.annotations.filter(a => a.type === 'callout');
   const hotspots = step.annotations.filter(a => a.type === 'hotspot');
   const zoomLoupes = step.annotations.filter(a => a.type === 'zoomLoupe');
-  // Unbaked redactions are masked as a defensive fallback if previewing a raw source file
   const fallbackRedactions = step.media.redactionsBaked
     ? []
     : step.annotations.filter(a => a.type === 'redaction');
@@ -154,12 +187,15 @@ export function StepMediaStage({
   const arrowStroke = Math.max(2.5, minDim * 0.0055);
   const rectRx = Math.max(4, minDim * 0.009);
   const escapedBgSrc = step.media.src.replace(/["\\]/g, '\\$&');
+  const hasChrome = frameStyle === 'browser' || frameStyle === 'window';
+  const multiHotspotClass = hotspots.length > 1 ? ' sg-stage-multi-hotspot' : '';
+  const markerPrefix = inLightbox ? `sg-lb-arrow-${step.id}` : `sg-arrowhead-${step.id}`;
 
   return (
     <figure class={`sg-frame sg-frame-${frameStyle}`}>
-      {renderFrameChrome(frameStyle, step.title, step.metadata?.url)}
+      {renderFrameChrome(frameStyle, step.title, step.metadata?.url, hasChrome ? zoomActionButton : null)}
       <div
-        class="sg-media-stage"
+        class={`sg-media-stage${multiHotspotClass}`}
         style={{ aspectRatio: `${mediaW} / ${mediaH}` }}
         onClick={
           interactive && onStageBackgroundClick
@@ -167,6 +203,7 @@ export function StepMediaStage({
             : undefined
         }
       >
+        {!hasChrome ? zoomActionButton : null}
         <img
           src={step.media.src}
           alt={step.media.alt}
@@ -186,7 +223,7 @@ export function StepMediaStage({
             {(['accent', 'amber', 'green', 'red'] as const).map(c => (
               <marker
                 key={c}
-                id={`sg-arrowhead-${step.id}-${c}`}
+                id={`${markerPrefix}-${c}`}
                 markerWidth="8"
                 markerHeight="8"
                 refX="6"
@@ -212,34 +249,56 @@ export function StepMediaStage({
           ))}
 
           {highlights.map(hl => (
-            <rect
-              key={hl.id}
-              x={sx(hl.x)}
-              y={sy(hl.y)}
-              width={sx(hl.w)}
-              height={sy(hl.h)}
-              rx={rectRx}
-              fill={colorToken(hl.color)}
-              fill-opacity="0.12"
-              stroke={colorToken(hl.color)}
-              stroke-width={hlStroke}
-            />
+            <g key={hl.id}>
+              {/* Contrast halo understroke keeps highlights crisp on bright or dark UI */}
+              <rect
+                x={sx(hl.x)}
+                y={sy(hl.y)}
+                width={sx(hl.w)}
+                height={sy(hl.h)}
+                rx={rectRx}
+                fill="none"
+                stroke="rgba(255, 255, 255, 0.78)"
+                stroke-width={hlStroke * 1.8}
+              />
+              <rect
+                x={sx(hl.x)}
+                y={sy(hl.y)}
+                width={sx(hl.w)}
+                height={sy(hl.h)}
+                rx={rectRx}
+                fill={colorToken(hl.color)}
+                fill-opacity="0.12"
+                stroke={colorToken(hl.color)}
+                stroke-width={hlStroke}
+              />
+            </g>
           ))}
 
           {arrows.map(ar => {
             const colorKey = ar.color ?? 'accent';
             return (
-              <line
-                key={ar.id}
-                x1={sx(ar.x1)}
-                y1={sy(ar.y1)}
-                x2={sx(ar.x2)}
-                y2={sy(ar.y2)}
-                stroke={colorToken(colorKey)}
-                stroke-width={arrowStroke}
-                stroke-linecap="round"
-                marker-end={`url(#sg-arrowhead-${step.id}-${colorKey})`}
-              />
+              <g key={ar.id}>
+                <line
+                  x1={sx(ar.x1)}
+                  y1={sy(ar.y1)}
+                  x2={sx(ar.x2)}
+                  y2={sy(ar.y2)}
+                  stroke="rgba(255, 255, 255, 0.75)"
+                  stroke-width={arrowStroke * 1.8}
+                  stroke-linecap="round"
+                />
+                <line
+                  x1={sx(ar.x1)}
+                  y1={sy(ar.y1)}
+                  x2={sx(ar.x2)}
+                  y2={sy(ar.y2)}
+                  stroke={colorToken(colorKey)}
+                  stroke-width={arrowStroke}
+                  stroke-linecap="round"
+                  marker-end={`url(#${markerPrefix}-${colorKey})`}
+                />
+              </g>
             );
           })}
         </svg>

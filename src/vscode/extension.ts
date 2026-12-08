@@ -5,6 +5,7 @@ import {
   serializeStepGuide,
   slugifyId,
 } from '../core/schema.js';
+import { WORKFLOW_TEMPLATES } from '../core/templates.js';
 import { validateStepGuide } from '../core/validate.js';
 import { exportGuideToInteractiveHtml } from '../export/htmlExporter.js';
 import { registerStepGuideLmTools } from './lmTools.js';
@@ -54,10 +55,32 @@ export function activate(context: vscode.ExtensionContext): void {
 
   context.subscriptions.push(
     vscode.commands.registerCommand('stepGuideStudio.newGuide', async () => {
+      const templateChoices = [
+        {
+          label: 'Blank Step Guide',
+          description: 'Empty canvas',
+          detail: 'Start fresh and paste or drop screenshots.',
+          templateId: 'blank',
+        },
+        ...WORKFLOW_TEMPLATES.map(tpl => ({
+          label: tpl.name,
+          description: tpl.badge,
+          detail: tpl.summary,
+          templateId: tpl.id,
+        })),
+      ];
+      const picked = await vscode.window.showQuickPick(templateChoices, {
+        title: 'New Step Guide - Choose a Starting Template',
+        placeHolder: 'Select Blank Guide or a workflow template',
+      });
+      if (!picked) return;
+
+      const defaultTitle =
+        picked.templateId === 'blank' ? 'New Walkthrough' : picked.label;
       const title = await vscode.window.showInputBox({
         title: 'New Step Guide',
         prompt: 'Enter a title for the new .stepguide walkthrough',
-        value: 'New Walkthrough',
+        value: defaultTitle,
         validateInput: v => (v.trim() ? undefined : 'Title is required'),
       });
       if (!title) return;
@@ -75,7 +98,10 @@ export function activate(context: vscode.ExtensionContext): void {
       });
       if (!targetUri) return;
 
-      const guide = createEmptyGuide({ title: title.trim() });
+      const matchedTemplate = WORKFLOW_TEMPLATES.find(t => t.id === picked.templateId);
+      const guide = matchedTemplate
+        ? { ...matchedTemplate.create(), title: title.trim(), id: slugifyId(title.trim()) }
+        : createEmptyGuide({ title: title.trim() });
       const json = serializeStepGuide(guide);
       await vscode.workspace.fs.writeFile(targetUri, Buffer.from(json, 'utf8'));
       await vscode.commands.executeCommand(

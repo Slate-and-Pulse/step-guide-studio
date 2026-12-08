@@ -243,6 +243,10 @@ declare module 'vscode' {
     export function showSaveDialog(options?: SaveDialogOptions): Thenable<Uri | undefined>;
     export function showOpenDialog(options?: OpenDialogOptions): Thenable<Uri[] | undefined>;
     export function showInputBox(options?: InputBoxOptions): Thenable<string | undefined>;
+    export function showQuickPick<T extends { label: string; description?: string; detail?: string }>(
+      items: readonly T[],
+      options?: { title?: string; placeHolder?: string }
+    ): Thenable<T | undefined>;
     export function showTextDocument(
       document: TextDocument | Uri,
       options?: TextDocumentShowOptions

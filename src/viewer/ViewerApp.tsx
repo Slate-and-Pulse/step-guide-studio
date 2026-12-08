@@ -8,7 +8,9 @@ import type {
   ViewMode,
 } from '../core/schema.js';
 import { GUIDE_THEMES, THEME_LIST, getThemeCssVars } from '../core/themes.js';
-import { SafeMarkdownView } from '../ui/SafeMarkdownView.js';
+import { attachDialogLightDismiss } from '../ui/dialogUtils.js';
+import { IconSunMoon } from '../ui/Icons.js';
+import { SafeMarkdownView, countChecklistStats } from '../ui/SafeMarkdownView.js';
 import { StepMediaStage } from './StepMediaStage.js';
 
 export interface ViewerAppProps {
@@ -19,6 +21,8 @@ export interface ViewerAppProps {
   onCopyText?: (text: string) => Promise<boolean>;
   onOpenFileRef?: (fileRef: StepFileRef) => void;
 }
+
+const SAFE_LOGO_SRC_RE = /^(?:data:image\/(?:png|jpeg|webp|svg\+xml);|https:\/\/)/i;
 
 function applyThemeToDocument(themeId: GuideThemeId, accentColor?: string): void {
   if (typeof document === 'undefined') return;
@@ -119,10 +123,17 @@ export function ViewerApp({
   const [completed, setCompleted] = useState<boolean>(false);
   const [nudgeHotspot, setNudgeHotspot] = useState<boolean>(false);
   const [liveMessage, setLiveMessage] = useState<string>('');
+  const [checkedOverrides, setCheckedOverrides] = useState<Record<string, boolean>>({});
+  const [lightboxTarget, setLightboxTarget] = useState<{
+    step: StepItem;
+    stepNumber: number;
+  } | null>(null);
+
   const nudgeTimerRef = useRef<number | undefined>(undefined);
   const tourCardRef = useRef<HTMLElement | null>(null);
   const stepHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const completeHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const lightboxDialogRef = useRef<HTMLDialogElement | null>(null);
   const pendingFocusRef = useRef<boolean>(false);
 
   const totalSteps = guide.steps.length;
@@ -140,7 +151,31 @@ export function ViewerApp({
     setCompleted(false);
     setThemeId(guide.theme);
     setMode(initialMode ?? guide.defaultViewMode);
+    setCheckedOverrides({});
+    setLightboxTarget(null);
   }, [guide.id, guide.theme, guide.defaultViewMode, initialMode]);
+
+  useEffect(() => {
+    return attachDialogLightDismiss(lightboxDialogRef.current);
+  }, []);
+
+  const openLightbox = (step: StepItem, stepNumber: number) => {
+    setLightboxTarget({ step, stepNumber });
+    const dlg = lightboxDialogRef.current;
+    if (dlg && !dlg.open) {
+      dlg.showModal();
+    }
+  };
+
+  useEffect(() => {
+    const dlg = lightboxDialogRef.current;
+    if (!dlg) return;
+    if (lightboxTarget && !dlg.open) {
+      dlg.showModal();
+    } else if (!lightboxTarget && dlg.open) {
+      dlg.close();
+    }
+  }, [lightboxTarget]);
 
   const goToStep = (nextIndex: number) => {
     if (totalSteps === 0) return;
@@ -180,6 +215,7 @@ export function ViewerApp({
     if (mode !== 'tour' || totalSteps === 0) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return;
+      if (lightboxDialogRef.current?.open) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -220,6 +256,11 @@ export function ViewerApp({
     setNudgeHotspot(true);
     setLiveMessage('Click the highlighted hotspot or press Next to continue.');
     nudgeTimerRef.current = window.setTimeout(() => setNudgeHotspot(false), 1400);
+  };
+
+  const handleToggleChecklistItem = (key: string, nextChecked: boolean) => {
+    setCheckedOverrides(prev => ({ ...prev, [key]: nextChecked }));
+    setLiveMessage(nextChecked ? 'Marked checklist item complete.' : 'Unchecked checklist item.');
   };
 
   const handleCopyCode = async (code: string): Promise<boolean> => {
@@ -277,6 +318,11 @@ export function ViewerApp({
     window.setTimeout(() => window.print(), 80);
   };
 
+  const handleCycleReaderTheme = () => {
+    const isDark = (GUIDE_THEMES[themeId]?.colorScheme ?? 'light') === 'dark';
+    setThemeId(isDark ? 'paper-light' : 'midnight-slate');
+  };
+
   const activeTheme = GUIDE_THEMES[themeId] ?? GUIDE_THEMES['paper-light'];
   const themeVars = getThemeCssVars(themeId, guide.brand?.accentColor);
   const shellStyle: JSX.CSSProperties = standalone
@@ -290,6 +336,22 @@ export function ViewerApp({
     : totalSteps > 0
       ? clampedIndex + 1
       : 0;
+
+  // Compute aggregate interactive checklist stats across the guide
+  let totalTasks = 0;
+  let doneTasks = 0;
+  for (const s of guide.steps) {
+    if (!s.bodyMarkdown) continue;
+    const st = countChecklistStats(s.bodyMarkdown, s.id, checkedOverrides);
+    totalTasks += st.total;
+    doneTasks += st.done;
+  }
+
+  const safeBrandLogo =
+    guide.brand?.logoSrc && SAFE_LOGO_SRC_RE.test(guide.brand.logoSrc.trim())
+      ? guide.brand.logoSrc.trim()
+      : null;
+  const formattedUpdated = guide.updatedAt ? guide.updatedAt.slice(0, 10) : null;
 
   return (
     <div
@@ -305,75 +367,188 @@ export function ViewerApp({
         {liveMessage}
       </div>
 
-      <header class={standalone ? 'sg-topbar' : 'sg-topbar sg-topbar-compact'}>
-        {standalone ? (
-          <div class="sg-title-group">
-            <h1 class="sg-guide-title">{guide.title}</h1>
-            {guide.subtitle ? <p class="sg-guide-subtitle">{guide.subtitle}</p> : null}
-            <div class="sg-guide-meta">
-              {guide.author ? <span>By {guide.author}</span> : null}
-              <span>
+      <div class="sg-sticky-chrome">
+        <header class={standalone ? 'sg-topbar' : 'sg-topbar sg-topbar-compact'}>
+          {standalone ? (
+            <div class="sg-title-group sg-title-group-brand">
+              {safeBrandLogo ? (
+                <img
+                  src={safeBrandLogo}
+                  alt=""
+                  class="sg-viewer-brand-logo"
+                  draggable={false}
+                />
+              ) : null}
+              <div class="sg-title-text-wrap">
+                <h1 class="sg-guide-title">{guide.title}</h1>
+                {guide.subtitle ? <p class="sg-guide-subtitle">{guide.subtitle}</p> : null}
+                <div class="sg-guide-meta">
+                  {guide.author ? <span>By {guide.author}</span> : null}
+                  <span>
+                    {totalSteps} {totalSteps === 1 ? 'step' : 'steps'}
+                  </span>
+                  {formattedUpdated ? <span>Updated {formattedUpdated}</span> : null}
+                  {totalTasks > 0 ? (
+                    <span class="sg-task-progress-pill">
+                      {doneTasks}/{totalTasks} checked
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div class="sg-topbar-summary">
+              <span class="sg-topbar-count">
                 {totalSteps} {totalSteps === 1 ? 'step' : 'steps'}
               </span>
+              {totalTasks > 0 ? (
+                <span class="sg-task-progress-pill">
+                  {doneTasks}/{totalTasks} checked
+                </span>
+              ) : null}
+              {guide.subtitle ? (
+                <span class="sg-topbar-sub">{guide.subtitle}</span>
+              ) : null}
             </div>
-          </div>
-        ) : (
-          <div class="sg-topbar-summary">
-            <span class="sg-topbar-count">
-              {totalSteps} {totalSteps === 1 ? 'step' : 'steps'}
-            </span>
-            {guide.subtitle ? (
-              <span class="sg-topbar-sub">{guide.subtitle}</span>
-            ) : null}
-          </div>
-        )}
+          )}
 
-        <nav class="sg-controls" aria-label="Walkthrough view and theme controls">
-          <div class="sg-segmented" role="group" aria-label="View mode">
-            <button
-              type="button"
-              class={mode === 'tour' ? 'sg-seg-btn sg-seg-active' : 'sg-seg-btn'}
-              aria-pressed={mode === 'tour'}
-              onClick={() => setMode('tour')}
-            >
-              Interactive Tour
-            </button>
-            <button
-              type="button"
-              class={mode === 'guide' ? 'sg-seg-btn sg-seg-active' : 'sg-seg-btn'}
-              aria-pressed={mode === 'guide'}
-              onClick={() => setMode('guide')}
-            >
-              Scrollable Guide
-            </button>
-          </div>
-
-          {standalone ? (
-            <label class="sg-theme-select-wrap">
-              <span class="visually-hidden">Theme</span>
-              <select
-                class="sg-select"
-                value={themeId}
-                onChange={e =>
-                  setThemeId((e.currentTarget as HTMLSelectElement).value as GuideThemeId)
-                }
+          <nav class="sg-controls" aria-label="Walkthrough view and theme controls">
+            <div class="sg-segmented" role="group" aria-label="View mode">
+              <button
+                type="button"
+                class={mode === 'tour' ? 'sg-seg-btn sg-seg-active' : 'sg-seg-btn'}
+                aria-pressed={mode === 'tour'}
+                onClick={() => setMode('tour')}
               >
-                {THEME_LIST.map(t => (
-                  <option key={t.id} value={t.id}>
-                    {t.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : null}
+                Interactive Tour
+              </button>
+              <button
+                type="button"
+                class={mode === 'guide' ? 'sg-seg-btn sg-seg-active' : 'sg-seg-btn'}
+                aria-pressed={mode === 'guide'}
+                onClick={() => setMode('guide')}
+              >
+                Scrollable Guide
+              </button>
+            </div>
 
-          {canPrint ? (
-            <button type="button" class="sg-btn sg-btn-ghost" onClick={handlePrint}>
-              Print / PDF
-            </button>
-          ) : null}
-        </nav>
-      </header>
+            {standalone ? (
+              <label class="sg-theme-select-wrap">
+                <span class="visually-hidden">Theme</span>
+                <select
+                  class="sg-select"
+                  value={themeId}
+                  onChange={e =>
+                    setThemeId((e.currentTarget as HTMLSelectElement).value as GuideThemeId)
+                  }
+                >
+                  {THEME_LIST.map(t => (
+                    <option key={t.id} value={t.id}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <button
+                type="button"
+                class="sg-btn sg-btn-ghost sg-btn-xs sg-reader-theme-btn"
+                title="Toggle local reading theme (does not modify the saved file)"
+                aria-label="Toggle local reading theme"
+                onClick={handleCycleReaderTheme}
+              >
+                <IconSunMoon size={14} />
+                <span>{activeTheme.colorScheme === 'dark' ? 'Light View' : 'Dark View'}</span>
+              </button>
+            )}
+
+            {canPrint ? (
+              <button type="button" class="sg-btn sg-btn-ghost" onClick={handlePrint}>
+                Print / PDF
+              </button>
+            ) : null}
+          </nav>
+        </header>
+
+        {mode === 'tour' && totalSteps > 0 ? (
+          <nav class="sg-tour-nav-bar" aria-label="Step navigation">
+            <div class="sg-tour-nav-inner">
+              <button
+                type="button"
+                class="sg-btn sg-btn-ghost sg-tour-nav-btn"
+                disabled={!completed && clampedIndex === 0}
+                onClick={() => goToStep(completed ? totalSteps - 1 : clampedIndex - 1)}
+              >
+                Previous
+              </button>
+
+              <div class="sg-tour-nav-center">
+                <span class="sg-progress-text">
+                  {completed
+                    ? `Completed (${totalSteps} of ${totalSteps})`
+                    : `Step ${clampedIndex + 1} of ${totalSteps}`}
+                </span>
+
+                {totalSteps <= 10 ? (
+                  <div class="sg-step-dots" role="group" aria-label="Jump to step">
+                    {guide.steps.map((s, idx) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        class={
+                          !completed && idx === clampedIndex
+                            ? 'sg-step-dot sg-step-dot-active'
+                            : 'sg-step-dot'
+                        }
+                        title={`Step ${idx + 1}: ${s.title}`}
+                        aria-label={`Go to step ${idx + 1}: ${s.title}`}
+                        aria-current={!completed && idx === clampedIndex ? 'step' : undefined}
+                        onClick={() => goToStep(idx)}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <label class="sg-step-jump-wrap">
+                    <span class="visually-hidden">Jump to step</span>
+                    <select
+                      class="sg-select sg-step-jump-select"
+                      aria-label="Jump to step"
+                      value={completed ? totalSteps - 1 : clampedIndex}
+                      onChange={e =>
+                        goToStep(Number((e.currentTarget as HTMLSelectElement).value))
+                      }
+                    >
+                      {guide.steps.map((s, idx) => (
+                        <option key={s.id} value={idx}>
+                          {idx + 1}. {s.title}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </div>
+
+              <button
+                type="button"
+                class="sg-btn sg-btn-primary sg-tour-nav-btn"
+                onClick={() => goToStep(completed ? 0 : clampedIndex + 1)}
+              >
+                {completed
+                  ? 'Replay'
+                  : clampedIndex === totalSteps - 1
+                    ? 'Finish'
+                    : 'Next Step'}
+              </button>
+            </div>
+            <progress
+              class="sg-progress-bar sg-tour-nav-progress"
+              max={totalSteps}
+              value={progressValue}
+              aria-label="Walkthrough progress"
+            />
+          </nav>
+        ) : null}
+      </div>
 
       <main id="sg-main-content" class="sg-main" tabindex={-1}>
         {totalSteps === 0 ? (
@@ -383,20 +558,6 @@ export function ViewerApp({
           </section>
         ) : mode === 'tour' ? (
           <section class="sg-tour-container" aria-label="Interactive walkthrough">
-            <div class="sg-progress-row">
-              <span class="sg-progress-text">
-                {completed
-                  ? `Completed (${totalSteps} of ${totalSteps})`
-                  : `Step ${clampedIndex + 1} of ${totalSteps}`}
-              </span>
-              <progress
-                class="sg-progress-bar"
-                max={totalSteps}
-                value={progressValue}
-                aria-label="Walkthrough progress"
-              />
-            </div>
-
             {completed ? (
               <div class="sg-complete-card">
                 <div class="sg-complete-badge" aria-hidden="true">
@@ -408,6 +569,11 @@ export function ViewerApp({
                 <p>
                   You finished all {totalSteps} steps of <strong>{guide.title}</strong>.
                 </p>
+                {totalTasks > 0 ? (
+                  <p class="sg-complete-tasks">
+                    Checklist progress: <strong>{doneTasks} of {totalTasks}</strong> completed.
+                  </p>
+                ) : null}
                 <div class="sg-complete-actions">
                   <button
                     type="button"
@@ -438,6 +604,10 @@ export function ViewerApp({
                   <SafeMarkdownView
                     markdown={currentStep.bodyMarkdown}
                     onCopyCode={handleCopyCode}
+                    interactiveChecklists={true}
+                    checklistScope={currentStep.id}
+                    checkedOverrides={checkedOverrides}
+                    onToggleChecklistItem={handleToggleChecklistItem}
                   />
                 ) : null}
 
@@ -460,89 +630,131 @@ export function ViewerApp({
                       : undefined
                   }
                   onCopyCode={handleCopyCode}
+                  onOpenLightbox={openLightbox}
                 />
 
                 <StepMetaStrip step={currentStep} onOpenFileRef={onOpenFileRef} />
-
-                <div class="sg-tour-footer">
-                  <button
-                    type="button"
-                    class="sg-btn sg-btn-ghost"
-                    disabled={clampedIndex === 0}
-                    onClick={() => goToStep(clampedIndex - 1)}
-                  >
-                    Previous
-                  </button>
-
-                  <div class="sg-step-dots" role="navigation" aria-label="Jump to step">
-                    {guide.steps.map((s, idx) => (
-                      <button
-                        key={s.id}
-                        type="button"
-                        class={
-                          idx === clampedIndex
-                            ? 'sg-step-dot sg-step-dot-active'
-                            : 'sg-step-dot'
-                        }
-                        aria-label={`Go to step ${idx + 1}: ${s.title}`}
-                        aria-current={idx === clampedIndex ? 'step' : undefined}
-                        onClick={() => goToStep(idx)}
-                      />
-                    ))}
-                  </div>
-
-                  <button
-                    type="button"
-                    class="sg-btn sg-btn-primary"
-                    onClick={() => goToStep(clampedIndex + 1)}
-                  >
-                    {clampedIndex === totalSteps - 1 ? 'Finish' : 'Next Step'}
-                  </button>
-                </div>
               </article>
             ) : null}
           </section>
         ) : (
-          <ol class="sg-guide-list">
-            {guide.steps.map((step, idx) => (
-              <li key={step.id} id={`step-${step.id}`} class="sg-guide-step-card">
-                <div class="sg-step-head">
-                  <span class="sg-step-pill">Step {idx + 1}</span>
-                  <h2 class="sg-step-title">{step.title}</h2>
-                </div>
-                {step.bodyMarkdown ? (
-                  <SafeMarkdownView
-                    markdown={step.bodyMarkdown}
+          <div class="sg-guide-view">
+            {totalSteps >= 4 ? (
+              <details class="sg-guide-toc" open={totalSteps <= 10}>
+                <summary class="sg-guide-toc-summary">
+                  Jump to step ({totalSteps} steps)
+                </summary>
+                <nav aria-label="Guide table of contents">
+                  <ol class="sg-guide-toc-list">
+                    {guide.steps.map((step, idx) => (
+                      <li key={step.id}>
+                        <a href={`#step-${step.id}`} class="sg-guide-toc-link">
+                          <span class="sg-toc-num">{idx + 1}</span>
+                          <span class="sg-toc-title">{step.title}</span>
+                        </a>
+                      </li>
+                    ))}
+                  </ol>
+                </nav>
+              </details>
+            ) : null}
+
+            <ol class="sg-guide-list">
+              {guide.steps.map((step, idx) => (
+                <li key={step.id} id={`step-${step.id}`} class="sg-guide-step-card">
+                  <div class="sg-step-head">
+                    <span class="sg-step-pill">Step {idx + 1}</span>
+                    <h2 class="sg-step-title">{step.title}</h2>
+                  </div>
+                  {step.bodyMarkdown ? (
+                    <SafeMarkdownView
+                      markdown={step.bodyMarkdown}
+                      onCopyCode={handleCopyCode}
+                      interactiveChecklists={true}
+                      checklistScope={step.id}
+                      checkedOverrides={checkedOverrides}
+                      onToggleChecklistItem={handleToggleChecklistItem}
+                    />
+                  ) : null}
+                  <CalloutBanner step={step} />
+                  <StepMediaStage
+                    step={step}
+                    stepNumber={idx + 1}
+                    frameStyle={guide.frameStyle}
+                    interactive={false}
                     onCopyCode={handleCopyCode}
+                    onOpenLightbox={openLightbox}
                   />
-                ) : null}
-                <CalloutBanner step={step} />
-                <StepMediaStage
-                  step={step}
-                  stepNumber={idx + 1}
-                  frameStyle={guide.frameStyle}
-                  interactive={false}
-                  onCopyCode={handleCopyCode}
-                />
-                <StepMetaStrip step={step} onOpenFileRef={onOpenFileRef} />
-              </li>
-            ))}
-          </ol>
+                  <StepMetaStrip step={step} onOpenFileRef={onOpenFileRef} />
+                </li>
+              ))}
+            </ol>
+          </div>
         )}
       </main>
 
       {!guide.brand?.hideAttribution ? (
         <footer class="sg-footer">
-          <span>
-            {guide.brand?.footerText ||
-              'Created offline with Step Guide Studio - zero cloud uploads.'}
-          </span>
+          {guide.brand?.footerText ? (
+            <span>{guide.brand.footerText}</span>
+          ) : (
+            <span>
+              Created offline with{' '}
+              <a
+                href="https://stepguide.studio"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="sg-footer-link"
+              >
+                Step Guide Studio
+              </a>{' '}
+              - zero cloud uploads.
+            </span>
+          )}
         </footer>
       ) : guide.brand.footerText ? (
         <footer class="sg-footer">
           <span>{guide.brand.footerText}</span>
         </footer>
       ) : null}
+
+      {/* Full-size Screenshot Lightbox Dialog */}
+      <dialog
+        ref={lightboxDialogRef}
+        class="sg-lightbox-dialog"
+        aria-label={
+          lightboxTarget
+            ? `Full-size preview: Step ${lightboxTarget.stepNumber} - ${lightboxTarget.step.title}`
+            : 'Full-size screenshot preview'
+        }
+        onClose={() => setLightboxTarget(null)}
+        {...({ closedby: 'any' } as Record<string, string>)}
+      >
+        {lightboxTarget ? (
+          <div class="sg-lightbox-content">
+            <div class="sg-lightbox-bar">
+              <div class="sg-lightbox-title">
+                <span class="sg-step-pill">Step {lightboxTarget.stepNumber}</span>
+                <strong>{lightboxTarget.step.title}</strong>
+              </div>
+              <form method="dialog">
+                <button type="submit" class="sg-btn sg-btn-ghost sg-btn-xs">
+                  Close (Esc)
+                </button>
+              </form>
+            </div>
+            <div class="sg-lightbox-stage">
+              <StepMediaStage
+                step={lightboxTarget.step}
+                stepNumber={lightboxTarget.stepNumber}
+                frameStyle="none"
+                interactive={false}
+                inLightbox={true}
+              />
+            </div>
+          </div>
+        ) : null}
+      </dialog>
     </div>
   );
 }

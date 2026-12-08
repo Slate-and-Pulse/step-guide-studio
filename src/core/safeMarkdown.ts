@@ -2,6 +2,7 @@ export type MdInlineNode =
   | { type: 'text'; text: string }
   | { type: 'strong'; children: MdInlineNode[] }
   | { type: 'em'; children: MdInlineNode[] }
+  | { type: 'del'; children: MdInlineNode[] }
   | { type: 'code'; code: string }
   | { type: 'link'; label: string; href: string };
 
@@ -10,12 +11,21 @@ export interface MdListItem {
   children: MdInlineNode[];
 }
 
+export type MdTableAlign = 'left' | 'center' | 'right' | null;
+
 export type MdBlockNode =
   | { type: 'heading'; level: 1 | 2 | 3; children: MdInlineNode[] }
   | { type: 'paragraph'; children: MdInlineNode[] }
   | { type: 'codeBlock'; language: string; code: string }
   | { type: 'blockquote'; children: MdInlineNode[] }
-  | { type: 'list'; ordered: boolean; items: MdListItem[] };
+  | { type: 'list'; ordered: boolean; items: MdListItem[] }
+  | {
+      type: 'table';
+      headers: MdInlineNode[][];
+      alignments: MdTableAlign[];
+      rows: MdInlineNode[][][];
+    }
+  | { type: 'hr' };
 
 const SAFE_HREF_RE = /^(?:https?:\/\/|mailto:|#)/i;
 
@@ -67,6 +77,20 @@ export function parseInlineMarkdown(input: string): MdInlineNode[] {
           i = closeParen + 1;
           continue;
         }
+      }
+    }
+
+    // Strikethrough: ~~text~~
+    if (input[i] === '~' && input[i + 1] === '~') {
+      const end = input.indexOf('~~', i + 2);
+      if (end > i + 2) {
+        flushText();
+        nodes.push({
+          type: 'del',
+          children: parseInlineMarkdown(input.slice(i + 2, end)),
+        });
+        i = end + 2;
+        continue;
       }
     }
 
@@ -141,6 +165,28 @@ export function parseInlineMarkdown(input: string): MdInlineNode[] {
   return nodes;
 }
 
+function splitTableRow(line: string): string[] {
+  const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+  return trimmed.split('|').map(cell => cell.trim());
+}
+
+function parseTableDelimiter(line: string): MdTableAlign[] | null {
+  if (!line.includes('|')) return null;
+  const cells = splitTableRow(line);
+  if (cells.length === 0) return null;
+  const alignments: MdTableAlign[] = [];
+  for (const cell of cells) {
+    if (!/^:?-{3,}:?$/.test(cell)) return null;
+    const startsColon = cell.startsWith(':');
+    const endsColon = cell.endsWith(':');
+    if (startsColon && endsColon) alignments.push('center');
+    else if (endsColon) alignments.push('right');
+    else if (startsColon) alignments.push('left');
+    else alignments.push(null);
+  }
+  return alignments;
+}
+
 /**
  * Pure, zero-dependency, CSP-safe Markdown parser returning structured AST nodes.
  * Never outputs raw HTML strings or requires innerHTML.
@@ -173,6 +219,13 @@ export function parseSafeMarkdown(markdown: string): MdBlockNode[] {
       continue;
     }
 
+    // Horizontal rule
+    if (/^(?:---+|\*\*\*+|___+)$/.test(trimmed)) {
+      blocks.push({ type: 'hr' });
+      i += 1;
+      continue;
+    }
+
     // Heading (# .. ###)
     const headingMatch = /^(#{1,3})\s+(.+)$/.exec(trimmed);
     if (headingMatch && headingMatch[1] && headingMatch[2]) {
@@ -184,6 +237,43 @@ export function parseSafeMarkdown(markdown: string): MdBlockNode[] {
       });
       i += 1;
       continue;
+    }
+
+    // GFM-style pipe table
+    if (trimmed.includes('|') && i + 1 < lines.length) {
+      const alignments = parseTableDelimiter(lines[i + 1] ?? '');
+      if (alignments) {
+        const rawHeaders = splitTableRow(trimmed);
+        const colCount = Math.max(rawHeaders.length, alignments.length);
+        const headers: MdInlineNode[][] = [];
+        for (let c = 0; c < colCount; c += 1) {
+          headers.push(parseInlineMarkdown(rawHeaders[c] ?? ''));
+        }
+        const normalizedAligns: MdTableAlign[] = [];
+        for (let c = 0; c < colCount; c += 1) {
+          normalizedAligns.push(alignments[c] ?? null);
+        }
+        i += 2;
+        const rows: MdInlineNode[][][] = [];
+        while (i < lines.length) {
+          const rowLine = (lines[i] ?? '').trim();
+          if (!rowLine || !rowLine.includes('|')) break;
+          const rawCells = splitTableRow(rowLine);
+          const rowCells: MdInlineNode[][] = [];
+          for (let c = 0; c < colCount; c += 1) {
+            rowCells.push(parseInlineMarkdown(rawCells[c] ?? ''));
+          }
+          rows.push(rowCells);
+          i += 1;
+        }
+        blocks.push({
+          type: 'table',
+          headers,
+          alignments: normalizedAligns,
+          rows,
+        });
+        continue;
+      }
     }
 
     // Blockquote
@@ -241,9 +331,13 @@ export function parseSafeMarkdown(markdown: string): MdBlockNode[] {
         !nextTrimmed ||
         nextTrimmed.startsWith('```') ||
         nextTrimmed.startsWith('>') ||
+        /^(?:---+|\*\*\*+|___+)$/.test(nextTrimmed) ||
         /^(#{1,3})\s+/.test(nextTrimmed) ||
         /^[-*]\s+/.test(nextTrimmed) ||
-        /^\d+\.\s+/.test(nextTrimmed)
+        /^\d+\.\s+/.test(nextTrimmed) ||
+        (nextTrimmed.includes('|') &&
+          i + 1 < lines.length &&
+          parseTableDelimiter(lines[i + 1] ?? '') !== null)
       ) {
         break;
       }
@@ -271,6 +365,7 @@ function inlineToText(nodes: readonly MdInlineNode[]): string {
           return node.label;
         case 'strong':
         case 'em':
+        case 'del':
           return inlineToText(node.children);
       }
     })
@@ -290,8 +385,16 @@ export function stripMarkdownToPlainText(markdown: string): string {
           return block.code;
         case 'list':
           return block.items.map(item => inlineToText(item.children)).join('; ');
+        case 'table': {
+          const head = block.headers.map(inlineToText).join(' | ');
+          const body = block.rows.map(r => r.map(inlineToText).join(' | ')).join('; ');
+          return body ? `${head}; ${body}` : head;
+        }
+        case 'hr':
+          return '';
       }
     })
+    .filter(Boolean)
     .join(' ')
     .replace(/\s+/g, ' ')
     .trim();

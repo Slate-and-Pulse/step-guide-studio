@@ -1,16 +1,20 @@
 {
   "name": "step-guide-studio",
   "displayName": "Step Guide Studio",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Local-first, offline step-by-step guide and single-file interactive HTML walkthrough studio bridging humans and AI agents.",
   "publisher": "micstn",
   "license": "SEE LICENSE IN LICENSE",
   "icon": "assets/icon.png",
+  "galleryBanner": {
+    "color": "#0f172a",
+    "theme": "dark"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/micstn/step-guide-studio.git"
   },
-  "homepage": "https://github.com/micstn/step-guide-studio#readme",
+  "homepage": "https://stepguide.studio",
   "private": true,
   "type": "module",
   "main": "./dist/extension.cjs",

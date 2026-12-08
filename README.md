@@ -1,57 +1,135 @@
 <p align="center">
-  <img src="docs/media/step-guide-studio.png" alt="Step Guide Studio" width="320" />
+  <img src="docs/media/step-guide-studio.png" alt="Step Guide Studio" width="340" />
 </p>
 
 # Step Guide Studio
 
-**A local-first, offline step-by-step guide and interactive walkthrough studio. Turn screenshots, code steps, notes, and SVG diagrams into polished SOPs and single-file clickable HTML demos with zero backend servers and zero cloud uploads.**
+**A local-first, offline step-by-step guide and single-file interactive HTML walkthrough studio for VS Code, Cursor, Windsurf, Antigravity, VSCodium, and the Web ([stepguide.studio](https://stepguide.studio)) - bridging human-to-human SOPs and AI-agent visual walkthroughs with zero cloud uploads.**
+
+> **Try it right now in your browser (no signup required):**
+> [Launch Step Guide Studio at **stepguide.studio**](https://stepguide.studio) · [Share feedback / issues](https://github.com/micstn/step-guide-studio/issues) · [Agent Skill (`SKILL.md`)](skills/step-guide-studio/SKILL.md)
+
+Explaining a multi-step software workflow usually forces a bad compromise: hand-annotated screenshots in Word/Notion take 45 minutes and break when one button moves; screen-recording videos are unsearchable and painful to follow; and cloud SOP SaaS tools charge per seat while uploading sensitive internal screens to third-party servers.
+
+**Step Guide Studio** turns screenshots, notes, interactive checklists, code blocks, and SVG diagrams into polished walkthroughs in 90 seconds, 100% locally - inside VS Code or in your browser at **[stepguide.studio](https://stepguide.studio)**. Drop numbered click hotspots, highlights, arrows, callouts, zoom loupes, and **destructive pixel-baked PII redactions**, then export a single self-contained offline **`.html`** file (with both **Interactive Click-Through Tour Mode** and **Scrollable Printable Guide Mode**) or clean **Markdown**.
 
 ---
 
-## Using in VS Code
+## See It in Action
 
-Step Guide Studio runs 100% locally inside VS Code with no external backend or server required:
+### 1. Zoom Loupe, Visual Annotations & Destructive PII Redaction
+![Visual editor showing a resizable 2x Zoom Loupe magnifying dense UI, drawing a PII redaction box, and 1-click destructive pixel baking with separated left sidebar step cards and right Inspector cards](assets/demos/annotate-and-redact.gif)
+*Mark up screenshots with numbered click hotspots, highlights, arrows, callouts, and resizable **Zoom Loupes** (`1.25x-4x`) - then draw **Redact PII** boxes and bake them **destructively into image pixels** before exporting so sensitive emails, tokens, and customer data never leave your device.*
 
-1. **Create or open a guide:** Run **`Step Guide Studio: New Step Guide`** from the Command Palette (`Ctrl+Shift+P`), or open any `*.stepguide` file in your workspace.
-2. **Edit visually or let your AI agent build it:**
-   - Paste screenshots (`Ctrl+V`), drop images, add numbered hotspots, highlights, arrows, callouts, and destructive pixel-baked PII redactions.
-   - Switch between **Edit** and **Preview** (Interactive Click-Through Tour or Scrollable Guide) at any time.
-3. **Export offline:** Click **Export** (or run **`Step Guide Studio: Export Interactive HTML`**) to save a single self-contained `.html` walkthrough or clean Markdown.
+### 2. Interactive Click-Through Tour, Sticky Navigation & Runbook Checklists
+![Focused Interactive Tour viewer showing pulsing click hotspots that advance steps, redacted screenshots, interactive runbook checkboxes updating from 2/3 to 3/3 checked, and the sticky top Previous, Next Step, and Finish navigation bar](assets/demos/interactive-tour-and-checklists.gif)
+*Share one self-contained offline `.html` file that works in any browser with zero network requests: readers step through via pulsing click hotspots or the sticky top **Previous / Next Step / Finish** bar, check off interactive runbook tasks (`X/Y checked`), zoom dense screenshots in a full-size **Lightbox**, or flip to **Scrollable Guide** for clean printing and PDF.*
 
-### Dedicated AI Agent Tools (VS Code Language Model Tools)
-
-When installed in VS Code, Step Guide Studio registers four native tools that coding agents can invoke directly in chat:
-
-- **`#stepguideCreate`** (`stepguide_create`): Create a new `.stepguide` walkthrough with initial steps and optionally open it in the visual editor.
-- **`#stepguideRead`** (`stepguide_read`): Inspect a `.stepguide` file (compact or full digest) without flooding context with base64 image payloads.
-- **`#stepguideEdit`** (`stepguide_edit`): Apply structured edits (`updateMeta`, `addStep`, `updateStep`, `deleteStep`, `reorderSteps`, `addAnnotation`, `deleteAnnotation`) with live updates in the open visual editor.
-- **`#stepguideExport`** (`stepguide_export`): Export a `.stepguide` file to a self-contained offline `.html` walkthrough or Markdown (supports autonomous PNG redaction baking with `bakeRedactions: true`).
-
-### Universal MCP Server & CLI for Any Coding Agent
-
-Use the built-in zero-dependency stdio MCP server (`stepguide mcp`) with Antigravity, Claude Code, Cursor, Windsurf, or Codex, or run the CLI directly (`stepguide bake`, `stepguide export-html --bake`, `stepguide add-step --file-ref src/auth.ts:10-40`). See [skills/step-guide-studio/SKILL.md](skills/step-guide-studio/SKILL.md).
+### 3. Themes, Workflow Templates & Local Offline Export
+![Switching to Midnight Slate in the 2x2 palette menu with the theme-adaptive Pulse Step logo, loading the PR Feature Walkthrough template, and opening the local Export Offline Walkthrough dialog](assets/demos/themes-templates-and-export.gif)
+*Switch seamlessly between **Paper Light**, **Midnight Slate**, **Warm Editorial**, and **High Contrast** via the 2x2 palette menu (with a theme-adaptive logo and non-destructive Light/Dark reader toggle in Preview), start fast from built-in **Workflow Templates** or **Starter Demos**, and export 100% offline HTML, Markdown, or deterministic `.stepguide` JSON.*
 
 ---
 
-## Highlights
+## Why Step Guide Studio?
 
-- **Privacy by default and destructive redaction:** Everything runs locally on your device. Redaction boxes (`pixelate`, `solid`, `blur`) are destructively baked into exported WebP/PNG pixels via offscreen `<canvas>` so unblurred data never leaves your machine.
-- **One offline `.html` file, two viewing modes:** Export a single self-contained HTML file (`viewer.js` = 48 KB) that works offline in any browser as both an **Interactive Click-Through Walkthrough** and a **Scrollable Printable Guide**, alongside clean Markdown and deterministic `.stepguide` JSON.
-- **Bridging Humans and AI Agents:** Deterministic `.stepguide` v1 JSON (`0..10000` integer permille coordinates), native VS Code Language Model Tools, zero-dependency `stepguide` CLI (`dist/cli.js`), and a Playwright capture helper.
-- **Optional Zero-Backend AI Assist:** Core editing works 100% offline with zero AI setup. Optionally connect offline **Demo Mode**, BYOK (**Google Gemini**, **OpenAI**, **Anthropic**, **OpenRouter**), or local **Ollama** to polish step copy, rewrite for different audiences, or draft outlines.
+- **Privacy by default & destructive pixel redaction** - Zero mandatory backend servers, zero telemetry, and zero silent cloud uploads. Redaction boxes (`pixelate`, `solid`, `blur`) are mathematically baked into exported WebP/PNG pixels (in both browser `<canvas>` and pure-Node headless CLI/MCP baking) and stripped from exported JSON.
+- **One offline `.html` file, two viewing modes** - Every exported `.html` walkthrough embeds the compact runtime (`viewer.js`) and WebP-compressed screenshots with a strict Content Security Policy (`default-src 'none'`). Readers get an **Interactive Click-Through Tour** with pulsing hotspots and sticky top navigation plus a **Scrollable Printable Guide** with `@media print` ink-safe light reset.
+- **Deterministic `.stepguide` v1 format** - Clean, Git-friendly 2-space JSON with sorted IDs and integer `0..10000` normalized permille coordinates. Click **Replace Screenshot** when a UI changes and every hotspot, highlight, arrow, zoom loupe, and redaction stays accurately aligned across screen resolutions.
+- **Humans and AI agents co-author the same walkthrough** - Coding agents and QA pipelines create or update `.stepguide` files via native **VS Code Language Model Tools**, the zero-dependency **stdio MCP server (`stepguide mcp`)**, the **`stepguide` CLI**, or the **Playwright recorder**, and humans polish visuals or open clickable `fileRef` code links side-by-side in VS Code.
 
 ---
 
-## Contributing & Local Development
+## Key Capabilities
 
-For building from source, running unit/Playwright E2E tests, packaging `.vsix` releases, or hosting the standalone PWA, see [DEVELOPMENT.md](DEVELOPMENT.md).
+### Visual Editor & Authoring
+- **Fast Capture & Import:** Paste screenshots directly (`Ctrl/Cmd+V`), drag-and-drop PNG/JPG/WebP/SVG images, pick files, or capture a browser tab (`getDisplayMedia` on [stepguide.studio](https://stepguide.studio)).
+- **Clear 3-Pane Workspace:** Visually separated left **Steps** sidebar (color-coded rails for Screen, Note, Code, and SVG steps, framed thumbnails, Cards/Compact toggle, and step filter), zoomable center canvas (`Fit` / `100%` / `150%`), and elevated right **Inspector** cards with collapsible Left (`[`) and Right (`]`) focus toggles.
+- **Complete Annotation Suite:** Direct-manipulation drag and corner/endpoint resize handles for **Hotspot** (`1`), **Highlight** (`2`), **Arrow** (`3`), **Callout** (`4`), **Zoom Loupe** (`5` with `1.25x-4x` magnification), and **Redact PII** (`6`), plus double-click inline canvas text editing and **Bake All Guide Redactions**.
+- **Mixed-Media Steps & Safe Markdown:** Combine screenshots with **Notes** (interactive `- [ ]` checklists, GFM pipe tables, callout banners), **Code** steps (1-click copy + VS Code clickable `fileRef` file/line links), and sanitized inline **SVG Diagrams**.
+- **Workflow Templates & Starter Demos:** Launch directly from 4 structured templates (*PR / Feature Walkthrough*, *Bug Reproduction Report*, *IT / Ops SOP Runbook*, *Onboarding Checklist*) or 3 interactive starter demos, plus multi-guide browser IndexedDB library and `?src=<url>` read-only sharing.
+- **Optional Zero-Backend AI Assist:** Core authoring works 100% offline with zero AI setup. Optionally connect offline **Demo Mode**, BYOK (**Google Gemini**, **OpenAI**, **Anthropic**, **OpenRouter**), or local **Ollama** to polish step copy, rewrite for an audience, or draft steps from an outline. API keys stay strictly on your device.
+
+### Using in VS Code, Cursor, Windsurf & Antigravity
+1. **Create a guide:** Run **`Step Guide Studio: New Step Guide`** from the Command Palette (`Ctrl+Shift+P`) and pick **Blank Step Guide** or one of the 4 workflow templates.
+2. **Open any `.stepguide` file:** Agent-authored guides open in calm **Reader-First Preview** mode (with 1 click to switch into **Edit**), clickable **`Open file:line`** buttons that jump straight to workspace code beside the walkthrough, and a non-destructive **Light / Dark View** reading toggle.
+3. **Export offline:** Click the **Export** icon (or run **`Step Guide Studio: Export Interactive HTML`**) to save a self-contained `.html` walkthrough or clean Markdown.
+
+### AI Agent Integration (VS Code LM Tools, MCP Server & CLI)
+
+#### Native VS Code Language Model Tools
+When installed in VS Code, Step Guide Studio registers four tools discoverable in Chat / Agent Mode:
+
+| Tool | Reference | Purpose |
+| :--- | :--- | :--- |
+| `stepguide_read` | `#stepguideRead` | Inspect `.stepguide` metadata, steps, natural dimensions, `fileRef` links, and annotations without base64 image bloat |
+| `stepguide_create` | `#stepguideCreate` | Create a deterministic `.stepguide` file in one pass with auto-detected image dimensions, `0..10000` annotations, and `openInEditor: true` |
+| `stepguide_edit` | `#stepguideEdit` | Apply structured batch edits (`updateMeta`, `addStep`, `updateStep`, `deleteStep`, `reorderSteps`, `addAnnotation`, `deleteAnnotation`) with live visual sync |
+| `stepguide_export` | `#stepguideExport` | Export to self-contained offline `.html` or Markdown (with `bakeRedactions: true` for autonomous pure-Node PNG pixel baking) |
+
+#### Zero-Dependency Stdio MCP Server & CLI
+Connect Antigravity, Claude Code, Cursor, Windsurf, or Codex over stdio JSON-RPC using the bundled zero-dependency MCP server:
+
+```bash
+node dist/cli.js mcp
+```
+
+Or drive workflows directly from scripts and CI:
+
+```bash
+node dist/cli.js create guide.stepguide --title "Deploy Checklist"
+node dist/cli.js add-step guide.stepguide --kind image --title "Open Settings" --image ./shot.png --file-ref src/settings.ts:12-40
+node dist/cli.js bake guide.stepguide
+node dist/cli.js export-html guide.stepguide --out guide.html --bake
+```
+
+See [skills/step-guide-studio/SKILL.md](skills/step-guide-studio/SKILL.md) for the complete agent skill and Playwright recorder reference.
+
+---
+
+## Commands & Keyboard Shortcuts
+
+### VS Code Commands
+
+| Command | Description |
+| :--- | :--- |
+| `Step Guide Studio: New Step Guide` | Create a new `.stepguide` file from Blank or a Workflow Template |
+| `Step Guide Studio: Open Visual Editor` | Open the active `.stepguide` file in the Step Guide Studio editor |
+| `Step Guide Studio: Export Interactive HTML` | Export the active `.stepguide` file to a standalone offline `.html` walkthrough |
+
+### Keyboard Shortcuts (Press `?` in App)
+
+| Key | Action |
+| :--- | :--- |
+| `V` | Select / move / resize tool |
+| `1` - `6` | Hotspot (`1`), Highlight (`2`), Arrow (`3`), Callout (`4`), Zoom Loupe (`5`), Redact PII (`6`) |
+| `Double-click` | Edit hotspot or callout text inline on the canvas |
+| `Ctrl/Cmd + V` | Paste screenshot from clipboard |
+| `Ctrl/Cmd + Z` / `Shift + Z` | Undo / Redo (40-step history) |
+| `Arrow Keys` (+ `Shift`) | Nudge selected annotation (hold `Shift` for coarse steps) |
+| `Delete` / `Backspace` | Delete selected annotation |
+| `[` / `]` | Collapse or expand Left Steps sidebar / Right Inspector |
+| `Esc` | Clear selection, close dialog, or return to Select tool |
+| `←` / `→` / `Home` / `End` | Step navigation in Interactive Tour Preview & exported HTML |
+
+---
+
+## Documentation & Local Development
 
 | Document | Purpose |
 | :--- | :--- |
-| **[DEVELOPMENT.md](DEVELOPMENT.md)** | Local build/test commands, `.vsix` packaging, and PWA deployment guide |
-| **[docs/ARCHITECTURE_AND_STRATEGY.md](docs/ARCHITECTURE_AND_STRATEGY.md)** | Strategy, `.stepguide` Schema v1, destructive redaction architecture, and roadmap |
-| **[docs/PRODUCT_BRIEF.md](docs/PRODUCT_BRIEF.md)** | Product thesis, target users, and competitive positioning |
-| **[skills/step-guide-studio/SKILL.md](skills/step-guide-studio/SKILL.md)** | Bundled AI agent skill for the `stepguide` CLI and Playwright recorder |
+| **[DEVELOPMENT.md](DEVELOPMENT.md)** | Local build, unit & Playwright E2E testing, `.vsix` packaging, and PWA deployment |
+| **[docs/ARCHITECTURE_AND_STRATEGY.md](docs/ARCHITECTURE_AND_STRATEGY.md)** | Architecture, `.stepguide` Schema v1, destructive redaction design, and roadmap |
+| **[docs/PRODUCT_BRIEF.md](docs/PRODUCT_BRIEF.md)** | Product vision, target workflows, and positioning |
+| **[skills/step-guide-studio/SKILL.md](skills/step-guide-studio/SKILL.md)** | Bundled AI agent skill for MCP, CLI, and Playwright capture |
+
+```bash
+npm install
+npm run build        # Build web PWA, standalone viewer, CLI/MCP, and VS Code extension
+npm run typecheck    # Strict TypeScript check (tsc --noEmit)
+npm run test:all     # Build + typecheck + 32 unit tests + Playwright E2E suite
+npm run package      # Build distributable step-guide-studio-*.vsix
+```
 
 ## License
 

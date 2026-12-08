@@ -1,6 +1,14 @@
 import type { JSX } from 'preact';
 import { useState } from 'preact/hooks';
 import type { StepItem, StepKind } from '../core/schema.js';
+import {
+  IconCardsGrid,
+  IconCode,
+  IconCompactList,
+  IconDiagram,
+  IconImage,
+  IconNote,
+} from './Icons.js';
 
 export interface StepSidebarProps {
   steps: readonly StepItem[];
@@ -12,16 +20,16 @@ export interface StepSidebarProps {
   onReorderSteps: (fromIndex: number, toIndex: number) => void;
 }
 
-function kindLabel(kind: StepKind): string {
+function kindMeta(kind: StepKind): { label: string; icon: JSX.Element; tone: string } {
   switch (kind) {
     case 'image':
-      return 'IMG';
+      return { label: 'Screen', icon: <IconImage size={12} />, tone: 'screen' };
     case 'code':
-      return 'CODE';
+      return { label: 'Code', icon: <IconCode size={12} />, tone: 'code' };
     case 'diagram':
-      return 'SVG';
+      return { label: 'SVG', icon: <IconDiagram size={12} />, tone: 'diagram' };
     case 'note':
-      return 'NOTE';
+      return { label: 'Note', icon: <IconNote size={12} />, tone: 'note' };
   }
 }
 
@@ -36,66 +44,118 @@ export function StepSidebar({
 }: StepSidebarProps): JSX.Element {
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [overIndex, setOverIndex] = useState<number | null>(null);
+  const [compactMode, setCompactMode] = useState<boolean>(false);
+  const [filterQuery, setFilterQuery] = useState<string>('');
+
+  const normalizedQuery = filterQuery.trim().toLowerCase();
+  const visibleEntries = steps
+    .map((step, index) => ({ step, index }))
+    .filter(({ step }) => {
+      if (!normalizedQuery) return true;
+      return (
+        step.title.toLowerCase().includes(normalizedQuery) ||
+        step.kind.toLowerCase().includes(normalizedQuery) ||
+        (step.bodyMarkdown?.toLowerCase().includes(normalizedQuery) ?? false)
+      );
+    });
 
   return (
     <aside class="sg-sidebar" aria-label="Guide steps">
       <div class="sg-sidebar-header">
-        <h2 class="sg-panel-heading">Steps ({steps.length})</h2>
-        <div class="sg-add-step-row" role="group" aria-label="Add step by type">
+        <div class="sg-sidebar-title-row">
+          <h2 class="sg-panel-heading">Steps ({steps.length})</h2>
           <button
             type="button"
-            class="sg-btn sg-btn-primary sg-btn-xs"
-            onClick={() => onAddStep('image')}
+            class="sg-icon-toggle-btn"
+            aria-pressed={compactMode}
+            title={compactMode ? 'Switch to screenshot cards view' : 'Switch to compact list view'}
+            aria-label={compactMode ? 'Switch to screenshot cards view' : 'Switch to compact list view'}
+            onClick={() => setCompactMode(prev => !prev)}
           >
-            + Screen
-          </button>
-          <button
-            type="button"
-            class="sg-btn sg-btn-xs"
-            onClick={() => onAddStep('note')}
-          >
-            + Note
-          </button>
-          <button
-            type="button"
-            class="sg-btn sg-btn-xs"
-            onClick={() => onAddStep('code')}
-          >
-            + Code
-          </button>
-          <button
-            type="button"
-            class="sg-btn sg-btn-xs"
-            onClick={() => onAddStep('diagram')}
-          >
-            + SVG
+            {compactMode ? <IconCardsGrid size={14} /> : <IconCompactList size={14} />}
           </button>
         </div>
+
+        <div class="sg-add-step-grid" role="group" aria-label="Add step by type">
+          <button
+            type="button"
+            class="sg-add-step-btn sg-add-step-screen"
+            onClick={() => onAddStep('image')}
+          >
+            <IconImage size={13} />
+            <span>+ Screen</span>
+          </button>
+          <button
+            type="button"
+            class="sg-add-step-btn"
+            onClick={() => onAddStep('note')}
+          >
+            <IconNote size={13} />
+            <span>+ Note</span>
+          </button>
+          <button
+            type="button"
+            class="sg-add-step-btn"
+            onClick={() => onAddStep('code')}
+          >
+            <IconCode size={13} />
+            <span>+ Code</span>
+          </button>
+          <button
+            type="button"
+            class="sg-add-step-btn"
+            onClick={() => onAddStep('diagram')}
+          >
+            <IconDiagram size={13} />
+            <span>+ SVG</span>
+          </button>
+        </div>
+
+        {steps.length >= 5 ? (
+          <div class="sg-sidebar-filter">
+            <input
+              type="search"
+              class="sg-input sg-sidebar-search"
+              placeholder="Filter steps..."
+              aria-label="Filter steps"
+              value={filterQuery}
+              onInput={e => setFilterQuery((e.currentTarget as HTMLInputElement).value)}
+            />
+          </div>
+        ) : null}
       </div>
 
-      <ol class="sg-step-list">
-        {steps.map((step, index) => {
+      <ol class={compactMode ? 'sg-step-list sg-step-list-compact' : 'sg-step-list'}>
+        {visibleEntries.map(({ step, index }) => {
           const isSelected = step.id === selectedStepId;
           const isDropTarget = overIndex === index && dragIndex !== null && dragIndex !== index;
-          const redactionCount = step.annotations.filter(a => a.type === 'redaction').length;
+          const redactionCount = step.media?.redactionsBaked
+            ? 0
+            : step.annotations.filter(a => a.type === 'redaction').length;
           const hotspotCount = step.annotations.filter(a => a.type === 'hotspot').length;
+          const totalAnnotations = step.annotations.length;
+          const meta = kindMeta(step.kind);
 
           return (
             <li
               key={step.id}
               class={[
                 'sg-step-item',
+                `sg-step-kind-${meta.tone}`,
                 isSelected ? 'sg-step-item-active' : '',
                 isDropTarget ? 'sg-step-item-drop' : '',
+                compactMode ? 'sg-step-item-compact' : '',
               ]
                 .filter(Boolean)
                 .join(' ')}
-              draggable
+              draggable={!normalizedQuery}
               onDragStart={e => {
+                if (normalizedQuery) return;
                 setDragIndex(index);
                 e.dataTransfer?.setData('text/plain', String(index));
               }}
               onDragOver={e => {
+                if (normalizedQuery) return;
                 e.preventDefault();
                 if (overIndex !== index) setOverIndex(index);
               }}
@@ -103,6 +163,7 @@ export function StepSidebar({
                 if (overIndex === index) setOverIndex(null);
               }}
               onDrop={e => {
+                if (normalizedQuery) return;
                 e.preventDefault();
                 const from = dragIndex;
                 setDragIndex(null);
@@ -124,68 +185,104 @@ export function StepSidebar({
               >
                 <div class="sg-step-item-top">
                   <span class="sg-step-num">{index + 1}</span>
-                  <span class="sg-kind-tag">{kindLabel(step.kind)}</span>
+                  <span class={`sg-kind-tag sg-kind-tag-${meta.tone}`}>
+                    {meta.icon}
+                    <span>{meta.label}</span>
+                  </span>
                   {hotspotCount > 0 ? (
-                    <span class="sg-mini-pill" title="Interactive hotspots">
+                    <span class="sg-mini-pill sg-mini-pill-hotspot" title="Interactive hotspots">
                       ● {hotspotCount}
                     </span>
                   ) : null}
                   {redactionCount > 0 ? (
-                    <span class="sg-mini-pill sg-mini-pill-warn" title="Unbaked redactions">
+                    <span class="sg-mini-pill sg-mini-pill-warn" title="Unbaked PII redactions">
                       Unbaked {redactionCount}
                     </span>
                   ) : null}
                 </div>
-                {step.media ? (
-                  <img src={step.media.src} alt="" class="sg-step-thumb" draggable={false} />
+
+                {!compactMode && step.kind === 'image' ? (
+                  step.media ? (
+                    <div class="sg-step-thumb-frame">
+                      <img src={step.media.src} alt="" class="sg-step-thumb" draggable={false} />
+                      {totalAnnotations > 0 ? (
+                        <span class="sg-thumb-badge" aria-hidden="true">
+                          {totalAnnotations} {totalAnnotations === 1 ? 'mark' : 'marks'}
+                        </span>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <div class="sg-step-thumb-empty" aria-hidden="true">
+                      <IconImage size={16} />
+                      <span>No screenshot yet</span>
+                    </div>
+                  )
                 ) : null}
+
+                {!compactMode && step.kind === 'code' && step.codeBlock?.code ? (
+                  <div class="sg-step-snippet-preview" aria-hidden="true">
+                    <code>{step.codeBlock.code.split('\n')[0]}</code>
+                  </div>
+                ) : null}
+
                 <div class="sg-step-item-title">{step.title}</div>
               </button>
 
               <div class="sg-step-item-actions">
-                <button
-                  type="button"
-                  class="sg-icon-btn"
-                  aria-label={`Move step ${index + 1} up`}
-                  title="Move up"
-                  disabled={index === 0}
-                  onClick={() => onReorderSteps(index, index - 1)}
-                >
-                  ↑
-                </button>
-                <button
-                  type="button"
-                  class="sg-icon-btn"
-                  aria-label={`Move step ${index + 1} down`}
-                  title="Move down"
-                  disabled={index === steps.length - 1}
-                  onClick={() => onReorderSteps(index, index + 1)}
-                >
-                  ↓
-                </button>
-                <button
-                  type="button"
-                  class="sg-icon-btn"
-                  aria-label={`Duplicate step ${index + 1}`}
-                  title="Duplicate step"
-                  onClick={() => onDuplicateStep(step.id)}
-                >
-                  ⧉
-                </button>
-                <button
-                  type="button"
-                  class="sg-icon-btn sg-icon-btn-danger"
-                  aria-label={`Delete step ${index + 1}`}
-                  title="Delete step"
-                  onClick={() => onDeleteStep(step.id)}
-                >
-                  ×
-                </button>
+                <span class="sg-step-id-hint" aria-hidden="true">
+                  {step.id}
+                </span>
+                <div class="sg-step-action-btns">
+                  <button
+                    type="button"
+                    class="sg-icon-btn"
+                    aria-label={`Move step ${index + 1} up`}
+                    title="Move up"
+                    disabled={index === 0}
+                    onClick={() => onReorderSteps(index, index - 1)}
+                  >
+                    ↑
+                  </button>
+                  <button
+                    type="button"
+                    class="sg-icon-btn"
+                    aria-label={`Move step ${index + 1} down`}
+                    title="Move down"
+                    disabled={index === steps.length - 1}
+                    onClick={() => onReorderSteps(index, index + 1)}
+                  >
+                    ↓
+                  </button>
+                  <button
+                    type="button"
+                    class="sg-icon-btn"
+                    aria-label={`Duplicate step ${index + 1}`}
+                    title="Duplicate step"
+                    onClick={() => onDuplicateStep(step.id)}
+                  >
+                    ⧉
+                  </button>
+                  <button
+                    type="button"
+                    class="sg-icon-btn sg-icon-btn-danger"
+                    aria-label={`Delete step ${index + 1}`}
+                    title="Delete step"
+                    onClick={() => onDeleteStep(step.id)}
+                  >
+                    ×
+                  </button>
+                </div>
               </div>
             </li>
           );
         })}
       </ol>
+
+      {visibleEntries.length === 0 && steps.length > 0 ? (
+        <p class="sg-muted-hint sg-sidebar-empty-filter">
+          No steps match "{filterQuery}".
+        </p>
+      ) : null}
     </aside>
   );
 }

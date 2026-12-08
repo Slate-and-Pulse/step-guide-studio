@@ -2,6 +2,21 @@
 
 All notable changes to Step Guide Studio are documented in this file.
 
+## [0.3.0] - 2026-12-08
+
+### Added
+- **Theme-Adaptive Pulse Step Brand Identity & `stepguide.studio` Domain:** Replaced the wide 3-box PNG with a crisp square-first inline SVG mark (`< 1 KB`, studio orange `#fb923c` -> `#ea580c` pulse beacon) that adapts automatically across all 4 themes and opens the **About Step Guide Studio** dialog on click. Regenerated `assets/icon.png`, `assets/logo-mark.png`, `docs/media/step-guide-studio.png`, and PWA PNG icons (`32`, `180`, `192`, `512`), added `src/web/CNAME` for `stepguide.studio`, and added 3 recorded workflow GIFs under `assets/demos/` for GitHub and VS Code Marketplace docs.
+- **Icon-First Header, 2x2 Theme Chips & Title-Adjacent Guide Settings:** Replaced header text buttons with clean icons, split **My Guides & Files** and **Templates & Demos** into separate dialogs, moved **This Guide Settings** to an edit icon right next to the guide title, and added a native Popover three-dots (`⋮`) menu with a 2x2 split-swatch theme chip grid, Keyboard Shortcuts (`?`), and About.
+- **Visually Separable Left Sidebar & Elevated Right Inspector Cards:** Elevated step cards on a recessed rail with `4px` color-coded left borders by step kind (Screen: orange, Code: emerald, Note: sky blue, SVG: violet), framed screenshot thumbnails with annotation counts, Cards / Compact density toggle, and live step filtering (5+ steps). Upgraded the right Inspector to matching recessed-rail section cards with tinted orange-accented header bands, icons, and metadata chips.
+- **Collapsible Panes & Icon Toolbar:** Toggleable Left Steps sidebar (`[`) and Right Inspector (`]`), improved medium-width split-pane layout (`821px-1180px`), icon + single-key shortcut toolbar (`V`, `1`-`6`), and a `?` Keyboard Shortcuts modal.
+- **Zoom Loupe Editor Tool, Canvas Zoom & Inline Editing:** Create and corner-resize `zoomLoupe` annotations directly on the canvas with a `1.25x-4x` magnification slider in the contextual top Selected card, double-click Hotspot/Callout badges for inline text editing, and zoom the editor stage (`Fit` / `100%` / `150%`).
+- **Sticky Top Tour Bar, Lightbox, Interactive Runbook Checklists & Long-Guide Navigation:** Moved `Previous` / `Next Step` and progress into a sticky top bar that stays pinned while scrolling, added a full-size `<dialog>` screenshot zoom lightbox, clickable session checklists (`X/Y checked`), Tour step-jump selector, Scrollable Guide mini Table of Contents, GFM Markdown tables (`| col |`) + `---` + `~~del~~`, `brand.logoSrc` + `updatedAt` display, and a non-destructive Light/Dark reader toggle in VS Code Preview.
+- **Workflow Templates & Batch Privacy Baking:** 4 structured templates (*PR / Feature Walkthrough*, *Bug Reproduction Report*, *IT / Ops SOP Runbook*, *Onboarding Checklist*) in Web App and VS Code `New Step Guide`, plus 1-click **Bake All Guide Redactions**.
+
+### Fixed
+- Hid `Capture Browser Tab` on empty image steps inside VS Code where tab capture is unavailable.
+- Guarded `settingsDialogRef` and `shortcutsDialogRef` in global keyboard handlers, fixed Undo `aria-disabled` during the 600ms typing debounce window, added `fileRef.symbol` to the Inspector Code Link editor, and added Safari backdrop light-dismiss fallback on `<dialog>` modals.
+
 ## [0.2.1] - 2026-12-04
 
 ### Added

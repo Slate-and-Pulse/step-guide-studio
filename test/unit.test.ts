@@ -17,6 +17,7 @@ import {
   toPermille,
 } from '../src/core/schema.js';
 import { STARTER_DEMOS } from '../src/core/demos.js';
+import { WORKFLOW_TEMPLATES } from '../src/core/templates.js';
 import {
   createCompactDigest,
   createFullDigest,
@@ -1334,6 +1335,52 @@ describe('Phase 3: StepFileRef, pure-Node PNG redaction baking, and stdio MCP se
       assert.equal(replaced.steps[0]?.annotations.length, 2);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Phase 4: Safe Markdown tables/hr/del and workflow templates', () => {
+  it('parses GFM pipe tables, horizontal rules, and strikethrough safely', () => {
+    const md = [
+      'Before ~~deprecated~~ flag.',
+      '',
+      '---',
+      '',
+      '| Step | Status | Risk |',
+      '| :--- | :---: | ---: |',
+      '| Build | **Pass** | `0` |',
+      '| Deploy | Ready | Low |',
+    ].join('\n');
+
+    const blocks = parseSafeMarkdown(md);
+    assert.equal(blocks[0]?.type, 'paragraph');
+    if (blocks[0]?.type === 'paragraph') {
+      assert.ok(blocks[0].children.some(n => n.type === 'del'));
+    }
+    assert.equal(blocks[1]?.type, 'hr');
+    assert.equal(blocks[2]?.type, 'table');
+    if (blocks[2]?.type === 'table') {
+      assert.equal(blocks[2].headers.length, 3);
+      assert.deepEqual(blocks[2].alignments, ['left', 'center', 'right']);
+      assert.equal(blocks[2].rows.length, 2);
+    }
+
+    const plain = stripMarkdownToPlainText(md);
+    assert.ok(plain.includes('deprecated'));
+    assert.ok(plain.includes('Build | Pass | 0'));
+  });
+
+  it('produces schema-valid guides from all built-in workflow templates', () => {
+    assert.ok(WORKFLOW_TEMPLATES.length >= 4);
+    for (const tpl of WORKFLOW_TEMPLATES) {
+      const guide = tpl.create();
+      const validated = validateStepGuide(guide, { fix: false });
+      assert.equal(
+        validated.valid,
+        true,
+        `Template "${tpl.id}" should pass strict validation: ${validated.issues.map(i => i.message).join('; ')}`
+      );
+      assert.ok(guide.steps.length >= 3, `Template "${tpl.id}" should include starter steps`);
     }
   });
 });

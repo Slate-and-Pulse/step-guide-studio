@@ -214,4 +214,96 @@ describe('Playwright E2E - Web Editor & Exported Standalone HTML Viewer', () => 
 
     await context.close();
   });
+
+  it('verifies Phase 4 UI upgrades: Pulse Step SVG logo, collapsible panes, compact sidebar, Zoom Loupe tool, shortcuts modal, interactive checklists, and screenshot lightbox', async () => {
+    const context = await browser.newContext({ viewport: { width: 1360, height: 860 } });
+    const page = await context.newPage();
+    const pageErrors = [];
+    page.on('pageerror', err => pageErrors.push(err.message));
+
+    await page.goto(baseUrl, { waitUntil: 'networkidle' });
+    await page.waitForSelector('.sg-step-item');
+
+    // 1. Clicking the inline Pulse Step SVG logo opens the About dialog; title edit icon opens This Guide Settings
+    assert.ok((await page.locator('.sg-brand-svg').count()) >= 1);
+    await page.getByRole('button', { name: 'About Step Guide Studio' }).click();
+    assert.ok(await page.locator('#sg-about-title').isVisible());
+    await page.keyboard.press('Escape');
+
+    await page.getByRole('button', { name: 'This guide settings' }).click();
+    assert.ok(await page.locator('#sg-settings-title').isVisible());
+    await page.keyboard.press('Escape');
+
+    // 1b. Separated My Guides & Files vs Templates & Demos icon buttons open distinct dialogs
+    await page.getByRole('button', { name: 'My Guides & Files' }).click();
+    assert.ok(await page.locator('#sg-files-title').isVisible());
+    await page.keyboard.press('Escape');
+
+    await page.getByRole('button', { name: 'Templates & Demos' }).click();
+    assert.ok(await page.locator('#sg-templates-title').isVisible());
+    await page.keyboard.press('Escape');
+
+    // 2. Left sidebar cards are visually distinct with kind rails + compact toggle works
+    assert.ok((await page.locator('.sg-step-kind-screen').count()) >= 1);
+    const compactToggle = page.getByRole('button', { name: 'Switch to compact list view' });
+    await compactToggle.click();
+    assert.equal(await page.locator('.sg-step-list-compact').count(), 1);
+    await page.getByRole('button', { name: 'Switch to screenshot cards view' }).click();
+    assert.equal(await page.locator('.sg-step-list-compact').count(), 0);
+
+    // 3. Collapsible Left and Right panes toggle cleanly
+    await page.getByRole('button', { name: 'Toggle steps sidebar' }).click();
+    assert.equal(await page.locator('.sg-sidebar').count(), 0);
+    await page.getByRole('button', { name: 'Toggle steps sidebar' }).click();
+    assert.equal(await page.locator('.sg-sidebar').count(), 1);
+
+    await page.getByRole('button', { name: 'Toggle step inspector' }).click();
+    assert.equal(await page.locator('.sg-inspector').count(), 0);
+    await page.getByRole('button', { name: 'Toggle step inspector' }).click();
+    assert.equal(await page.locator('.sg-inspector').count(), 1);
+
+    // 4. Zoom Loupe tool creates an editable zoom loupe + surfaces Selected card at top of Inspector
+    const zoomTool = page.getByRole('button', { name: 'Zoom', exact: true });
+    await zoomTool.click();
+    const stageBox = await page.locator('.sg-media-stage').boundingBox();
+    assert.ok(stageBox);
+    const beforeLoupes = await page.locator('.sg-zoom-loupe').count();
+    await page.mouse.move(stageBox.x + stageBox.width * 0.2, stageBox.y + stageBox.height * 0.2);
+    await page.mouse.down();
+    await page.mouse.move(stageBox.x + stageBox.width * 0.45, stageBox.y + stageBox.height * 0.45, { steps: 6 });
+    await page.mouse.up();
+    assert.equal(await page.locator('.sg-zoom-loupe').count(), beforeLoupes + 1);
+    assert.equal(await page.locator('.sg-inspector-selected-card').count(), 1);
+
+    // 5. Three-dots More menu switches theme and opens Keyboard Shortcuts dialog
+    await page.getByRole('button', { name: 'More options and settings' }).click();
+    await page.getByRole('button', { name: 'Midnight Slate' }).click();
+    assert.equal(await page.locator('.sg-app-shell').getAttribute('data-sg-theme'), 'midnight-slate');
+    await page.getByRole('button', { name: 'More options and settings' }).click();
+    await page.getByRole('button', { name: 'Keyboard Shortcuts' }).click();
+    assert.ok(await page.locator('#sg-shortcuts-title').isVisible());
+    await page.keyboard.press('Escape');
+
+    // 6. Preview mode: sticky top Next/Previous bar stays pinned at top above card, lightbox opens, and Step 3 checklists are interactive
+    await page.getByRole('button', { name: 'Preview', exact: true }).click();
+    await page.waitForSelector('.sg-tour-card');
+    const navBarBox = await page.locator('.sg-tour-nav-bar').boundingBox();
+    const cardBox = await page.locator('.sg-tour-card').boundingBox();
+    assert.ok(navBarBox && cardBox && navBarBox.y < cardBox.y, 'Previous/Next bar must sit above the tour card');
+    await page.getByRole('button', { name: /Zoom step 1 image/i }).click();
+    assert.ok(await page.locator('.sg-lightbox-dialog[open]').isVisible());
+    await page.keyboard.press('Escape');
+
+    // Jump to Step 3 (checklist step) and toggle an interactive checkbox
+    await page.getByRole('button', { name: 'Next Step', exact: true }).click();
+    await page.getByRole('button', { name: 'Next Step', exact: true }).click();
+    const firstCheckbox = page.locator('.sg-check-input').first();
+    await firstCheckbox.waitFor();
+    const initialChecked = await firstCheckbox.isChecked();
+    await firstCheckbox.click();
+    assert.equal(await firstCheckbox.isChecked(), !initialChecked);
+
+    assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join('; ')}`);
+    await context.close();
+  });
 });

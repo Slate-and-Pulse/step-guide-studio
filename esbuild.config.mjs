@@ -36,7 +36,7 @@ function copyAssets() {
     fs.copyFileSync(builtViewer, path.join(webOutDir, 'viewer.js'));
   }
 
-  for (const webFile of ['index.html', 'manifest.webmanifest', 'sw.js']) {
+  for (const webFile of ['index.html', 'manifest.webmanifest', 'sw.js', 'CNAME']) {
     const srcWeb = path.resolve('src/web', webFile);
     if (fs.existsSync(srcWeb)) {
       let contents = fs.readFileSync(srcWeb, 'utf8');

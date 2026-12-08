@@ -1,5 +1,5 @@
 import type { JSX, RefObject } from 'preact';
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import {
   AUDIENCE_PRESETS,
   type GuideAudience,
@@ -10,6 +10,7 @@ import {
   type AiProviderId,
   getProviderMeta,
 } from '../ai/providers.js';
+import { attachDialogLightDismiss } from './dialogUtils.js';
 
 export interface AiAssistDialogProps {
   dialogRef: RefObject<HTMLDialogElement>;
@@ -37,6 +38,8 @@ export function AiAssistDialog({
   const [tab, setTab] = useState<'actions' | 'settings'>('actions');
   const [audience, setAudience] = useState<GuideAudience>('it-sop');
   const [outlineText, setOutlineText] = useState<string>('');
+
+  useEffect(() => attachDialogLightDismiss(dialogRef.current), [dialogRef]);
 
   const meta = getProviderMeta(config.provider);
 

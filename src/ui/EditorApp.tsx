@@ -1,6 +1,7 @@
 import type { JSX } from 'preact';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { STARTER_DEMOS } from '../core/demos.js';
+import { type GuideTemplate, WORKFLOW_TEMPLATES } from '../core/templates.js';
 import {
   type AnnotationColor,
   COORD_MAX,
@@ -55,18 +56,40 @@ import {
   saveActiveGuideLocally,
 } from '../web/localStore.js';
 import { AiAssistDialog } from './AiAssistDialog.js';
+import { BrandLogoMark } from './BrandLogoMark.js';
+import { attachDialogLightDismiss } from './dialogUtils.js';
 import {
   DEFAULT_WEB_CAPABILITIES,
   type StudioHostAdapter,
 } from './hostAdapter.js';
 import {
-  BRAND_LOGO_DATA_URL,
-  BRAND_LOGO_HEIGHT,
-  BRAND_LOGO_WIDTH,
-} from './brandLogo.js';
+  IconArrow,
+  IconCallout,
+  IconEdit,
+  IconExport,
+  IconFolderOpen,
+  IconHighlight,
+  IconHotspot,
+  IconImage,
+  IconInfo,
+  IconKeyboard,
+  IconMoreVertical,
+  IconPanelLeft,
+  IconPanelRight,
+  IconPlay,
+  IconRedact,
+  IconRedo,
+  IconSelect,
+  IconSparkles,
+  IconTemplates,
+  IconUndo,
+  IconZoomLoupe,
+} from './Icons.js';
 import { InspectorPanel } from './InspectorPanel.js';
 import { type EditorTool, StageCanvas } from './StageCanvas.js';
 import { StepSidebar } from './StepSidebar.js';
+
+declare const __APP_VERSION__: string | undefined;
 
 export interface EditorAppProps {
   initialGuide: StepGuideV1;
@@ -81,13 +104,62 @@ type BusyKind = 'none' | 'ai' | 'bake' | 'export' | 'remote' | 'media';
 const MAX_HISTORY = 40;
 const TYPING_DEBOUNCE_MS = 600;
 
-const TOOL_LIST: ReadonlyArray<{ id: EditorTool; label: string; hint: string }> = [
-  { id: 'select', label: 'Select', hint: 'Select, move, or resize annotations' },
-  { id: 'hotspot', label: 'Hotspot', hint: 'Click image to place interactive numbered hotspot' },
-  { id: 'highlight', label: 'Highlight', hint: 'Drag box to highlight UI region' },
-  { id: 'arrow', label: 'Arrow', hint: 'Drag to draw directional pointer arrow' },
-  { id: 'callout', label: 'Callout', hint: 'Click to place short floating label' },
-  { id: 'redaction', label: 'Redact PII', hint: 'Drag box to destructively pixelate sensitive data' },
+const TOOL_LIST: ReadonlyArray<{
+  id: EditorTool;
+  label: string;
+  shortcut: string;
+  hint: string;
+  icon: () => JSX.Element;
+}> = [
+  {
+    id: 'select',
+    label: 'Select',
+    shortcut: 'V',
+    hint: 'Select, move, or resize annotations (V)',
+    icon: () => <IconSelect />,
+  },
+  {
+    id: 'hotspot',
+    label: 'Hotspot',
+    shortcut: '1',
+    hint: 'Click image to place interactive numbered hotspot (1)',
+    icon: () => <IconHotspot />,
+  },
+  {
+    id: 'highlight',
+    label: 'Highlight',
+    shortcut: '2',
+    hint: 'Drag box to highlight UI region (2)',
+    icon: () => <IconHighlight />,
+  },
+  {
+    id: 'arrow',
+    label: 'Arrow',
+    shortcut: '3',
+    hint: 'Drag to draw directional pointer arrow (3)',
+    icon: () => <IconArrow />,
+  },
+  {
+    id: 'callout',
+    label: 'Callout',
+    shortcut: '4',
+    hint: 'Click to place short floating label (4)',
+    icon: () => <IconCallout />,
+  },
+  {
+    id: 'zoomLoupe',
+    label: 'Zoom',
+    shortcut: '5',
+    hint: 'Drag box to magnify a small UI detail (5)',
+    icon: () => <IconZoomLoupe />,
+  },
+  {
+    id: 'redaction',
+    label: 'Redact PII',
+    shortcut: '6',
+    hint: 'Drag box to destructively pixelate sensitive data (6)',
+    icon: () => <IconRedact />,
+  },
 ];
 
 function nudgeAnnotationBy(
@@ -162,6 +234,9 @@ export function EditorApp({
   const [remoteUrlInput, setRemoteUrlInput] = useState<string>('');
   const [isDragOverWindow, setIsDragOverWindow] = useState<boolean>(false);
   const [aiConfig, setAiConfig] = useState<AiConfig>(() => loadLocalAiConfig());
+  const [leftPaneOpen, setLeftPaneOpen] = useState<boolean>(true);
+  const [rightPaneOpen, setRightPaneOpen] = useState<boolean>(true);
+  const [hasPendingEdit, setHasPendingEdit] = useState<boolean>(false);
 
   const guideRef = useRef<StepGuideV1>(initialGuide);
   const historyPastRef = useRef<StepGuideV1[]>([]);
@@ -175,10 +250,23 @@ export function EditorApp({
   const replaceImageInputRef = useRef<HTMLInputElement | null>(null);
   const projectInputRef = useRef<HTMLInputElement | null>(null);
   const exportDialogRef = useRef<HTMLDialogElement | null>(null);
-  const libraryDialogRef = useRef<HTMLDialogElement | null>(null);
+  const filesDialogRef = useRef<HTMLDialogElement | null>(null);
+  const templatesDialogRef = useRef<HTMLDialogElement | null>(null);
   const aiDialogRef = useRef<HTMLDialogElement | null>(null);
   const settingsDialogRef = useRef<HTMLDialogElement | null>(null);
+  const shortcutsDialogRef = useRef<HTMLDialogElement | null>(null);
+  const aboutDialogRef = useRef<HTMLDialogElement | null>(null);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
+
+  const closeMoreMenu = useCallback(() => {
+    const el = moreMenuRef.current as (HTMLDivElement & { hidePopover?: () => void }) | null;
+    try {
+      el?.hidePopover?.();
+    } catch {
+      // Ignore if popover is already closed or unsupported
+    }
+  }, []);
 
   const selectedStepIndex = guide.steps.findIndex(s => s.id === selectedStepId);
   const selectedStep =
@@ -188,6 +276,22 @@ export function EditorApp({
   const effectiveTool: EditorTool = isImageStep ? activeTool : 'select';
   const colorToolsEnabled =
     isImageStep && (effectiveTool === 'highlight' || effectiveTool === 'arrow');
+  const totalUnbakedRedactions = guide.steps.reduce((acc, s) => {
+    if (s.media?.redactionsBaked) return acc;
+    return acc + s.annotations.filter(a => a.type === 'redaction').length;
+  }, 0);
+
+  useEffect(() => {
+    const cleanups = [
+      attachDialogLightDismiss(exportDialogRef.current),
+      attachDialogLightDismiss(filesDialogRef.current),
+      attachDialogLightDismiss(templatesDialogRef.current),
+      attachDialogLightDismiss(settingsDialogRef.current),
+      attachDialogLightDismiss(shortcutsDialogRef.current),
+      attachDialogLightDismiss(aboutDialogRef.current),
+    ];
+    return () => cleanups.forEach(fn => fn());
+  }, []);
 
   const refreshSavedGuides = useCallback(async () => {
     const items = await listSavedGuides();
@@ -346,6 +450,7 @@ export function EditorApp({
     if (!pending) return;
     window.clearTimeout(pending.timer);
     pendingDebounceRef.current = null;
+    setHasPendingEdit(false);
     pushHistorySnapshot(pending.snapshot);
   }, [pushHistorySnapshot]);
 
@@ -354,6 +459,7 @@ export function EditorApp({
       if (pendingDebounceRef.current) {
         window.clearTimeout(pendingDebounceRef.current.timer);
         pendingDebounceRef.current = null;
+        setHasPendingEdit(false);
       }
       interactionSnapshotRef.current = null;
       guideRef.current = nextGuide;
@@ -415,8 +521,10 @@ export function EditorApp({
         window.clearTimeout(existing.timer);
       }
       updateGuideTransient(updater);
+      setHasPendingEdit(true);
       const timer = window.setTimeout(() => {
         pendingDebounceRef.current = null;
+        setHasPendingEdit(false);
         pushHistorySnapshot(snapshot);
       }, TYPING_DEBOUNCE_MS);
       pendingDebounceRef.current = { snapshot, timer };
@@ -439,6 +547,7 @@ export function EditorApp({
       const pending = pendingDebounceRef.current;
       window.clearTimeout(pending.timer);
       pendingDebounceRef.current = null;
+      setHasPendingEdit(false);
       const current = guideRef.current;
       guideRef.current = pending.snapshot;
       setGuide(pending.snapshot);
@@ -589,7 +698,7 @@ export function EditorApp({
         const validated = validateStepGuide(parsed, { fix: true });
         if (!validated.guide) {
           const msg = 'Could not open file: invalid .stepguide JSON.';
-          if (libraryDialogRef.current?.open) setDialogError(msg);
+          if (filesDialogRef.current?.open) setDialogError(msg);
           else setBannerError(msg);
           setStatusMessage(msg);
           return;
@@ -605,10 +714,10 @@ export function EditorApp({
         } else {
           setStatusMessage(`Opened "${validated.guide.title}".`);
         }
-        libraryDialogRef.current?.close();
+        filesDialogRef.current?.close();
       } catch (err) {
         const msg = `Failed to open .stepguide: ${err instanceof Error ? err.message : String(err)}`;
-        if (libraryDialogRef.current?.open) setDialogError(msg);
+        if (filesDialogRef.current?.open) setDialogError(msg);
         else setBannerError(msg);
         setStatusMessage(msg);
       }
@@ -640,8 +749,12 @@ export function EditorApp({
       if (e.isComposing || e.keyCode === 229) return;
       const modalOpen = Boolean(
         exportDialogRef.current?.open ||
-          libraryDialogRef.current?.open ||
-          aiDialogRef.current?.open
+          filesDialogRef.current?.open ||
+          templatesDialogRef.current?.open ||
+          aiDialogRef.current?.open ||
+          settingsDialogRef.current?.open ||
+          shortcutsDialogRef.current?.open ||
+          aboutDialogRef.current?.open
       );
       const target = e.target as HTMLElement | null;
       const isEditingText = Boolean(
@@ -663,6 +776,41 @@ export function EditorApp({
       }
 
       if (modalOpen) return;
+
+      if (!isEditingText && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (e.key === '?') {
+          e.preventDefault();
+          shortcutsDialogRef.current?.showModal();
+          return;
+        }
+        if (e.key === '[') {
+          e.preventDefault();
+          setLeftPaneOpen(prev => !prev);
+          return;
+        }
+        if (e.key === ']') {
+          e.preventDefault();
+          setRightPaneOpen(prev => !prev);
+          return;
+        }
+        if (isImageStep) {
+          const toolKeyMap: Record<string, EditorTool> = {
+            v: 'select',
+            '1': 'hotspot',
+            '2': 'highlight',
+            '3': 'arrow',
+            '4': 'callout',
+            '5': 'zoomLoupe',
+            '6': 'redaction',
+          };
+          const mapped = toolKeyMap[e.key.toLowerCase()];
+          if (mapped) {
+            e.preventDefault();
+            setActiveTool(mapped);
+            return;
+          }
+        }
+      }
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !isEditingText) {
         e.preventDefault();
@@ -728,6 +876,7 @@ export function EditorApp({
     handleRedo,
     selectedAnnotationId,
     selectedStep,
+    isImageStep,
     activeTool,
     updateSelectedStep,
     updateStepDebounced,
@@ -891,6 +1040,61 @@ export function EditorApp({
     }
   };
 
+  const handleBakeAllRedactions = async () => {
+    const current = guideRef.current;
+    const targets = current.steps.filter(
+      s => s.media && !s.media.redactionsBaked && s.annotations.some(a => a.type === 'redaction')
+    );
+    if (targets.length === 0) return;
+
+    setBusyKind('bake');
+    setBusyMessage(`Baking PII redactions across ${targets.length} step${targets.length > 1 ? 's' : ''}...`);
+    try {
+      const nextSteps: StepItem[] = [];
+      for (const step of current.steps) {
+        const redactions = step.annotations.filter(
+          (a): a is RedactionAnnotation => a.type === 'redaction'
+        );
+        if (!step.media || step.media.redactionsBaked || redactions.length === 0) {
+          nextSteps.push(step);
+          continue;
+        }
+        const baked = await bakeAndCompressImageDataUrl(step.media.src, redactions, {
+          maxWidth: step.media.width,
+          quality: 0.9,
+        });
+        nextSteps.push(
+          stripRedactionAnnotations(
+            {
+              ...step,
+              media: {
+                ...step.media,
+                src: baked.dataUrl,
+                mimeType: baked.mimeType,
+                width: baked.width,
+                height: baked.height,
+                redactionsBaked: true,
+              },
+            },
+            baked.dataUrl
+          )
+        );
+      }
+      commitGuide(prev => ({ ...prev, steps: nextSteps }));
+      setSelectedAnnotationId(null);
+      setStatusMessage(
+        `Permanently baked PII redactions across ${targets.length} step${targets.length > 1 ? 's' : ''}.`
+      );
+    } catch (err) {
+      const msg = `Batch redaction baking failed: ${err instanceof Error ? err.message : String(err)}`;
+      setBannerError(msg);
+      setStatusMessage(msg);
+    } finally {
+      setBusyKind('none');
+      setBusyMessage(null);
+    }
+  };
+
   const handleExportHtml = async () => {
     setDialogError(null);
     setBusyKind('export');
@@ -988,7 +1192,19 @@ export function EditorApp({
     await saveActiveGuideLocally(clone);
     await refreshSavedGuides();
     setStatusMessage(`Loaded starter demo "${clone.title}".`);
-    libraryDialogRef.current?.close();
+    templatesDialogRef.current?.close();
+  };
+
+  const handleLoadTemplate = async (template: GuideTemplate) => {
+    if (!readOnlySource) {
+      await saveActiveGuideLocally(guideRef.current);
+    }
+    const fresh = template.create();
+    resetWorkspaceWithGuide(fresh, null);
+    await saveActiveGuideLocally(fresh);
+    await refreshSavedGuides();
+    setStatusMessage(`Created "${template.name}" walkthrough from template.`);
+    templatesDialogRef.current?.close();
   };
 
   const handleNewBlankGuide = async () => {
@@ -1009,7 +1225,7 @@ export function EditorApp({
     await saveActiveGuideLocally(fresh);
     await refreshSavedGuides();
     setStatusMessage('Created a new blank step guide.');
-    libraryDialogRef.current?.close();
+    filesDialogRef.current?.close();
   };
 
   const handleOpenSavedGuide = async (id: string) => {
@@ -1027,7 +1243,7 @@ export function EditorApp({
     await saveActiveGuideLocally(loaded);
     await refreshSavedGuides();
     setStatusMessage(`Opened saved guide "${loaded.title}".`);
-    libraryDialogRef.current?.close();
+    filesDialogRef.current?.close();
   };
 
   const handleDeleteSavedGuide = async (id: string) => {
@@ -1124,7 +1340,7 @@ export function EditorApp({
       const remote = await fetchRemoteStepGuide(remoteUrlInput);
       resetWorkspaceWithGuide(remote, remoteUrlInput.trim());
       setStatusMessage(`Opened remote guide "${remote.title}".`);
-      libraryDialogRef.current?.close();
+      filesDialogRef.current?.close();
     } catch (err) {
       const msg = `Remote load failed: ${err instanceof Error ? err.message : String(err)}`;
       setDialogError(msg);
@@ -1264,16 +1480,15 @@ export function EditorApp({
 
       <header class="sg-editor-header">
         <div class="sg-brand-group">
-          <span class="sg-brand-mark" title="Step Guide Studio">
-            <img
-              src={BRAND_LOGO_DATA_URL}
-              width={Math.round(BRAND_LOGO_WIDTH / 2)}
-              height={Math.round(BRAND_LOGO_HEIGHT / 2)}
-              alt="Step Guide Studio"
-              class="sg-brand-logo"
-              draggable={false}
-            />
-          </span>
+          <button
+            type="button"
+            class="sg-brand-btn"
+            aria-label="About Step Guide Studio"
+            title="About Step Guide Studio"
+            onClick={() => aboutDialogRef.current?.showModal()}
+          >
+            <BrandLogoMark size={30} decorative={true} gradId="sg-header-orange" />
+          </button>
           <label class="sg-title-input-wrap">
             <span class="visually-hidden">Guide title</span>
             <input
@@ -1290,6 +1505,15 @@ export function EditorApp({
               }}
             />
           </label>
+          <button
+            type="button"
+            class="sg-title-edit-btn"
+            aria-label="This guide settings"
+            title="This guide settings (subtitle, author, frame, brand & footer)"
+            onClick={() => settingsDialogRef.current?.showModal()}
+          >
+            <IconEdit size={14} />
+          </button>
         </div>
 
         <nav class="sg-header-actions" aria-label="Workspace actions">
@@ -1298,9 +1522,12 @@ export function EditorApp({
               type="button"
               class={workspaceMode === 'edit' ? 'sg-seg-btn sg-seg-active' : 'sg-seg-btn'}
               aria-pressed={workspaceMode === 'edit'}
+              aria-label="Edit"
+              title="Edit mode"
               onClick={() => setWorkspaceMode('edit')}
             >
-              Edit
+              <IconEdit size={14} />
+              <span>Edit</span>
             </button>
             <button
               type="button"
@@ -1308,69 +1535,151 @@ export function EditorApp({
                 workspaceMode === 'preview' ? 'sg-seg-btn sg-seg-active' : 'sg-seg-btn'
               }
               aria-pressed={workspaceMode === 'preview'}
+              aria-label="Preview"
+              title="Interactive preview mode"
               onClick={() => setWorkspaceMode('preview')}
             >
-              Preview
+              <IconPlay size={14} />
+              <span>Preview</span>
             </button>
           </div>
 
-          <select
-            class="sg-select sg-select-compact"
-            aria-label="Guide theme"
-            value={guide.theme}
-            onChange={e => {
-              const theme = (e.currentTarget as HTMLSelectElement).value as GuideThemeId;
-              commitGuide(prev => ({ ...prev, theme }));
-            }}
-          >
-            {THEME_LIST.map(t => (
-              <option key={t.id} value={t.id}>
-                {t.label}
-              </option>
-            ))}
-          </select>
+          <div class="sg-header-icon-bar" role="group" aria-label="Quick actions">
+            {canShowLibrary ? (
+              <>
+                <button
+                  type="button"
+                  class="sg-header-icon-btn"
+                  aria-label="My Guides & Files"
+                  title="New guide, saved guides, open .stepguide file or URL"
+                  onClick={() => {
+                    setDialogError(null);
+                    void refreshSavedGuides();
+                    filesDialogRef.current?.showModal();
+                  }}
+                >
+                  <IconFolderOpen size={16} />
+                </button>
+                <button
+                  type="button"
+                  class="sg-header-icon-btn"
+                  aria-label="Templates & Demos"
+                  title="Workflow templates and interactive starter demos"
+                  onClick={() => {
+                    setDialogError(null);
+                    templatesDialogRef.current?.showModal();
+                  }}
+                >
+                  <IconTemplates size={16} />
+                </button>
+              </>
+            ) : null}
 
-          <button
-            type="button"
-            class="sg-btn sg-btn-ghost"
-            onClick={() => settingsDialogRef.current?.showModal()}
-          >
-            Settings
-          </button>
-
-          <button
-            type="button"
-            class="sg-btn sg-btn-ghost"
-            onClick={() => aiDialogRef.current?.showModal()}
-          >
-            AI Assist
-          </button>
-
-          {canShowLibrary ? (
             <button
               type="button"
-              class="sg-btn sg-btn-ghost"
+              class="sg-header-icon-btn"
+              aria-label="AI Assist"
+              title="Optional AI Assist"
+              onClick={() => aiDialogRef.current?.showModal()}
+            >
+              <IconSparkles size={16} />
+            </button>
+
+            <button
+              type="button"
+              class="sg-header-icon-btn sg-header-icon-primary"
+              aria-label="Export"
+              title="Export Interactive HTML, Markdown, or .stepguide"
               onClick={() => {
                 setDialogError(null);
-                void refreshSavedGuides();
-                libraryDialogRef.current?.showModal();
+                setExportDefaultMode(guide.defaultViewMode);
+                exportDialogRef.current?.showModal();
               }}
             >
-              Demos / Open
+              <IconExport size={16} />
             </button>
-          ) : null}
 
-          <button
-            type="button"
-            class="sg-btn sg-btn-primary"
-            onClick={() => {
-              setDialogError(null);
-              setExportDefaultMode(guide.defaultViewMode);
-              exportDialogRef.current?.showModal();
-            }}
+            <button
+              type="button"
+              class="sg-header-icon-btn"
+              aria-label="More options and settings"
+              title="Theme, Shortcuts & About"
+              {...({ popovertarget: 'sg-more-menu' } as Record<string, string>)}
+            >
+              <IconMoreVertical size={16} />
+            </button>
+          </div>
+
+          {/* Native Popover API menu anchored to the three-dots button */}
+          <div
+            ref={moreMenuRef}
+            id="sg-more-menu"
+            class="sg-more-popover"
+            {...({ popover: 'auto' } as Record<string, string>)}
           >
-            Export
-          </button>
+            <div class="sg-popover-section">
+              <div class="sg-popover-heading">Theme</div>
+              <div class="sg-theme-chip-grid" role="group" aria-label="Guide theme">
+                {THEME_LIST.map(t => {
+                  const isActive = guide.theme === t.id;
+                  const bg = t.vars['--sg-bg'] ?? '#ffffff';
+                  const acc = t.vars['--sg-accent'] ?? '#2563eb';
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      class={isActive ? 'sg-theme-chip sg-theme-chip-active' : 'sg-theme-chip'}
+                      aria-pressed={isActive}
+                      onClick={() => {
+                        commitGuide(prev => ({ ...prev, theme: t.id }));
+                        closeMoreMenu();
+                      }}
+                    >
+                      <span
+                        class="sg-theme-chip-swatch"
+                        style={{
+                          background: `linear-gradient(135deg, ${bg} 50%, ${acc} 50%)`,
+                        }}
+                        aria-hidden="true"
+                      />
+                      <span class="sg-theme-chip-label">
+                        {t.label}
+                        {isActive ? ' ✓' : ''}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div class="sg-popover-divider" />
+
+            <div class="sg-popover-actions">
+              <button
+                type="button"
+                class="sg-popover-item"
+                onClick={() => {
+                  closeMoreMenu();
+                  shortcutsDialogRef.current?.showModal();
+                }}
+              >
+                <IconKeyboard size={15} />
+                <span>Keyboard Shortcuts</span>
+                <kbd class="sg-tool-kbd" aria-hidden="true">?</kbd>
+              </button>
+              <button
+                type="button"
+                class="sg-popover-item"
+                onClick={() => {
+                  closeMoreMenu();
+                  aboutDialogRef.current?.showModal();
+                }}
+              >
+                <IconInfo size={15} />
+                <span>About Step Guide Studio</span>
+              </button>
+            </div>
+          </div>
         </nav>
       </header>
 
@@ -1396,6 +1705,22 @@ export function EditorApp({
             class="sg-editor-toolbar"
             {...({ focusgroup: 'toolbar wrap' } as Record<string, string>)}
           >
+            <div role="group" aria-label="Layout panes" class="sg-toolbar-group">
+              <button
+                type="button"
+                class="sg-tool-btn sg-tool-btn-pane"
+                aria-pressed={leftPaneOpen}
+                aria-label="Toggle steps sidebar"
+                aria-keyshortcuts="["
+                title={leftPaneOpen ? 'Hide steps sidebar ([)' : 'Show steps sidebar ([)'}
+                onClick={() => setLeftPaneOpen(prev => !prev)}
+              >
+                <IconPanelLeft />
+              </button>
+            </div>
+
+            <span role="separator" aria-orientation="vertical" class="sg-toolbar-sep" />
+
             {isImageStep ? (
               <>
                 <div role="group" aria-label="Annotation tools" class="sg-toolbar-group">
@@ -1405,10 +1730,15 @@ export function EditorApp({
                       type="button"
                       class="sg-tool-btn"
                       aria-pressed={effectiveTool === tool.id}
+                      aria-keyshortcuts={tool.shortcut}
                       title={tool.hint}
                       onClick={() => setActiveTool(tool.id)}
                     >
-                      {tool.label}
+                      {tool.icon()}
+                      <span>{tool.label}</span>
+                      <kbd class="sg-tool-kbd" aria-hidden="true">
+                        {tool.shortcut}
+                      </kbd>
                     </button>
                   ))}
                 </div>
@@ -1443,7 +1773,8 @@ export function EditorApp({
                 title="Upload screenshot image"
                 onClick={() => imageInputRef.current?.click()}
               >
-                + Image
+                <IconImage size={14} />
+                <span>+ Image</span>
               </button>
               {caps.canCaptureTab ? (
                 <button
@@ -1463,13 +1794,14 @@ export function EditorApp({
               <button
                 type="button"
                 class="sg-tool-btn"
-                aria-disabled={historyPast.length === 0 ? 'true' : undefined}
+                aria-disabled={historyPast.length === 0 && !hasPendingEdit ? 'true' : undefined}
                 title="Undo (Ctrl+Z)"
                 onClick={() => {
                   if (historyPast.length > 0 || pendingDebounceRef.current) handleUndo();
                 }}
               >
-                Undo
+                <IconUndo />
+                <span>Undo</span>
               </button>
               <button
                 type="button"
@@ -1480,7 +1812,8 @@ export function EditorApp({
                   if (historyFuture.length > 0) handleRedo();
                 }}
               >
-                Redo
+                <IconRedo />
+                <span>Redo</span>
               </button>
             </div>
 
@@ -1490,22 +1823,42 @@ export function EditorApp({
                   ? 'Edit step content on the right, or paste a screenshot (Ctrl+V) to add a visual step.'
                   : statusMessage)}
             </span>
+
+            <div role="group" aria-label="Inspector pane" class="sg-toolbar-group">
+              <button
+                type="button"
+                class="sg-tool-btn sg-tool-btn-pane"
+                aria-pressed={rightPaneOpen}
+                aria-label="Toggle step inspector"
+                aria-keyshortcuts="]"
+                title={rightPaneOpen ? 'Hide inspector (])' : 'Show inspector (])'}
+                onClick={() => setRightPaneOpen(prev => !prev)}
+              >
+                <IconPanelRight />
+              </button>
+            </div>
           </div>
 
-          <div class="sg-editor-grid sg-editor-body">
-            <StepSidebar
-              steps={guide.steps}
-              selectedStepId={selectedStep?.id ?? null}
-              onSelectStep={id => {
-                flushPendingHistory();
-                setSelectedStepId(id);
-                setSelectedAnnotationId(null);
-              }}
-              onAddStep={handleAddStep}
-              onDuplicateStep={handleDuplicateStep}
-              onDeleteStep={handleDeleteStep}
-              onReorderSteps={handleReorderSteps}
-            />
+          <div
+            class="sg-editor-grid sg-editor-body"
+            data-left-open={leftPaneOpen ? 'true' : 'false'}
+            data-right-open={rightPaneOpen ? 'true' : 'false'}
+          >
+            {leftPaneOpen ? (
+              <StepSidebar
+                steps={guide.steps}
+                selectedStepId={selectedStep?.id ?? null}
+                onSelectStep={id => {
+                  flushPendingHistory();
+                  setSelectedStepId(id);
+                  setSelectedAnnotationId(null);
+                }}
+                onAddStep={handleAddStep}
+                onDuplicateStep={handleDuplicateStep}
+                onDeleteStep={handleDeleteStep}
+                onReorderSteps={handleReorderSteps}
+              />
+            ) : null}
 
             <main class="sg-canvas-workspace" id="sg-editor-stage">
               {selectedStep ? (
@@ -1516,6 +1869,7 @@ export function EditorApp({
                   activeTool={effectiveTool}
                   activeColor={activeColor}
                   selectedAnnotationId={selectedAnnotationId}
+                  canCaptureTab={caps.canCaptureTab}
                   onSelectAnnotation={setSelectedAnnotationId}
                   onUpdateStep={updateSelectedStep}
                   onUpdateStepTransient={updater =>
@@ -1573,28 +1927,32 @@ export function EditorApp({
               )}
             </main>
 
-            <InspectorPanel
-              step={selectedStep}
-              selectedAnnotationId={selectedAnnotationId}
-              onSelectAnnotation={setSelectedAnnotationId}
-              onUpdateStep={updateSelectedStep}
-              onUpdateStepDebounced={updater => {
-                if (selectedStep) updateStepDebounced(selectedStep.id, updater);
-              }}
-              onDeleteAnnotation={id => {
-                updateSelectedStep(prev => ({
-                  ...prev,
-                  annotations: prev.annotations.filter(a => a.id !== id),
-                }));
-                setSelectedAnnotationId(null);
-                setStatusMessage('Deleted annotation.');
-              }}
-              onReplaceScreenshot={() => replaceImageInputRef.current?.click()}
-              onBakeStepRedactions={() => void handleBakeCurrentStepRedactions()}
-              onPolishStepWithAi={() => void handlePolishCurrentStep()}
-              aiBusy={busyKind === 'ai'}
-              bakingRedactions={busyKind === 'bake'}
-            />
+            {rightPaneOpen ? (
+              <InspectorPanel
+                step={selectedStep}
+                selectedAnnotationId={selectedAnnotationId}
+                totalUnbakedRedactions={totalUnbakedRedactions}
+                onSelectAnnotation={setSelectedAnnotationId}
+                onUpdateStep={updateSelectedStep}
+                onUpdateStepDebounced={updater => {
+                  if (selectedStep) updateStepDebounced(selectedStep.id, updater);
+                }}
+                onDeleteAnnotation={id => {
+                  updateSelectedStep(prev => ({
+                    ...prev,
+                    annotations: prev.annotations.filter(a => a.id !== id),
+                  }));
+                  setSelectedAnnotationId(null);
+                  setStatusMessage('Deleted annotation.');
+                }}
+                onReplaceScreenshot={() => replaceImageInputRef.current?.click()}
+                onBakeStepRedactions={() => void handleBakeCurrentStepRedactions()}
+                onBakeAllRedactions={() => void handleBakeAllRedactions()}
+                onPolishStepWithAi={() => void handlePolishCurrentStep()}
+                aiBusy={busyKind === 'ai'}
+                bakingRedactions={busyKind === 'bake'}
+              />
+            ) : null}
           </div>
         </>
       )}
@@ -1611,16 +1969,16 @@ export function EditorApp({
         onDraftFromOutline={outline => void handleDraftFromOutline(outline)}
       />
 
-      {/* Native <dialog> for Demos / Open / New */}
+      {/* Native <dialog> for My Guides & Files (New / Saved / Open Local / Open URL) */}
       <dialog
-        ref={libraryDialogRef}
+        ref={filesDialogRef}
         class="sg-dialog"
-        aria-labelledby="sg-library-title"
+        aria-labelledby="sg-files-title"
         {...({ closedby: 'any' } as Record<string, string>)}
       >
         <div class="sg-dialog-head">
-          <h1 id="sg-library-title" class="sg-dialog-title">
-            Starter Demos & Local Files
+          <h1 id="sg-files-title" class="sg-dialog-title">
+            My Guides & Files
           </h1>
           <form method="dialog">
             <button type="submit" class="sg-btn sg-btn-ghost sg-btn-xs" aria-label="Close dialog">
@@ -1696,25 +2054,11 @@ export function EditorApp({
                 })}
               </ul>
             </>
-          ) : null}
-
-          <h2 class="sg-dialog-subhead">Built-in Starter Demos</h2>
-          <div class="sg-demo-cards">
-            {STARTER_DEMOS.map(demo => (
-              <button
-                key={demo.id}
-                type="button"
-                class="sg-demo-card"
-                onClick={() => void handleLoadDemo(demo)}
-              >
-                <strong>{demo.title}</strong>
-                <span>{demo.subtitle}</span>
-                <small>
-                  {demo.steps.length} steps · {demo.theme} · {demo.defaultViewMode} mode
-                </small>
-              </button>
-            ))}
-          </div>
+          ) : (
+            <p class="sg-muted-hint" style={{ marginTop: '14px' }}>
+              Your local guides are automatically saved in this browser as you edit.
+            </p>
+          )}
 
           <h2 class="sg-dialog-subhead">Open Public .stepguide URL</h2>
           <div class="sg-inline-row">
@@ -1745,6 +2089,146 @@ export function EditorApp({
         </div>
       </dialog>
 
+      {/* Native <dialog> for Templates & Interactive Starter Demos */}
+      <dialog
+        ref={templatesDialogRef}
+        class="sg-dialog"
+        aria-labelledby="sg-templates-title"
+        {...({ closedby: 'any' } as Record<string, string>)}
+      >
+        <div class="sg-dialog-head">
+          <h1 id="sg-templates-title" class="sg-dialog-title">
+            Templates & Starter Demos
+          </h1>
+          <form method="dialog">
+            <button type="submit" class="sg-btn sg-btn-ghost sg-btn-xs" aria-label="Close dialog">
+              Close
+            </button>
+          </form>
+        </div>
+
+        <div class="sg-dialog-body">
+          <h2 class="sg-dialog-subhead" style={{ marginTop: 0 }}>Workflow Templates</h2>
+          <div class="sg-template-grid">
+            {WORKFLOW_TEMPLATES.map(tpl => (
+              <button
+                key={tpl.id}
+                type="button"
+                class="sg-demo-card sg-template-card"
+                onClick={() => void handleLoadTemplate(tpl)}
+              >
+                <div class="sg-template-head">
+                  <strong>{tpl.name}</strong>
+                  <small>{tpl.badge}</small>
+                </div>
+                <span>{tpl.summary}</span>
+              </button>
+            ))}
+          </div>
+
+          <h2 class="sg-dialog-subhead">Interactive Starter Demos</h2>
+          <div class="sg-demo-cards">
+            {STARTER_DEMOS.map(demo => (
+              <button
+                key={demo.id}
+                type="button"
+                class="sg-demo-card"
+                onClick={() => void handleLoadDemo(demo)}
+              >
+                <strong>{demo.title}</strong>
+                <span>{demo.subtitle}</span>
+                <small>
+                  {demo.steps.length} steps · {demo.theme} · {demo.defaultViewMode} mode
+                </small>
+              </button>
+            ))}
+          </div>
+        </div>
+      </dialog>
+
+      {/* Native <dialog> for About Step Guide Studio */}
+      <dialog
+        ref={aboutDialogRef}
+        class="sg-dialog"
+        aria-labelledby="sg-about-title"
+        {...({ closedby: 'any' } as Record<string, string>)}
+      >
+        <div class="sg-dialog-head">
+          <h1 id="sg-about-title" class="sg-dialog-title">
+            About Step Guide Studio
+          </h1>
+          <form method="dialog">
+            <button type="submit" class="sg-btn sg-btn-ghost sg-btn-xs" aria-label="Close dialog">
+              Close
+            </button>
+          </form>
+        </div>
+
+        <div class="sg-dialog-body">
+          <div class="sg-about-hero">
+            <BrandLogoMark size={56} decorative={true} gradId="sg-about-orange" />
+            <div class="sg-about-hero-text">
+              <div class="sg-about-name-row">
+                <strong>Step Guide Studio</strong>
+                <span class="sg-about-version">
+                  v{typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.3.0'}
+                </span>
+              </div>
+              <p class="sg-about-tagline">
+                Local-first, offline step-by-step guide and single-file interactive HTML walkthrough studio.
+              </p>
+            </div>
+          </div>
+
+          <p class="sg-dialog-note" style={{ marginBottom: '14px' }}>
+            Every screenshot, annotation, and export stays 100% on your device. Zero mandatory backend servers, zero telemetry, and destructive pixel-baked PII redaction before export.
+          </p>
+
+          <div class="sg-about-pills">
+            <span class="sg-meta-chip">.stepguide Schema v1</span>
+            <span class="sg-meta-chip">Destructive Pixel Redaction</span>
+            <span class="sg-meta-chip">Offline HTML & Markdown</span>
+            <span class="sg-meta-chip">CLI, MCP & VS Code</span>
+          </div>
+
+          <div class="sg-about-footer">
+            <div class="sg-dialog-actions-row">
+              <a
+                href="https://stepguide.studio"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="sg-btn sg-btn-primary sg-btn-sm"
+                style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }}
+              >
+                stepguide.studio
+              </a>
+              <a
+                href="https://github.com/micstn/step-guide-studio"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="sg-btn sg-btn-sm"
+                style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }}
+              >
+                GitHub
+              </a>
+              <button
+                type="button"
+                class="sg-btn sg-btn-ghost sg-btn-sm"
+                onClick={() => {
+                  aboutDialogRef.current?.close();
+                  shortcutsDialogRef.current?.showModal();
+                }}
+              >
+                Shortcuts
+              </button>
+            </div>
+            <p class="sg-muted-hint" style={{ margin: '10px 0 0' }}>
+              License: PolyForm Shield 1.0.0
+            </p>
+          </div>
+        </div>
+      </dialog>
+
       {/* Native <dialog> for Guide Settings */}
       <dialog
         ref={settingsDialogRef}
@@ -1754,7 +2238,7 @@ export function EditorApp({
       >
         <div class="sg-dialog-head">
           <h1 id="sg-settings-title" class="sg-dialog-title">
-            Guide Settings
+            This Guide Settings
           </h1>
           <form method="dialog">
             <button type="submit" class="sg-btn sg-btn-ghost sg-btn-xs" aria-label="Close dialog">
@@ -1898,6 +2382,30 @@ export function EditorApp({
           </div>
 
           <label class="sg-field">
+            <span class="sg-field-label">Brand logo URL (HTTPS or data:image/)</span>
+            <input
+              type="url"
+              class="sg-input sg-mono"
+              value={guide.brand?.logoSrc ?? ''}
+              placeholder="https://example.com/logo.png"
+              onInput={e => {
+                const val = (e.currentTarget as HTMLInputElement).value;
+                updateGuideDebounced(prev => {
+                  const nextBrand = { ...prev.brand, logoSrc: val.trim() || undefined };
+                  if (!nextBrand.logoSrc) delete nextBrand.logoSrc;
+                  const hasAny = Boolean(
+                    nextBrand.accentColor ||
+                      nextBrand.footerText ||
+                      nextBrand.logoSrc ||
+                      nextBrand.hideAttribution
+                  );
+                  return { ...prev, brand: hasAny ? nextBrand : undefined };
+                });
+              }}
+            />
+          </label>
+
+          <label class="sg-field">
             <span class="sg-field-label">Footer text</span>
             <input
               type="text"
@@ -2017,6 +2525,57 @@ export function EditorApp({
               </p>
             )}
           </div>
+        </div>
+      </dialog>
+
+      {/* Native <dialog> for Keyboard Shortcuts (?) */}
+      <dialog
+        ref={shortcutsDialogRef}
+        class="sg-dialog"
+        aria-labelledby="sg-shortcuts-title"
+        {...({ closedby: 'any' } as Record<string, string>)}
+      >
+        <div class="sg-dialog-head">
+          <h1 id="sg-shortcuts-title" class="sg-dialog-title">
+            Keyboard Shortcuts
+          </h1>
+          <form method="dialog">
+            <button type="submit" class="sg-btn sg-btn-ghost sg-btn-xs" aria-label="Close dialog">
+              Close
+            </button>
+          </form>
+        </div>
+
+        <div class="sg-dialog-body">
+          <h2 class="sg-dialog-subhead" style={{ marginTop: 0 }}>Canvas Tools (Image Steps)</h2>
+          <dl class="sg-shortcut-list">
+            <div class="sg-shortcut-row"><dt><kbd>V</kbd></dt><dd>Select / move / resize</dd></div>
+            <div class="sg-shortcut-row"><dt><kbd>1</kbd></dt><dd>Hotspot tool</dd></div>
+            <div class="sg-shortcut-row"><dt><kbd>2</kbd></dt><dd>Highlight box tool</dd></div>
+            <div class="sg-shortcut-row"><dt><kbd>3</kbd></dt><dd>Arrow tool</dd></div>
+            <div class="sg-shortcut-row"><dt><kbd>4</kbd></dt><dd>Callout badge tool</dd></div>
+            <div class="sg-shortcut-row"><dt><kbd>5</kbd></dt><dd>Zoom Loupe tool</dd></div>
+            <div class="sg-shortcut-row"><dt><kbd>6</kbd></dt><dd>Redact PII tool</dd></div>
+            <div class="sg-shortcut-row"><dt>Double-click</dt><dd>Edit hotspot or callout text inline</dd></div>
+          </dl>
+
+          <h2 class="sg-dialog-subhead">Editing & Layout</h2>
+          <dl class="sg-shortcut-list">
+            <div class="sg-shortcut-row"><dt><kbd>Ctrl/Cmd</kbd> + <kbd>V</kbd></dt><dd>Paste screenshot into guide</dd></div>
+            <div class="sg-shortcut-row"><dt><kbd>Ctrl/Cmd</kbd> + <kbd>Z</kbd></dt><dd>Undo</dd></div>
+            <div class="sg-shortcut-row"><dt><kbd>Ctrl/Cmd</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd></dt><dd>Redo</dd></div>
+            <div class="sg-shortcut-row"><dt><kbd>Arrow Keys</kbd></dt><dd>Nudge selected annotation (<kbd>Shift</kbd> for coarse)</dd></div>
+            <div class="sg-shortcut-row"><dt><kbd>Delete</kbd> / <kbd>Backspace</kbd></dt><dd>Delete selected annotation</dd></div>
+            <div class="sg-shortcut-row"><dt><kbd>[</kbd> / <kbd>]</kbd></dt><dd>Toggle left Steps sidebar / right Inspector</dd></div>
+            <div class="sg-shortcut-row"><dt><kbd>Esc</kbd></dt><dd>Clear selection and switch to Select tool</dd></div>
+            <div class="sg-shortcut-row"><dt><kbd>?</kbd></dt><dd>Open this shortcuts guide</dd></div>
+          </dl>
+
+          <h2 class="sg-dialog-subhead">Tour Preview & Viewer</h2>
+          <dl class="sg-shortcut-list">
+            <div class="sg-shortcut-row"><dt><kbd>←</kbd> / <kbd>→</kbd></dt><dd>Previous / Next step</dd></div>
+            <div class="sg-shortcut-row"><dt><kbd>Home</kbd> / <kbd>End</kbd></dt><dd>Jump to first / last step</dd></div>
+          </dl>
         </div>
       </dialog>
     </div>
