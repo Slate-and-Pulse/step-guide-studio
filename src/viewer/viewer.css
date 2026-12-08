@@ -1423,3 +1423,123 @@ body {
     color: #475569;
   }
 }
+
+/* CSP-safe syntax highlighting tokens (theme-adaptive across all 4 themes) */
+.sg-tok-comment {
+  color: var(--sg-text-muted);
+  font-style: italic;
+}
+
+.sg-tok-keyword {
+  color: var(--sg-accent);
+  font-weight: 600;
+}
+
+.sg-tok-string {
+  color: var(--sg-green);
+}
+
+.sg-tok-number {
+  color: var(--sg-amber);
+}
+
+.sg-tok-var {
+  color: var(--sg-hotspot);
+}
+
+.sg-tok-flag {
+  color: var(--sg-amber);
+  font-weight: 600;
+}
+
+.sg-tok-key {
+  color: var(--sg-accent);
+}
+
+.sg-tok-diff-add {
+  display: inline-block;
+  min-width: 100%;
+  color: var(--sg-green);
+  background: color-mix(in oklab, var(--sg-green) 14%, transparent);
+}
+
+.sg-tok-diff-del {
+  display: inline-block;
+  min-width: 100%;
+  color: var(--sg-red);
+  background: color-mix(in oklab, var(--sg-red) 14%, transparent);
+}
+
+.sg-tok-diff-hunk {
+  display: inline-block;
+  min-width: 100%;
+  color: var(--sg-accent);
+  background: color-mix(in oklab, var(--sg-accent) 12%, transparent);
+  font-weight: 600;
+}
+
+.sg-tok-diff-meta {
+  display: inline-block;
+  min-width: 100%;
+  color: var(--sg-text-muted);
+  font-weight: 600;
+}
+
+/* Interactive Branching Choices */
+.sg-choice-group {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--sg-border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sg-choice-heading {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--sg-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.sg-choice-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.sg-choice-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in oklab, var(--sg-accent) 45%, var(--sg-border));
+  background: color-mix(in oklab, var(--sg-accent) 9%, var(--sg-surface));
+  color: var(--sg-text);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, transform 140ms ease;
+}
+
+.sg-choice-btn:hover {
+  border-color: var(--sg-accent);
+  background: color-mix(in oklab, var(--sg-accent) 16%, var(--sg-surface));
+  transform: translateY(-1px);
+}
+
+.sg-choice-target {
+  font-size: 0.78rem;
+  color: var(--sg-accent);
+  font-weight: 700;
+}
+
+.sg-choice-guide-strip {
+  margin-top: 10px;
+  font-size: 0.84rem;
+  color: var(--sg-text-muted);
+}

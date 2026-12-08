@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/media/step-guide-studio.png" alt="Step Guide Studio" width="340" />
+  <img src="https://raw.githubusercontent.com/Slate-and-Pulse/step-guide-studio/main/docs/media/step-guide-studio.png" alt="Step Guide Studio" width="340" />
 </p>
 
 # Step Guide Studio
@@ -7,7 +7,7 @@
 **A local-first, offline step-by-step guide and single-file interactive HTML walkthrough studio for VS Code, Cursor, Windsurf, Antigravity, VSCodium, and the Web ([stepguide.studio](https://stepguide.studio)) - bridging human-to-human SOPs and AI-agent visual walkthroughs with zero cloud uploads.**
 
 > **Try it right now in your browser (no signup required):**
-> [Launch Step Guide Studio at **stepguide.studio**](https://stepguide.studio) · [Share feedback / issues](https://github.com/micstn/step-guide-studio/issues) · [Agent Skill (`SKILL.md`)](skills/step-guide-studio/SKILL.md)
+> [Launch Step Guide Studio at **stepguide.studio**](https://stepguide.studio) · [Share feedback / issues](https://github.com/Slate-and-Pulse/step-guide-studio/issues) · [Agent Skill (`SKILL.md`)](skills/step-guide-studio/SKILL.md)
 
 Explaining a multi-step software workflow usually forces a bad compromise: hand-annotated screenshots in Word/Notion take 45 minutes and break when one button moves; screen-recording videos are unsearchable and painful to follow; and cloud SOP SaaS tools charge per seat while uploading sensitive internal screens to third-party servers.
 
@@ -18,16 +18,16 @@ Explaining a multi-step software workflow usually forces a bad compromise: hand-
 ## See It in Action
 
 ### 1. Zoom Loupe, Visual Annotations & Destructive PII Redaction
-![Visual editor showing a resizable 2x Zoom Loupe magnifying dense UI, drawing a PII redaction box, and 1-click destructive pixel baking with separated left sidebar step cards and right Inspector cards](assets/demos/annotate-and-redact.gif)
-*Mark up screenshots with numbered click hotspots, highlights, arrows, callouts, and resizable **Zoom Loupes** (`1.25x-4x`) - then draw **Redact PII** boxes and bake them **destructively into image pixels** before exporting so sensitive emails, tokens, and customer data never leave your device.*
+![Visual editor showing a resizable 2x Zoom Loupe magnifying dense UI, drawing a PII redaction box, and 1-click destructive pixel baking with separated left sidebar step cards and right Inspector cards](https://raw.githubusercontent.com/Slate-and-Pulse/step-guide-studio/main/assets/demos/annotate-and-redact.gif)
+*Mark up screenshots with numbered click hotspots, highlights, arrows, callouts, and resizable **Zoom Loupes** (`1.25x-4x`) with preset and custom hex colors - then draw **Redact PII** boxes and bake them **destructively into image pixels** before exporting so sensitive emails, tokens, and customer data never leave your device.*
 
 ### 2. Interactive Click-Through Tour, Sticky Navigation & Runbook Checklists
-![Focused Interactive Tour viewer showing pulsing click hotspots that advance steps, redacted screenshots, interactive runbook checkboxes updating from 2/3 to 3/3 checked, and the sticky top Previous, Next Step, and Finish navigation bar](assets/demos/interactive-tour-and-checklists.gif)
+![Focused Interactive Tour viewer showing pulsing click hotspots that advance steps, redacted screenshots, interactive runbook checkboxes updating from 2/3 to 3/3 checked, and the sticky top Previous, Next Step, and Finish navigation bar](https://raw.githubusercontent.com/Slate-and-Pulse/step-guide-studio/main/assets/demos/interactive-tour-and-checklists.gif)
 *Share one self-contained offline `.html` file that works in any browser with zero network requests: readers step through via pulsing click hotspots or the sticky top **Previous / Next Step / Finish** bar, check off interactive runbook tasks (`X/Y checked`), zoom dense screenshots in a full-size **Lightbox**, or flip to **Scrollable Guide** for clean printing and PDF.*
 
 ### 3. Themes, Workflow Templates & Local Offline Export
-![Switching to Midnight Slate in the 2x2 palette menu with the theme-adaptive Pulse Step logo, loading the PR Feature Walkthrough template, and opening the local Export Offline Walkthrough dialog](assets/demos/themes-templates-and-export.gif)
-*Switch seamlessly between **Paper Light**, **Midnight Slate**, **Warm Editorial**, and **High Contrast** via the 2x2 palette menu (with a theme-adaptive logo and non-destructive Light/Dark reader toggle in Preview), start fast from built-in **Workflow Templates** or **Starter Demos**, and export 100% offline HTML, Markdown, or deterministic `.stepguide` JSON.*
+![Switching to Midnight Slate in the 2x2 palette menu with the theme-adaptive Pulse Step logo, loading the PR Feature Walkthrough template, and opening the local Export Offline Walkthrough dialog](https://raw.githubusercontent.com/Slate-and-Pulse/step-guide-studio/main/assets/demos/themes-templates-and-export.gif)
+*Switch seamlessly between **Paper Light**, **Midnight Slate**, **Warm Editorial**, and **High Contrast** via the 2x2 palette menu (with a theme-adaptive logo), start fast from the Welcome Screen, built-in **Workflow Templates**, or **Starter Demos**, and export 100% offline HTML, Markdown, deterministic `.stepguide` JSON, or Pro Word (`.docx`), PowerPoint (`.pptx`), Animated Video Reel (`.webm`), & AES-GCM encrypted HTML.*
 
 ---
 
@@ -52,7 +52,7 @@ Explaining a multi-step software workflow usually forces a bad compromise: hand-
 
 ### Using in VS Code, Cursor, Windsurf & Antigravity
 1. **Create a guide:** Run **`Step Guide Studio: New Step Guide`** from the Command Palette (`Ctrl+Shift+P`) and pick **Blank Step Guide** or one of the 4 workflow templates.
-2. **Open any `.stepguide` file:** Agent-authored guides open in calm **Reader-First Preview** mode (with 1 click to switch into **Edit**), clickable **`Open file:line`** buttons that jump straight to workspace code beside the walkthrough, and a non-destructive **Light / Dark View** reading toggle.
+2. **Open any `.stepguide` file:** Agent-authored guides open in calm **Reader-First Preview** mode (with 1 click to switch into **Edit**) and clickable **`Open file:line`** buttons that jump straight to workspace code beside the walkthrough.
 3. **Export offline:** Click the **Export** icon (or run **`Step Guide Studio: Export Interactive HTML`**) to save a self-contained `.html` walkthrough or clean Markdown.
 
 ### AI Agent Integration (VS Code LM Tools, MCP Server & CLI)
@@ -94,6 +94,7 @@ See [skills/step-guide-studio/SKILL.md](skills/step-guide-studio/SKILL.md) for t
 | Command | Description |
 | :--- | :--- |
 | `Step Guide Studio: New Step Guide` | Create a new `.stepguide` file from Blank or a Workflow Template |
+| `Step Guide Studio: Open Existing Step Guide` | Pick a `.stepguide` file from the current workspace or browse from disk |
 | `Step Guide Studio: Open Visual Editor` | Open the active `.stepguide` file in the Step Guide Studio editor |
 | `Step Guide Studio: Export Interactive HTML` | Export the active `.stepguide` file to a standalone offline `.html` walkthrough |
 

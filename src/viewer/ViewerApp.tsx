@@ -1,5 +1,6 @@
 import type { JSX } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { isSafeHref } from '../core/safeMarkdown.js';
 import type {
   GuideThemeId,
   StepFileRef,
@@ -9,7 +10,6 @@ import type {
 } from '../core/schema.js';
 import { GUIDE_THEMES, THEME_LIST, getThemeCssVars } from '../core/themes.js';
 import { attachDialogLightDismiss } from '../ui/dialogUtils.js';
-import { IconSunMoon } from '../ui/Icons.js';
 import { SafeMarkdownView, countChecklistStats } from '../ui/SafeMarkdownView.js';
 import { StepMediaStage } from './StepMediaStage.js';
 
@@ -124,6 +124,7 @@ export function ViewerApp({
   const [nudgeHotspot, setNudgeHotspot] = useState<boolean>(false);
   const [liveMessage, setLiveMessage] = useState<string>('');
   const [checkedOverrides, setCheckedOverrides] = useState<Record<string, boolean>>({});
+  const [visitHistory, setVisitHistory] = useState<number[]>([]);
   const [lightboxTarget, setLightboxTarget] = useState<{
     step: StepItem;
     stepNumber: number;
@@ -152,6 +153,7 @@ export function ViewerApp({
     setThemeId(guide.theme);
     setMode(initialMode ?? guide.defaultViewMode);
     setCheckedOverrides({});
+    setVisitHistory([]);
     setLightboxTarget(null);
   }, [guide.id, guide.theme, guide.defaultViewMode, initialMode]);
 
@@ -186,11 +188,35 @@ export function ViewerApp({
       return;
     }
     const safeIdx = Math.max(0, Math.min(totalSteps - 1, nextIndex));
+    if (safeIdx === 0) setVisitHistory([]);
     setCompleted(false);
     setStepIndex(safeIdx);
     const target = guide.steps[safeIdx];
     if (target) {
       setLiveMessage(`Step ${safeIdx + 1} of ${totalSteps}: ${target.title}`);
+    }
+  };
+
+  const goToChoiceTarget = (targetStepId: string) => {
+    const idx = guide.steps.findIndex(s => s.id === targetStepId);
+    if (idx < 0) return;
+    setVisitHistory(prev => [...prev, clampedIndex]);
+    goToStep(idx);
+  };
+
+  const goBackStep = () => {
+    if (completed) {
+      goToStep(totalSteps - 1);
+      return;
+    }
+    if (visitHistory.length > 0) {
+      const prevIdx = visitHistory[visitHistory.length - 1]!;
+      setVisitHistory(prev => prev.slice(0, -1));
+      goToStep(prevIdx);
+      return;
+    }
+    if (clampedIndex > 0) {
+      goToStep(clampedIndex - 1);
     }
   };
 
@@ -318,11 +344,6 @@ export function ViewerApp({
     window.setTimeout(() => window.print(), 80);
   };
 
-  const handleCycleReaderTheme = () => {
-    const isDark = (GUIDE_THEMES[themeId]?.colorScheme ?? 'light') === 'dark';
-    setThemeId(isDark ? 'paper-light' : 'midnight-slate');
-  };
-
   const activeTheme = GUIDE_THEMES[themeId] ?? GUIDE_THEMES['paper-light'];
   const themeVars = getThemeCssVars(themeId, guide.brand?.accentColor);
   const shellStyle: JSX.CSSProperties = standalone
@@ -350,6 +371,12 @@ export function ViewerApp({
   const safeBrandLogo =
     guide.brand?.logoSrc && SAFE_LOGO_SRC_RE.test(guide.brand.logoSrc.trim())
       ? guide.brand.logoSrc.trim()
+      : null;
+  const safeBrandCta =
+    guide.brand?.ctaLabel?.trim() &&
+    guide.brand?.ctaUrl?.trim() &&
+    isSafeHref(guide.brand.ctaUrl.trim())
+      ? { label: guide.brand.ctaLabel.trim(), url: guide.brand.ctaUrl.trim() }
       : null;
   const formattedUpdated = guide.updatedAt ? guide.updatedAt.slice(0, 10) : null;
 
@@ -449,18 +476,7 @@ export function ViewerApp({
                   ))}
                 </select>
               </label>
-            ) : (
-              <button
-                type="button"
-                class="sg-btn sg-btn-ghost sg-btn-xs sg-reader-theme-btn"
-                title="Toggle local reading theme (does not modify the saved file)"
-                aria-label="Toggle local reading theme"
-                onClick={handleCycleReaderTheme}
-              >
-                <IconSunMoon size={14} />
-                <span>{activeTheme.colorScheme === 'dark' ? 'Light View' : 'Dark View'}</span>
-              </button>
-            )}
+            ) : null}
 
             {canPrint ? (
               <button type="button" class="sg-btn sg-btn-ghost" onClick={handlePrint}>
@@ -476,8 +492,8 @@ export function ViewerApp({
               <button
                 type="button"
                 class="sg-btn sg-btn-ghost sg-tour-nav-btn"
-                disabled={!completed && clampedIndex === 0}
-                onClick={() => goToStep(completed ? totalSteps - 1 : clampedIndex - 1)}
+                disabled={!completed && clampedIndex === 0 && visitHistory.length === 0}
+                onClick={goBackStep}
               >
                 Previous
               </button>
@@ -575,9 +591,20 @@ export function ViewerApp({
                   </p>
                 ) : null}
                 <div class="sg-complete-actions">
+                  {safeBrandCta ? (
+                    <a
+                      href={safeBrandCta.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="sg-btn sg-btn-primary"
+                      style={{ textDecoration: 'none' }}
+                    >
+                      {safeBrandCta.label}
+                    </a>
+                  ) : null}
                   <button
                     type="button"
-                    class="sg-btn sg-btn-primary"
+                    class={safeBrandCta ? 'sg-btn sg-btn-ghost' : 'sg-btn sg-btn-primary'}
                     onClick={() => goToStep(0)}
                   >
                     Replay Tour
@@ -634,6 +661,31 @@ export function ViewerApp({
                 />
 
                 <StepMetaStrip step={currentStep} onOpenFileRef={onOpenFileRef} />
+
+                {currentStep.choices && currentStep.choices.length > 0 ? (
+                  <div class="sg-choice-group" role="group" aria-label="Choose next path">
+                    <span class="sg-choice-heading">Choose your path:</span>
+                    <div class="sg-choice-buttons">
+                      {currentStep.choices.map(ch => {
+                        const targetIdx = guide.steps.findIndex(s => s.id === ch.targetStepId);
+                        if (targetIdx < 0) return null;
+                        return (
+                          <button
+                            key={ch.id}
+                            type="button"
+                            class="sg-choice-btn"
+                            onClick={() => goToChoiceTarget(ch.targetStepId)}
+                          >
+                            <span class="sg-choice-label">{ch.label}</span>
+                            <span class="sg-choice-target" aria-hidden="true">
+                              Step {targetIdx + 1} →
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : null}
               </article>
             ) : null}
           </section>
@@ -686,6 +738,23 @@ export function ViewerApp({
                     onOpenLightbox={openLightbox}
                   />
                   <StepMetaStrip step={step} onOpenFileRef={onOpenFileRef} />
+                  {step.choices && step.choices.length > 0 ? (
+                    <div class="sg-choice-guide-strip">
+                      <strong>Next paths:</strong>{' '}
+                      {step.choices.map((ch, cIdx) => {
+                        const targetIdx = guide.steps.findIndex(s => s.id === ch.targetStepId);
+                        if (targetIdx < 0) return null;
+                        return (
+                          <span key={ch.id}>
+                            {cIdx > 0 ? ' · ' : ''}
+                            <a href={`#step-${ch.targetStepId}`} class="sg-md-link">
+                              {ch.label} (Step {targetIdx + 1})
+                            </a>
+                          </span>
+                        );
+                      })}
+                    </div>
+                  ) : null}
                 </li>
               ))}
             </ol>
@@ -695,22 +764,19 @@ export function ViewerApp({
 
       {!guide.brand?.hideAttribution ? (
         <footer class="sg-footer">
-          {guide.brand?.footerText ? (
-            <span>{guide.brand.footerText}</span>
-          ) : (
-            <span>
-              Created offline with{' '}
-              <a
-                href="https://stepguide.studio"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="sg-footer-link"
-              >
-                Step Guide Studio
-              </a>{' '}
-              - zero cloud uploads.
-            </span>
-          )}
+          {guide.brand?.footerText ? <span>{guide.brand.footerText} · </span> : null}
+          <span>
+            Created offline with{' '}
+            <a
+              href="https://stepguide.studio"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="sg-footer-link"
+            >
+              Step Guide Studio
+            </a>{' '}
+            - zero cloud uploads.
+          </span>
         </footer>
       ) : guide.brand.footerText ? (
         <footer class="sg-footer">

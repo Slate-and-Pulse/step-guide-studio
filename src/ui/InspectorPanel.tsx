@@ -8,6 +8,10 @@ import type {
   StepKind,
 } from '../core/schema.js';
 import {
+  ANNOTATION_COLOR_PRESETS,
+  isHexColor,
+} from '../core/themes.js';
+import {
   IconCode,
   IconDiagram,
   IconEdit,
@@ -19,6 +23,9 @@ import {
 
 export interface InspectorPanelProps {
   step: StepItem | null;
+  allSteps?: readonly StepItem[];
+  isPro?: boolean;
+  onRequestPro?: (featureLabel: string) => void;
   selectedAnnotationId: string | null;
   totalUnbakedRedactions?: number;
   onSelectAnnotation: (id: string | null) => void;
@@ -70,6 +77,9 @@ function describeAnnotation(ann: StepAnnotation): { tag: string; detail: string 
 
 export function InspectorPanel({
   step,
+  allSteps = [],
+  isPro = false,
+  onRequestPro,
   selectedAnnotationId,
   totalUnbakedRedactions = 0,
   onSelectAnnotation,
@@ -210,25 +220,102 @@ export function InspectorPanel({
               </label>
             ) : null}
 
-            {selectedAnn.type === 'highlight' || selectedAnn.type === 'arrow' ? (
-              <label class="sg-field">
+            {selectedAnn.type === 'highlight' ||
+            selectedAnn.type === 'arrow' ||
+            selectedAnn.type === 'hotspot' ||
+            selectedAnn.type === 'callout' ? (
+              <div class="sg-field">
                 <span class="sg-field-label">Color</span>
-                <select
-                  class="sg-select sg-input-full"
-                  value={selectedAnn.color ?? 'accent'}
-                  onChange={e => {
-                    const color = (e.currentTarget as HTMLSelectElement).value as AnnotationColor;
-                    updateAnnotation(a =>
-                      a.type === 'highlight' || a.type === 'arrow' ? { ...a, color } : a
-                    );
-                  }}
+                <div
+                  class="sg-inspector-swatch-row"
+                  role="group"
+                  aria-label="Annotation color"
                 >
-                  <option value="accent">Accent</option>
-                  <option value="amber">Amber</option>
-                  <option value="green">Green</option>
-                  <option value="red">Red</option>
-                </select>
-              </label>
+                  {ANNOTATION_COLOR_PRESETS.map(preset => {
+                    const isDefaultHighlightOrArrow =
+                      (selectedAnn.type === 'highlight' || selectedAnn.type === 'arrow') &&
+                      !selectedAnn.color &&
+                      preset === 'accent';
+                    const isActive = selectedAnn.color === preset || isDefaultHighlightOrArrow;
+                    const label = preset.charAt(0).toUpperCase() + preset.slice(1);
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        class={`sg-swatch-btn sg-swatch-${preset}`}
+                        aria-label={`Color ${label}`}
+                        aria-pressed={isActive}
+                        title={label}
+                        onClick={() => {
+                          updateAnnotation(a =>
+                            a.type === 'highlight' ||
+                            a.type === 'arrow' ||
+                            a.type === 'hotspot' ||
+                            a.type === 'callout'
+                              ? { ...a, color: preset }
+                              : a
+                          );
+                        }}
+                      />
+                    );
+                  })}
+                  <label
+                    class={
+                      selectedAnn.color && isHexColor(selectedAnn.color)
+                        ? 'sg-swatch-custom sg-swatch-custom-active'
+                        : 'sg-swatch-custom'
+                    }
+                    title="Pick custom color"
+                  >
+                    <input
+                      type="color"
+                      class="sg-swatch-color-input"
+                      aria-label="Custom annotation color"
+                      value={
+                        selectedAnn.color && isHexColor(selectedAnn.color)
+                          ? selectedAnn.color
+                          : '#ea580c'
+                      }
+                      onInput={e => {
+                        const hex = (e.currentTarget as HTMLInputElement).value.toLowerCase();
+                        if (!isHexColor(hex)) return;
+                        updateAnnotation(
+                          a =>
+                            a.type === 'highlight' ||
+                            a.type === 'arrow' ||
+                            a.type === 'hotspot' ||
+                            a.type === 'callout'
+                              ? { ...a, color: hex }
+                              : a,
+                          true
+                        );
+                      }}
+                    />
+                  </label>
+                  {selectedAnn.color && isHexColor(selectedAnn.color) ? (
+                    <span class="sg-swatch-hex-label">{selectedAnn.color}</span>
+                  ) : null}
+                  {(selectedAnn.type === 'hotspot' || selectedAnn.type === 'callout') &&
+                  selectedAnn.color ? (
+                    <button
+                      type="button"
+                      class="sg-btn sg-btn-ghost sg-btn-xs"
+                      onClick={() => {
+                        updateAnnotation(a => {
+                          if (a.type === 'hotspot' || a.type === 'callout') {
+                            const next = { ...a };
+                            delete next.color;
+                            return next;
+                          }
+                          return a;
+                        });
+                      }}
+                    >
+                      Reset
+                    </button>
+                  ) : null}
+                </div>
+              </div>
             ) : null}
 
             {selectedAnn.type === 'zoomLoupe' ? (
@@ -523,6 +610,105 @@ export function InspectorPanel({
                   </label>
                 </>
               ) : null}
+            </div>
+          </details>
+
+          <details class="sg-inspector-subdetails" open={Boolean(step.choices?.length)}>
+            <summary class="sg-inspector-subsummary">
+              <span>Branching Choices</span>
+              {step.choices && step.choices.length > 0 ? (
+                <span class="sg-meta-chip">{step.choices.length}</span>
+              ) : !isPro ? (
+                <span class="sg-pro-pill">PRO</span>
+              ) : null}
+            </summary>
+            <div class="sg-inspector-subbody">
+              <p class="sg-muted-hint" style={{ margin: 0 }}>
+                Add decision buttons in Tour Mode that jump readers directly to another step (e.g. macOS vs Windows).
+              </p>
+              {(step.choices ?? []).map((ch, idx) => (
+                <div key={ch.id} class="sg-choice-edit-row">
+                  <input
+                    type="text"
+                    class="sg-input"
+                    aria-label={`Choice ${idx + 1} label`}
+                    value={ch.label}
+                    placeholder="e.g. Using macOS"
+                    onInput={e => {
+                      const label = (e.currentTarget as HTMLInputElement).value;
+                      updateStepTyping(prev => ({
+                        ...prev,
+                        choices: (prev.choices ?? []).map(c =>
+                          c.id === ch.id ? { ...c, label } : c
+                        ),
+                      }));
+                    }}
+                  />
+                  <div class="sg-inline-row">
+                    <select
+                      class="sg-select sg-input-full"
+                      aria-label={`Choice ${idx + 1} target step`}
+                      value={ch.targetStepId}
+                      onChange={e => {
+                        const targetStepId = (e.currentTarget as HTMLSelectElement).value;
+                        onUpdateStep(prev => ({
+                          ...prev,
+                          choices: (prev.choices ?? []).map(c =>
+                            c.id === ch.id ? { ...c, targetStepId } : c
+                          ),
+                        }));
+                      }}
+                    >
+                      {allSteps.map((s, sIdx) => (
+                        <option key={s.id} value={s.id}>
+                          Step {sIdx + 1}: {s.title}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      class="sg-btn sg-btn-ghost sg-btn-xs"
+                      aria-label={`Remove choice ${ch.label || idx + 1}`}
+                      onClick={() => {
+                        onUpdateStep(prev => {
+                          const next = (prev.choices ?? []).filter(c => c.id !== ch.id);
+                          return { ...prev, choices: next.length > 0 ? next : undefined };
+                        });
+                      }}
+                    >
+                      ×
+                    </button>
+                  </div>
+                </div>
+              ))}
+              <button
+                type="button"
+                class="sg-btn sg-btn-secondary sg-btn-xs"
+                disabled={allSteps.length < 2}
+                onClick={() => {
+                  if (!isPro) {
+                    onRequestPro?.('Interactive Branching Choices');
+                    return;
+                  }
+                  const curIdx = allSteps.findIndex(s => s.id === step.id);
+                  const fallbackTarget =
+                    allSteps[(curIdx + 1) % allSteps.length]?.id ?? step.id;
+                  const nextNum = (step.choices?.length ?? 0) + 1;
+                  onUpdateStep(prev => ({
+                    ...prev,
+                    choices: [
+                      ...(prev.choices ?? []),
+                      {
+                        id: `ch-${Date.now().toString(36)}-${nextNum}`,
+                        label: `Option ${nextNum}`,
+                        targetStepId: fallbackTarget,
+                      },
+                    ],
+                  }));
+                }}
+              >
+                + Add Choice
+              </button>
             </div>
           </details>
         </div>

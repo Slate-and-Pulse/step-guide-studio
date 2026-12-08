@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import * as vscode from 'vscode';
+import type { SavedBrandKit } from '../core/brandKits.js';
 import {
   type StepFileRef,
   type StepGuideV1,
@@ -9,7 +10,12 @@ import {
   slugifyId,
 } from '../core/schema.js';
 import { validateStepGuide } from '../core/validate.js';
-import { exportGuideToInteractiveHtml } from '../export/htmlExporter.js';
+import { exportGuideToDocxBytes } from '../export/docxExporter.js';
+import { exportGuideToPptxBytes } from '../export/pptxExporter.js';
+import {
+  exportGuideToEncryptedHtml,
+  exportGuideToInteractiveHtml,
+} from '../export/htmlExporter.js';
 import { exportGuideToMarkdown } from '../export/markdownExporter.js';
 import {
   type ExtensionToWebviewMessage,
@@ -173,7 +179,8 @@ export class StepGuideEditorProvider implements vscode.CustomTextEditorProvider 
 
     const handleExportHtml = async (
       bakedGuide: StepGuideV1,
-      defaultMode: 'tour' | 'guide'
+      defaultMode: 'tour' | 'guide',
+      password?: string
     ): Promise<void> => {
       try {
         const [viewerJs, viewerCss] = await Promise.all([
@@ -181,19 +188,29 @@ export class StepGuideEditorProvider implements vscode.CustomTextEditorProvider 
           readExtensionDistText(this.context.extensionUri, 'viewer.css'),
         ]);
 
-        const html = exportGuideToInteractiveHtml(bakedGuide, {
-          viewerJs,
-          viewerCss,
-          defaultViewMode: defaultMode,
-        });
+        const html = password?.trim()
+          ? await exportGuideToEncryptedHtml(bakedGuide, {
+              viewerJs,
+              viewerCss,
+              defaultViewMode: defaultMode,
+              password: password.trim(),
+            })
+          : exportGuideToInteractiveHtml(bakedGuide, {
+              viewerJs,
+              viewerCss,
+              defaultViewMode: defaultMode,
+            });
 
         const dirPath = path.dirname(document.uri.fsPath);
-        const defaultName = `${slugifyId(bakedGuide.title, 'step-guide')}.html`;
+        const suffix = password?.trim() ? '-protected.html' : '.html';
+        const defaultName = `${slugifyId(bakedGuide.title, 'step-guide')}${suffix}`;
         const defaultUri = vscode.Uri.file(path.join(dirPath, defaultName));
 
         const saveUri = await vscode.window.showSaveDialog({
           defaultUri,
-          saveLabel: 'Export Interactive HTML',
+          saveLabel: password?.trim()
+            ? 'Export Password-Protected HTML'
+            : 'Export Interactive HTML',
           filters: { 'Interactive HTML': ['html'] },
         });
         if (!saveUri) return;
@@ -209,6 +226,58 @@ export class StepGuideEditorProvider implements vscode.CustomTextEditorProvider 
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         void vscode.window.showErrorMessage(`HTML export failed: ${msg}`);
+      }
+    };
+
+    const handleExportDocx = async (bakedGuide: StepGuideV1): Promise<void> => {
+      try {
+        const bytes = exportGuideToDocxBytes(bakedGuide, {
+          hideAttribution: Boolean(bakedGuide.brand?.hideAttribution),
+        });
+        const dirPath = path.dirname(document.uri.fsPath);
+        const defaultName = `${slugifyId(bakedGuide.title, 'step-guide')}.docx`;
+        const defaultUri = vscode.Uri.file(path.join(dirPath, defaultName));
+
+        const saveUri = await vscode.window.showSaveDialog({
+          defaultUri,
+          saveLabel: 'Export Word SOP (.docx)',
+          filters: { 'Word Document': ['docx'] },
+        });
+        if (!saveUri) return;
+
+        await vscode.workspace.fs.writeFile(saveUri, Buffer.from(bytes));
+        void vscode.window.showInformationMessage(
+          `Exported Word SOP to ${path.basename(saveUri.fsPath)}.`
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        void vscode.window.showErrorMessage(`DOCX export failed: ${msg}`);
+      }
+    };
+
+    const handleExportPptx = async (bakedGuide: StepGuideV1): Promise<void> => {
+      try {
+        const bytes = exportGuideToPptxBytes(bakedGuide, {
+          hideAttribution: Boolean(bakedGuide.brand?.hideAttribution),
+        });
+        const dirPath = path.dirname(document.uri.fsPath);
+        const defaultName = `${slugifyId(bakedGuide.title, 'step-guide')}.pptx`;
+        const defaultUri = vscode.Uri.file(path.join(dirPath, defaultName));
+
+        const saveUri = await vscode.window.showSaveDialog({
+          defaultUri,
+          saveLabel: 'Export PowerPoint Deck (.pptx)',
+          filters: { 'PowerPoint Presentation': ['pptx'] },
+        });
+        if (!saveUri) return;
+
+        await vscode.workspace.fs.writeFile(saveUri, Buffer.from(bytes));
+        void vscode.window.showInformationMessage(
+          `Exported PowerPoint Deck to ${path.basename(saveUri.fsPath)}.`
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        void vscode.window.showErrorMessage(`PPTX export failed: ${msg}`);
       }
     };
 
@@ -312,6 +381,10 @@ export class StepGuideEditorProvider implements vscode.CustomTextEditorProvider 
             guide: initial.guide,
             error: initial.error,
             openMode,
+            proLicenseKey:
+              this.context.globalState.get<string>('stepGuideStudio.proLicenseKey') ?? null,
+            brandKits:
+              this.context.globalState.get<SavedBrandKit[]>('stepGuideStudio.brandKits') ?? [],
           });
           break;
         }
@@ -355,12 +428,24 @@ export class StepGuideEditorProvider implements vscode.CustomTextEditorProvider 
           })(raw.fileRef);
           break;
         }
+        case 'openGuide': {
+          void vscode.commands.executeCommand('stepGuideStudio.openGuide');
+          break;
+        }
         case 'applyGuide': {
           applyGuideToDocument(raw.guide);
           break;
         }
         case 'exportHtml': {
-          void handleExportHtml(raw.bakedGuide, raw.defaultMode);
+          void handleExportHtml(raw.bakedGuide, raw.defaultMode, raw.password);
+          break;
+        }
+        case 'exportDocx': {
+          void handleExportDocx(raw.bakedGuide);
+          break;
+        }
+        case 'exportPptx': {
+          void handleExportPptx(raw.bakedGuide);
           break;
         }
         case 'exportMarkdown': {
@@ -385,6 +470,17 @@ export class StepGuideEditorProvider implements vscode.CustomTextEditorProvider 
           } else {
             void vscode.window.showInformationMessage(raw.message);
           }
+          break;
+        }
+        case 'saveProLicense': {
+          void this.context.globalState.update(
+            'stepGuideStudio.proLicenseKey',
+            raw.key ?? undefined
+          );
+          break;
+        }
+        case 'saveBrandKits': {
+          void this.context.globalState.update('stepGuideStudio.brandKits', raw.kits);
           break;
         }
       }

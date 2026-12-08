@@ -1,3 +1,4 @@
+import type { SavedBrandKit } from '../core/brandKits.js';
 import type { StepFileRef, StepGuideV1, ViewMode } from '../core/schema.js';
 
 export type NotificationLevel = 'info' | 'warning' | 'error';
@@ -5,11 +6,16 @@ export type NotificationLevel = 'info' | 'warning' | 'error';
 export type WebviewToExtensionMessage =
   | { type: 'ready' }
   | { type: 'applyGuide'; guide: StepGuideV1 }
-  | { type: 'exportHtml'; bakedGuide: StepGuideV1; defaultMode: ViewMode }
+  | { type: 'exportHtml'; bakedGuide: StepGuideV1; defaultMode: ViewMode; password?: string }
+  | { type: 'exportDocx'; bakedGuide: StepGuideV1 }
+  | { type: 'exportPptx'; bakedGuide: StepGuideV1 }
   | { type: 'exportMarkdown'; bakedGuide: StepGuideV1; inlineImages: boolean }
   | { type: 'copyText'; requestId: string; text: string }
   | { type: 'openFileRef'; fileRef: StepFileRef }
-  | { type: 'notify'; message: string; level?: NotificationLevel };
+  | { type: 'openGuide' }
+  | { type: 'notify'; message: string; level?: NotificationLevel }
+  | { type: 'saveProLicense'; key: string | null }
+  | { type: 'saveBrandKits'; kits: SavedBrandKit[] };
 
 export type ExtensionToWebviewMessage =
   | {
@@ -17,6 +23,8 @@ export type ExtensionToWebviewMessage =
       guide: StepGuideV1;
       error?: string | null;
       openMode?: 'edit' | 'preview';
+      proLicenseKey?: string | null;
+      brandKits?: SavedBrandKit[];
     }
   | { type: 'externalUpdate'; guide: StepGuideV1 }
   | { type: 'copyResult'; requestId: string; ok: boolean };
@@ -37,8 +45,12 @@ export function isWebviewToExtensionMessage(
       return (
         typeof msg.bakedGuide === 'object' &&
         msg.bakedGuide !== null &&
-        (msg.defaultMode === 'tour' || msg.defaultMode === 'guide')
+        (msg.defaultMode === 'tour' || msg.defaultMode === 'guide') &&
+        (msg.password === undefined || typeof msg.password === 'string')
       );
+    case 'exportDocx':
+    case 'exportPptx':
+      return typeof msg.bakedGuide === 'object' && msg.bakedGuide !== null;
     case 'exportMarkdown':
       return (
         typeof msg.bakedGuide === 'object' &&
@@ -53,8 +65,14 @@ export function isWebviewToExtensionMessage(
         msg.fileRef !== null &&
         typeof (msg.fileRef as Record<string, unknown>).path === 'string'
       );
+    case 'openGuide':
+      return true;
     case 'notify':
       return typeof msg.message === 'string';
+    case 'saveProLicense':
+      return msg.key === null || typeof msg.key === 'string';
+    case 'saveBrandKits':
+      return Array.isArray(msg.kits);
     default:
       return false;
   }

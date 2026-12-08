@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -76,6 +77,10 @@ describe('Playwright E2E - Web Editor & Exported Standalone HTML Viewer', () => 
     page.on('pageerror', err => pageErrors.push(err.message));
 
     await page.goto(baseUrl, { waitUntil: 'networkidle' });
+
+    // First visit shows the Welcome / Starting Screen instead of silently dropping into a demo
+    await page.waitForSelector('[data-testid="welcome-screen"]');
+    await page.getByRole('button', { name: /Explore Interactive Demo/i }).click();
 
     // Starter demo loads with 3 steps
     await page.waitForSelector('.sg-step-item');
@@ -222,6 +227,8 @@ describe('Playwright E2E - Web Editor & Exported Standalone HTML Viewer', () => 
     page.on('pageerror', err => pageErrors.push(err.message));
 
     await page.goto(baseUrl, { waitUntil: 'networkidle' });
+    await page.waitForSelector('[data-testid="welcome-screen"]');
+    await page.getByRole('button', { name: /Explore Interactive Demo/i }).click();
     await page.waitForSelector('.sg-step-item');
 
     // 1. Clicking the inline Pulse Step SVG logo opens the About dialog; title edit icon opens This Guide Settings
@@ -302,6 +309,105 @@ describe('Playwright E2E - Web Editor & Exported Standalone HTML Viewer', () => 
     const initialChecked = await firstCheckbox.isChecked();
     await firstCheckbox.click();
     assert.equal(await firstCheckbox.isChecked(), !initialChecked);
+
+    assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join('; ')}`);
+    await context.close();
+  });
+
+  it('verifies v0.3.1 Welcome screen, unified title bar, custom Arrow colors, Pro dialog, and offline AES-GCM HTML unlock', async () => {
+    const context = await browser.newContext({ viewport: { width: 1360, height: 860 } });
+    const page = await context.newPage();
+    const pageErrors = [];
+    page.on('pageerror', err => pageErrors.push(err.message));
+
+    await page.goto(baseUrl, { waitUntil: 'networkidle' });
+    await page.waitForSelector('[data-testid="welcome-screen"]');
+
+    // 1. Welcome screen Get Pro opens the Pro dialog cleanly
+    await page.getByRole('button', { name: /Get Pro/i }).click();
+    assert.ok(await page.locator('#sg-pro-title').isVisible());
+    await page.keyboard.press('Escape');
+
+    // 2. Open demo and verify title bar wraps both title input and circular Settings button
+    await page.getByRole('button', { name: /Explore Interactive Demo/i }).click();
+    await page.waitForSelector('.sg-title-bar .sg-guide-title-input');
+    assert.equal(await page.locator('.sg-title-bar .sg-title-edit-btn').count(), 1);
+
+    // 3. Draw an Arrow, change its color to green preset and custom hex #ec4899
+    await page.getByRole('button', { name: 'Arrow', exact: true }).click();
+    const stageBox = await page.locator('.sg-media-stage').boundingBox();
+    assert.ok(stageBox);
+    await page.mouse.move(stageBox.x + stageBox.width * 0.25, stageBox.y + stageBox.height * 0.25);
+    await page.mouse.down();
+    await page.mouse.move(stageBox.x + stageBox.width * 0.55, stageBox.y + stageBox.height * 0.55, { steps: 5 });
+    await page.mouse.up();
+
+    // Inspector shows Selected: Arrow with visual color swatches + custom picker
+    await page.locator('.sg-inspector-swatch-row .sg-swatch-green').click();
+    assert.ok(
+      (await page.locator('line[marker-end*="sg-ed-arrow-green"]').count()) >= 1,
+      'Arrow should update to green preset marker'
+    );
+    const customPicker = page.locator('.sg-inspector-swatch-row input[type="color"]');
+    await customPicker.fill('#ec4899');
+    await customPicker.dispatchEvent('input');
+    assert.ok(
+      (await page.locator('line[marker-end*="sg-ed-arrow-hex-ec4899"]').count()) >= 1,
+      'Arrow should update to custom hex #ec4899 marker'
+    );
+
+    // 4. Generate an AES-GCM password-protected HTML via CLI and decrypt it 100% offline in Chromium
+    const cliPath = path.resolve('dist/cli.js');
+    const guidePath = path.join(tmpDir, 'secret-guide.stepguide');
+    const encHtmlPath = path.join(tmpDir, 'secret-guide-protected.html');
+    execFileSync(process.execPath, [cliPath, 'create', guidePath, '--title', 'Secret Runbook']);
+    execFileSync(process.execPath, [
+      cliPath,
+      'add-step',
+      guidePath,
+      '--title',
+      'Encrypted Step One',
+      '--note',
+      'Decrypted locally with zero network calls.',
+    ]);
+    execFileSync(process.execPath, [
+      cliPath,
+      'export-html',
+      guidePath,
+      '-o',
+      encHtmlPath,
+      '--password',
+      'stepguide-secret-2026',
+    ]);
+
+    const encPage = await context.newPage();
+    const externalRequests = [];
+    encPage.on('pageerror', err => pageErrors.push(err.message));
+    await encPage.route('**/*', route => {
+      const url = route.request().url();
+      if (!url.startsWith('file://') && !url.startsWith('data:')) {
+        externalRequests.push(url);
+        return route.abort();
+      }
+      return route.continue();
+    });
+
+    await encPage.goto(`file://${encHtmlPath}`, { waitUntil: 'load' });
+    await encPage.waitForSelector('#sg-unlock-form');
+
+    // Wrong password rejected
+    await encPage.fill('#sg-unlock-pw', 'wrong-pass');
+    await encPage.click('#sg-unlock-btn');
+    await encPage.waitForFunction(() =>
+      (document.getElementById('sg-unlock-err')?.textContent || '').includes('Incorrect password')
+    );
+
+    // Correct password decrypts and boots Interactive Tour Mode locally
+    await encPage.fill('#sg-unlock-pw', 'stepguide-secret-2026');
+    await encPage.click('#sg-unlock-btn');
+    await encPage.waitForSelector('.sg-tour-card');
+    assert.ok((await encPage.locator('.sg-step-title').textContent()).includes('Encrypted Step One'));
+    assert.deepEqual(externalRequests, [], 'Encrypted offline HTML must make 0 outbound requests');
 
     assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join('; ')}`);
     await context.close();

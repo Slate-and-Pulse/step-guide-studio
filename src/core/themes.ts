@@ -1,4 +1,8 @@
-import type { GuideThemeId } from './schema.js';
+import type {
+  AnnotationColor,
+  AnnotationColorPreset,
+  GuideThemeId,
+} from './schema.js';
 
 export interface GuideThemeTokens {
   id: GuideThemeId;
@@ -129,6 +133,65 @@ export function getThemeCssVars(
     vars['--sg-accent-contrast'] = relativeLuminance(trimmed) > 0.35 ? '#0b1220' : '#ffffff';
   }
   return vars;
+}
+
+export const ANNOTATION_COLOR_PRESETS: readonly AnnotationColorPreset[] = [
+  'accent',
+  'amber',
+  'green',
+  'red',
+];
+
+const ANNOTATION_PRESET_SET = new Set<string>(ANNOTATION_COLOR_PRESETS);
+
+export function isHexColor(value: string): value is `#${string}` {
+  return SAFE_HEX_COLOR_RE.test(value.trim());
+}
+
+export function normalizeAnnotationColor(value: unknown): AnnotationColor | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (ANNOTATION_PRESET_SET.has(trimmed)) {
+    return trimmed as AnnotationColorPreset;
+  }
+  if (SAFE_HEX_COLOR_RE.test(trimmed)) {
+    return trimmed.toLowerCase() as `#${string}`;
+  }
+  return undefined;
+}
+
+export function resolveAnnotationColor(
+  color?: AnnotationColor,
+  fallback = 'var(--sg-accent)'
+): string {
+  switch (color) {
+    case 'amber':
+      return 'var(--sg-amber)';
+    case 'green':
+      return 'var(--sg-green)';
+    case 'red':
+      return 'var(--sg-red)';
+    case 'accent':
+      return 'var(--sg-accent)';
+    default:
+      if (color && SAFE_HEX_COLOR_RE.test(color)) {
+        return color;
+      }
+      return fallback;
+  }
+}
+
+export function annotationMarkerId(color?: AnnotationColor): string {
+  if (!color || color === 'accent') return 'accent';
+  if (color === 'amber' || color === 'green' || color === 'red') return color;
+  if (SAFE_HEX_COLOR_RE.test(color)) {
+    return `hex-${color.slice(1).toLowerCase()}`;
+  }
+  return 'accent';
+}
+
+export function getContrastTextColor(hex: string): '#ffffff' | '#0b1220' {
+  return relativeLuminance(hex) > 0.35 ? '#0b1220' : '#ffffff';
 }
 
 export function serializeThemeCssBlock(

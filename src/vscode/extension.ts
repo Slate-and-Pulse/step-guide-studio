@@ -112,15 +112,68 @@ export function activate(context: vscode.ExtensionContext): void {
     })
   );
 
+  async function pickAndOpenExistingGuide(): Promise<void> {
+    try {
+      const hasWorkspace = Boolean(vscode.workspace.workspaceFolders?.length);
+      const found = hasWorkspace
+        ? await vscode.workspace.findFiles('**/*.stepguide', '**/node_modules/**', 50)
+        : [];
+
+      let targetUri: vscode.Uri | undefined;
+      if (found.length > 0) {
+        const items: Array<{ label: string; description?: string; uri?: vscode.Uri }> = found
+          .sort((a, b) => a.fsPath.localeCompare(b.fsPath))
+          .map(uri => ({
+            label: path.basename(uri.fsPath),
+            description: vscode.workspace.asRelativePath(uri, false),
+            uri,
+          }));
+        items.push({
+          label: '$(folder-opened) Browse from disk...',
+          description: 'Select any .stepguide file on your computer',
+        });
+
+        const picked = await vscode.window.showQuickPick(items, {
+          placeHolder: 'Select a .stepguide file from this workspace or browse disk',
+        });
+        if (!picked) return;
+        targetUri = picked.uri;
+      }
+
+      if (!targetUri) {
+        const chosen = await vscode.window.showOpenDialog({
+          canSelectMany: false,
+          openLabel: 'Open Step Guide',
+          filters: { 'Step Guide': ['stepguide'] },
+        });
+        targetUri = chosen?.[0];
+      }
+      if (!targetUri) return;
+
+      await vscode.commands.executeCommand(
+        'vscode.openWith',
+        targetUri,
+        STEP_GUIDE_VIEW_TYPE
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      void vscode.window.showErrorMessage(`Could not open guide: ${msg}`);
+    }
+  }
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('stepGuideStudio.openGuide', async () => {
+      await pickAndOpenExistingGuide();
+    })
+  );
+
   context.subscriptions.push(
     vscode.commands.registerCommand(
       'stepGuideStudio.openPreview',
       async (argUri?: unknown) => {
         const uri = resolveActiveStepGuideUri(provider, argUri);
         if (!uri) {
-          void vscode.window.showWarningMessage(
-            'Open or select a .stepguide file first.'
-          );
+          await pickAndOpenExistingGuide();
           return;
         }
         await vscode.commands.executeCommand(

@@ -5,6 +5,7 @@ import {
   type MdInlineNode,
   parseSafeMarkdown,
 } from '../core/safeMarkdown.js';
+import { HighlightedCode } from './HighlightedCode.js';
 
 export type CopyCodeHandler = (code: string) => void | boolean | Promise<boolean | void>;
 
@@ -67,7 +68,7 @@ function CodeBlockView({
         ) : null}
       </div>
       <pre class="sg-code-pre">
-        <code>{code}</code>
+        <HighlightedCode code={code} language={language} />
       </pre>
     </div>
   );

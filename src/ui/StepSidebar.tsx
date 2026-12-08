@@ -194,6 +194,11 @@ export function StepSidebar({
                       ● {hotspotCount}
                     </span>
                   ) : null}
+                  {step.choices && step.choices.length > 0 ? (
+                    <span class="sg-mini-pill" title="Branching decision paths">
+                      ↳ {step.choices.length}
+                    </span>
+                  ) : null}
                   {redactionCount > 0 ? (
                     <span class="sg-mini-pill sg-mini-pill-warn" title="Unbaked PII redactions">
                       Unbaked {redactionCount}

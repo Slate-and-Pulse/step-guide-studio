@@ -1,4 +1,4 @@
-const CACHE_NAME = 'stepguide-pwa-v0.1.0';
+const CACHE_NAME = 'stepguide-pwa-v0.3.1';
 const CORE_ASSETS = [
   './',
   './index.html',

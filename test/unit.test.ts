@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -29,15 +30,28 @@ import {
   parseSafeMarkdown,
   stripMarkdownToPlainText,
 } from '../src/core/safeMarkdown.js';
-import { getThemeCssVars, serializeThemeCssBlock } from '../src/core/themes.js';
+import {
+  annotationMarkerId,
+  getThemeCssVars,
+  normalizeAnnotationColor,
+  resolveAnnotationColor,
+  serializeThemeCssBlock,
+} from '../src/core/themes.js';
 import {
   applyRedactionsToRgba,
   permilleRectToPixels,
   stripRedactionAnnotations,
 } from '../src/media/redactPixels.js';
+import { verifyProLicenseKey } from '../src/core/license.js';
+import { tokenizeCode } from '../src/core/syntaxHighlight.js';
+import { exportGuideToDocxBytes } from '../src/export/docxExporter.js';
+import { exportGuideToPptxBytes } from '../src/export/pptxExporter.js';
 import {
+  type EncryptedGuideEnvelope,
   UnbakedRedactionError,
+  decryptGuidePayload,
   escapeJsonForScriptTag,
+  exportGuideToEncryptedHtml,
   exportGuideToInteractiveHtml,
 } from '../src/export/htmlExporter.js';
 import { exportGuideToMarkdown } from '../src/export/markdownExporter.js';
@@ -529,10 +543,10 @@ describe('Starter demos, HTML exporter, and Markdown exporter', () => {
 
     const viewerJs = fs.readFileSync(viewerJsPath, 'utf8');
     const viewerCss = fs.readFileSync(viewerCssPath, 'utf8');
-    // Keep standalone viewer bundle lean (< 60 KB uncompressed)
+    // Keep standalone viewer bundle lean (< 70 KB uncompressed)
     assert.ok(
-      viewerJs.length < 60_000,
-      `Expected compact viewer.js < 60KB, got ${viewerJs.length} bytes`
+      viewerJs.length < 70_000,
+      `Expected compact viewer.js < 70KB, got ${viewerJs.length} bytes`
     );
 
     const bakedGuide: StepGuideV1 = structuredClone(STARTER_DEMOS[1]!);
@@ -1382,5 +1396,239 @@ describe('Phase 4: Safe Markdown tables/hr/del and workflow templates', () => {
       );
       assert.ok(guide.steps.length >= 3, `Template "${tpl.id}" should include starter steps`);
     }
+  });
+
+  it('validates and resolves preset and custom hex annotation colors across arrow, highlight, hotspot, and callout', () => {
+    assert.equal(normalizeAnnotationColor('amber'), 'amber');
+    assert.equal(normalizeAnnotationColor('#EC4899'), '#ec4899');
+    assert.equal(normalizeAnnotationColor('javascript:alert(1)'), undefined);
+    assert.equal(resolveAnnotationColor('green'), 'var(--sg-green)');
+    assert.equal(resolveAnnotationColor('#ec4899'), '#ec4899');
+    assert.equal(annotationMarkerId('#EC4899'), 'hex-ec4899');
+    assert.equal(annotationMarkerId('red'), 'red');
+
+    const guide = createEmptyGuide({ title: 'Colored Annotations' });
+    guide.steps.push({
+      id: 'step-01',
+      kind: 'note',
+      title: 'Step 1',
+      annotations: [
+        { id: 'ar-01', type: 'arrow', x1: 1000, y1: 1000, x2: 4000, y2: 4000, color: '#EC4899' },
+        { id: 'hl-01', type: 'highlight', x: 500, y: 500, w: 2000, h: 1500, color: '#14b8a6' },
+        { id: 'hs-01', type: 'hotspot', x: 5000, y: 5000, advanceOnClick: true, color: 'green' },
+        { id: 'co-01', type: 'callout', x: 3000, y: 3000, text: 'Note', color: '#8b5cf6' },
+      ],
+    });
+
+    const res = validateStepGuide(guide, { fix: true });
+    assert.equal(res.valid, true);
+    const anns = res.guide?.steps[0]?.annotations ?? [];
+    const ar = anns.find(a => a.id === 'ar-01');
+    const hl = anns.find(a => a.id === 'hl-01');
+    const hs = anns.find(a => a.id === 'hs-01');
+    const co = anns.find(a => a.id === 'co-01');
+    assert.equal(ar?.type === 'arrow' ? ar.color : null, '#ec4899');
+    assert.equal(hl?.type === 'highlight' ? hl.color : null, '#14b8a6');
+    assert.equal(hs?.type === 'hotspot' ? hs.color : null, 'green');
+    assert.equal(co?.type === 'callout' ? co.color : null, '#8b5cf6');
+  });
+});
+
+describe('Pro Foundation: Offline Ed25519 licensing, AES-GCM encrypted HTML, and DOCX SOP export', () => {
+  it('verifies valid Ed25519-signed SGS1 license keys offline and rejects tampered keys', async () => {
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+    const pubSpkiB64 = Buffer.from(publicKey.export({ type: 'spki', format: 'der' })).toString(
+      'base64'
+    );
+    const toB64Url = (buf: Buffer | string) =>
+      Buffer.from(buf)
+        .toString('base64')
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_')
+        .replace(/=+$/g, '');
+
+    const payload = {
+      v: 1,
+      id: 'lic_test01',
+      tier: 'pro',
+      seats: 1,
+      holder: 'Test Buyer',
+      issuedAt: '2026-12-08',
+      updatesUntil: '2027-12-08',
+    };
+    const payloadB64Url = toB64Url(JSON.stringify(payload));
+    const sig = crypto.sign(null, Buffer.from(`SGS1.${payloadB64Url}`, 'utf8'), privateKey);
+    const validKey = `SGS1.${payloadB64Url}.${toB64Url(sig)}`;
+
+    const ok = await verifyProLicenseKey(validKey, pubSpkiB64);
+    assert.equal(ok.valid, true);
+    assert.equal(ok.payload?.id, 'lic_test01');
+    assert.equal(ok.payload?.tier, 'pro');
+
+    // Tamper with payload (change tier to site)
+    const tamperedB64 = toB64Url(JSON.stringify({ ...payload, tier: 'site', seats: 999 }));
+    const tampered = await verifyProLicenseKey(`SGS1.${tamperedB64}.${toB64Url(sig)}`, pubSpkiB64);
+    assert.equal(tampered.valid, false);
+  });
+
+  it('encrypts single-file HTML with PBKDF2 + AES-GCM-256 and decrypts only with the right password', async () => {
+    const guide = createEmptyGuide({ title: 'Top Secret Internal Runbook' });
+    guide.steps.push({
+      id: 'step-01',
+      kind: 'note',
+      title: 'Rotate Production Keys',
+      bodyMarkdown: 'Secret internal token: `SUPER-SECRET-RUNBOOK-999`',
+      annotations: [],
+    });
+
+    const html = await exportGuideToEncryptedHtml(guide, {
+      viewerJs: '/* viewer */',
+      viewerCss: '/* css */',
+      password: 'correct-horse-battery',
+      iterations: 10000, // fast iteration count for deterministic unit test
+    });
+
+    assert.ok(html.includes('id="stepguide-encrypted"'));
+    assert.ok(!html.includes('Top Secret Internal Runbook'), 'Title must not leak in encrypted HTML');
+    assert.ok(!html.includes('SUPER-SECRET-RUNBOOK-999'), 'Plaintext step body must not leak');
+
+    const match = /<script type="application\/json" id="stepguide-encrypted">([\s\S]*?)<\/script>/.exec(
+      html
+    );
+    assert.ok(match && match[1]);
+    const envelope = JSON.parse(match[1]) as EncryptedGuideEnvelope;
+    const decrypted = await decryptGuidePayload(envelope, 'correct-horse-battery');
+    assert.ok(decrypted.includes('SUPER-SECRET-RUNBOOK-999'));
+
+    await assert.rejects(() => decryptGuidePayload(envelope, 'wrong-password'));
+  });
+
+  it('exports a valid OOXML .docx archive with embedded baked PNG image and rejects unbaked redactions', () => {
+    // 1x1 valid PNG pixel
+    const tinyPngDataUrl =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+    const guide = createEmptyGuide({
+      title: 'VPN Setup SOP',
+      subtitle: 'Corporate IT onboarding',
+      author: 'IT Ops',
+    });
+    guide.steps.push({
+      id: 'step-01',
+      kind: 'image',
+      title: 'Open VPN Client',
+      bodyMarkdown: '- [ ] Install client\n- [x] Verify connection',
+      callout: { tone: 'tip', text: 'Use SSO login.' },
+      media: {
+        src: tinyPngDataUrl,
+        mimeType: 'image/png',
+        width: 800,
+        height: 450,
+        alt: 'VPN window',
+        redactionsBaked: true,
+      },
+      annotations: [{ id: 'hs-01', type: 'hotspot', x: 5000, y: 5000, label: 'Connect', advanceOnClick: true }],
+    });
+
+    const bytes = exportGuideToDocxBytes(guide, { hideAttribution: true });
+    // Valid PKZIP local header signature PK\x03\x04
+    assert.equal(bytes[0], 0x50);
+    assert.equal(bytes[1], 0x4b);
+    assert.equal(bytes[2], 0x03);
+    assert.equal(bytes[3], 0x04);
+
+    const ascii = Buffer.from(bytes).toString('latin1');
+    assert.ok(ascii.includes('[Content_Types].xml'));
+    assert.ok(ascii.includes('word/document.xml'));
+    assert.ok(ascii.includes('word/media/step-01.png'));
+    assert.ok(ascii.includes('VPN Setup SOP'));
+    assert.ok(!ascii.includes('Created offline with Step Guide Studio'));
+
+    // Unbaked redactions must throw
+    const unbaked = structuredClone(guide);
+    unbaked.steps[0]!.media!.redactionsBaked = false;
+    unbaked.steps[0]!.annotations.push({
+      id: 'red-01',
+      type: 'redaction',
+      x: 100,
+      y: 100,
+      w: 500,
+      h: 500,
+      mode: 'pixelate',
+    });
+    assert.throws(() => exportGuideToDocxBytes(unbaked), UnbakedRedactionError);
+  });
+
+  it('highlights bash and diff syntax tokens safely without innerHTML', () => {
+    const bashTokens = tokenizeCode('# Install\nnpm run build --verbose "$HOME"', 'bash');
+    assert.ok(bashTokens.some(t => t.kind === 'comment' && t.text.includes('# Install')));
+    assert.ok(bashTokens.some(t => t.kind === 'keyword' && t.text === 'npm'));
+    assert.ok(bashTokens.some(t => t.kind === 'flag' && t.text === '--verbose'));
+    assert.ok(bashTokens.some(t => t.kind === 'string' && t.text.includes('$HOME')));
+
+    const diffTokens = tokenizeCode('--- a/app.ts\n+++ b/app.ts\n@@ -1,2 +1,2 @@\n-oldLine()\n+newLine()', 'diff');
+    assert.ok(diffTokens.some(t => t.kind === 'diff-meta' && t.text.startsWith('---')));
+    assert.ok(diffTokens.some(t => t.kind === 'diff-hunk' && t.text.startsWith('@@')));
+    assert.ok(diffTokens.some(t => t.kind === 'diff-del' && t.text.startsWith('-oldLine')));
+    assert.ok(diffTokens.some(t => t.kind === 'diff-add' && t.text.startsWith('+newLine')));
+  });
+
+  it('validates branching choices and exports a valid 16:9 OOXML .pptx slide deck with embedded PNG', () => {
+    const tinyPngDataUrl =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+    const guide = createEmptyGuide({ title: 'OS Setup Deck', subtitle: 'Branching walkthrough' });
+    guide.steps.push(
+      {
+        id: 'step-01',
+        kind: 'note',
+        title: 'Choose Operating System',
+        bodyMarkdown: 'Select your OS to jump to the right instructions.',
+        annotations: [],
+        choices: [
+          { id: 'ch-mac', label: 'macOS', targetStepId: 'step-02' },
+          { id: 'ch-win', label: 'Windows', targetStepId: 'step-03' },
+        ],
+      },
+      {
+        id: 'step-02',
+        kind: 'image',
+        title: 'macOS Setup',
+        media: {
+          src: tinyPngDataUrl,
+          mimeType: 'image/png',
+          width: 800,
+          height: 450,
+          alt: 'macOS screen',
+          redactionsBaked: true,
+        },
+        annotations: [],
+      },
+      {
+        id: 'step-03',
+        kind: 'code',
+        title: 'Windows PowerShell Setup',
+        codeBlock: { language: 'bash', code: 'winget install example' },
+        annotations: [],
+      }
+    );
+
+    const validated = validateStepGuide(guide, { fix: true });
+    assert.equal(validated.valid, true);
+    assert.equal(validated.guide?.steps[0]?.choices?.length, 2);
+
+    const pptxBytes = exportGuideToPptxBytes(validated.guide!, { hideAttribution: true });
+    assert.equal(pptxBytes[0], 0x50);
+    assert.equal(pptxBytes[1], 0x4b);
+    assert.equal(pptxBytes[2], 0x03);
+    assert.equal(pptxBytes[3], 0x04);
+
+    const ascii = Buffer.from(pptxBytes).toString('latin1');
+    assert.ok(ascii.includes('ppt/presentation.xml'));
+    assert.ok(ascii.includes('ppt/slides/slide1.xml'));
+    assert.ok(ascii.includes('ppt/slides/slide4.xml'));
+    assert.ok(ascii.includes('ppt/media/slide-03.png'));
+    assert.ok(ascii.includes('macOS -&gt; Step 2'));
+    assert.ok(!ascii.includes('Created offline with Step Guide Studio'));
   });
 });

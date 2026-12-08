@@ -1,3 +1,4 @@
+import type { SavedBrandKit } from '../core/brandKits.js';
 import type { StepFileRef, StepGuideV1, ViewMode } from '../core/schema.js';
 
 export interface StudioHostCapabilities {
@@ -14,11 +15,22 @@ export interface StudioHostAdapter {
   capabilities: StudioHostCapabilities;
   saveGuide?: (guide: StepGuideV1) => Promise<void> | void;
   onExternalGuideUpdate?: (listener: (guide: StepGuideV1) => void) => () => void;
-  exportHtml?: (bakedGuide: StepGuideV1, defaultMode: ViewMode) => Promise<void>;
+  exportHtml?: (
+    bakedGuide: StepGuideV1,
+    defaultMode: ViewMode,
+    password?: string
+  ) => Promise<void>;
+  exportDocx?: (bakedGuide: StepGuideV1) => Promise<void>;
+  exportPptx?: (bakedGuide: StepGuideV1) => Promise<void>;
   exportMarkdown?: (bakedGuide: StepGuideV1, inlineImages: boolean) => Promise<void>;
   copyText?: (text: string) => Promise<boolean>;
   openFileRef?: (fileRef: StepFileRef) => Promise<void> | void;
+  openGuide?: () => Promise<void> | void;
   notify?: (message: string, level?: 'info' | 'warning' | 'error') => void;
+  initialProLicenseKey?: string | null;
+  initialBrandKits?: SavedBrandKit[];
+  saveProLicenseKey?: (key: string | null) => void;
+  saveBrandKits?: (kits: SavedBrandKit[]) => void;
 }
 
 export const DEFAULT_WEB_CAPABILITIES: StudioHostCapabilities = {

@@ -1,5 +1,18 @@
 import type { JSX } from 'preact';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import {
+  type SavedBrandKit,
+  deleteBrandKit,
+  loadSavedBrandKits,
+  saveBrandKit,
+} from '../core/brandKits.js';
+import {
+  type ProLicensePayload,
+  clearStoredLicenseKey,
+  loadStoredLicenseKey,
+  saveStoredLicenseKey,
+  verifyProLicenseKey,
+} from '../core/license.js';
 import { STARTER_DEMOS } from '../core/demos.js';
 import { type GuideTemplate, WORKFLOW_TEMPLATES } from '../core/templates.js';
 import {
@@ -20,13 +33,23 @@ import {
   serializeStepGuide,
   slugifyId,
 } from '../core/schema.js';
-import { GUIDE_THEMES, THEME_LIST, getThemeCssVars } from '../core/themes.js';
-import { validateStepGuide } from '../core/validate.js';
 import {
+  ANNOTATION_COLOR_PRESETS,
+  GUIDE_THEMES,
+  THEME_LIST,
+  getThemeCssVars,
+  isHexColor,
+} from '../core/themes.js';
+import { validateStepGuide } from '../core/validate.js';
+import { exportGuideToDocxBytes } from '../export/docxExporter.js';
+import {
+  exportGuideToEncryptedHtml,
   exportGuideToInteractiveHtml,
   prepareBakedGuideForExport,
 } from '../export/htmlExporter.js';
 import { exportGuideToMarkdown } from '../export/markdownExporter.js';
+import { exportGuideToPptxBytes } from '../export/pptxExporter.js';
+import { exportGuideToVideoReel } from '../export/videoExporter.js';
 import {
   captureBrowserTabFrame,
   downloadTextOrBlob,
@@ -80,14 +103,17 @@ import {
   IconRedact,
   IconRedo,
   IconSelect,
+  IconSettings,
   IconSparkles,
   IconTemplates,
   IconUndo,
   IconZoomLoupe,
 } from './Icons.js';
 import { InspectorPanel } from './InspectorPanel.js';
+import { ProLicenseDialog } from './ProLicenseDialog.js';
 import { type EditorTool, StageCanvas } from './StageCanvas.js';
 import { StepSidebar } from './StepSidebar.js';
+import { WelcomeScreen } from './WelcomeScreen.js';
 
 declare const __APP_VERSION__: string | undefined;
 
@@ -96,6 +122,7 @@ export interface EditorAppProps {
   initialReadOnlyUrl?: string | null;
   initialError?: string | null;
   initialWorkspaceMode?: 'edit' | 'preview';
+  initialShowWelcome?: boolean;
   host?: StudioHostAdapter;
 }
 
@@ -206,10 +233,17 @@ export function EditorApp({
   initialReadOnlyUrl = null,
   initialError = null,
   initialWorkspaceMode = 'edit',
+  initialShowWelcome = false,
   host,
 }: EditorAppProps): JSX.Element {
   const caps = host?.capabilities ?? DEFAULT_WEB_CAPABILITIES;
   const isVsCodeHost = host?.kind === 'vscode';
+  const [showWelcome, setShowWelcome] = useState<boolean>(
+    Boolean(initialShowWelcome) && !isVsCodeHost && !initialReadOnlyUrl
+  );
+  const [hasEnteredEditor, setHasEnteredEditor] = useState<boolean>(
+    !(Boolean(initialShowWelcome) && !isVsCodeHost && !initialReadOnlyUrl)
+  );
   const [guide, setGuide] = useState<StepGuideV1>(initialGuide);
   const [readOnlySource, setReadOnlySource] = useState<string | null>(initialReadOnlyUrl);
   const [historyPast, setHistoryPast] = useState<StepGuideV1[]>([]);
@@ -237,6 +271,15 @@ export function EditorApp({
   const [leftPaneOpen, setLeftPaneOpen] = useState<boolean>(true);
   const [rightPaneOpen, setRightPaneOpen] = useState<boolean>(true);
   const [hasPendingEdit, setHasPendingEdit] = useState<boolean>(false);
+  const [proLicense, setProLicense] = useState<ProLicensePayload | null>(null);
+  const [proHighlightFeature, setProHighlightFeature] = useState<string | null>(null);
+  const [brandKits, setBrandKits] = useState<SavedBrandKit[]>(() =>
+    host?.initialBrandKits !== undefined ? host.initialBrandKits : loadSavedBrandKits()
+  );
+  const [newKitName, setNewKitName] = useState<string>('');
+  const [exportEncryptEnabled, setExportEncryptEnabled] = useState<boolean>(false);
+  const [exportPassword, setExportPassword] = useState<string>('');
+  const isPro = proLicense !== null;
 
   const guideRef = useRef<StepGuideV1>(initialGuide);
   const historyPastRef = useRef<StepGuideV1[]>([]);
@@ -256,6 +299,8 @@ export function EditorApp({
   const settingsDialogRef = useRef<HTMLDialogElement | null>(null);
   const shortcutsDialogRef = useRef<HTMLDialogElement | null>(null);
   const aboutDialogRef = useRef<HTMLDialogElement | null>(null);
+  const proDialogRef = useRef<HTMLDialogElement | null>(null);
+  const logoInputRef = useRef<HTMLInputElement | null>(null);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
 
@@ -274,8 +319,23 @@ export function EditorApp({
 
   const isImageStep = selectedStep?.kind === 'image';
   const effectiveTool: EditorTool = isImageStep ? activeTool : 'select';
+  const selectedAnnotation =
+    selectedStep?.annotations.find(a => a.id === selectedAnnotationId) ?? null;
+  const selectedAnnSupportsColor =
+    selectedAnnotation !== null &&
+    (selectedAnnotation.type === 'highlight' ||
+      selectedAnnotation.type === 'arrow' ||
+      selectedAnnotation.type === 'hotspot' ||
+      selectedAnnotation.type === 'callout');
   const colorToolsEnabled =
-    isImageStep && (effectiveTool === 'highlight' || effectiveTool === 'arrow');
+    isImageStep &&
+    (effectiveTool === 'highlight' ||
+      effectiveTool === 'arrow' ||
+      selectedAnnSupportsColor);
+  const displayedColor: AnnotationColor =
+    selectedAnnSupportsColor && selectedAnnotation
+      ? (selectedAnnotation.color ?? 'accent')
+      : activeColor;
   const totalUnbakedRedactions = guide.steps.reduce((acc, s) => {
     if (s.media?.redactionsBaked) return acc;
     return acc + s.annotations.filter(a => a.type === 'redaction').length;
@@ -289,8 +349,27 @@ export function EditorApp({
       attachDialogLightDismiss(settingsDialogRef.current),
       attachDialogLightDismiss(shortcutsDialogRef.current),
       attachDialogLightDismiss(aboutDialogRef.current),
+      attachDialogLightDismiss(proDialogRef.current),
     ];
     return () => cleanups.forEach(fn => fn());
+  }, []);
+
+  useEffect(() => {
+    const stored =
+      host?.initialProLicenseKey !== undefined
+        ? host.initialProLicenseKey
+        : loadStoredLicenseKey();
+    if (!stored) return;
+    void verifyProLicenseKey(stored).then(res => {
+      if (res.valid && res.payload) {
+        setProLicense(res.payload);
+      }
+    });
+  }, [host]);
+
+  const openProModal = useCallback((featureLabel?: string) => {
+    setProHighlightFeature(featureLabel ?? null);
+    proDialogRef.current?.showModal();
   }, []);
 
   const refreshSavedGuides = useCallback(async () => {
@@ -358,7 +437,7 @@ export function EditorApp({
 
   // Autosave whenever guide changes in editable mode
   useEffect(() => {
-    if (readOnlySource) return;
+    if (readOnlySource || showWelcome) return;
     if (!didMountAutosaveRef.current) {
       didMountAutosaveRef.current = true;
       if (host?.saveGuide) return;
@@ -377,7 +456,7 @@ export function EditorApp({
       }
     }, delayMs);
     return () => window.clearTimeout(timer);
-  }, [guide, readOnlySource, host]);
+  }, [guide, readOnlySource, showWelcome, host]);
 
   // Roving tabindex fallback for toolbar when native focusgroup is unsupported
   useEffect(() => {
@@ -470,6 +549,8 @@ export function EditorApp({
       setSelectedAnnotationId(null);
       setReadOnlySource(nextReadOnly);
       setWorkspaceMode('edit');
+      setShowWelcome(false);
+      setHasEnteredEditor(true);
       setDialogError(null);
     },
     [setPastSync, setFutureSync]
@@ -671,6 +752,10 @@ export function EditorApp({
       setBusyKind('media');
       setBusyMessage('Optimizing image locally...');
       try {
+        if (showWelcome) {
+          setShowWelcome(false);
+          setHasEnteredEditor(true);
+        }
         for (let i = 0; i < imageFiles.length; i += 1) {
           const media = await readImageFileAsMedia(imageFiles[i]!);
           attachMediaToGuide(media, i === 0 ? mode : 'add-or-fill');
@@ -746,7 +831,7 @@ export function EditorApp({
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.keyCode === 229) return;
+      if (showWelcome || e.isComposing || e.keyCode === 229) return;
       const modalOpen = Boolean(
         exportDialogRef.current?.open ||
           filesDialogRef.current?.open ||
@@ -754,7 +839,8 @@ export function EditorApp({
           aiDialogRef.current?.open ||
           settingsDialogRef.current?.open ||
           shortcutsDialogRef.current?.open ||
-          aboutDialogRef.current?.open
+          aboutDialogRef.current?.open ||
+          proDialogRef.current?.open
       );
       const target = e.target as HTMLElement | null;
       const isEditingText = Boolean(
@@ -1097,17 +1183,44 @@ export function EditorApp({
 
   const handleExportHtml = async () => {
     setDialogError(null);
+    if (exportEncryptEnabled) {
+      if (!isPro) {
+        openProModal('Password-Protected Offline HTML');
+        return;
+      }
+      if (exportPassword.trim().length < 4) {
+        setDialogError('Enter a password of at least 4 characters for encrypted HTML export.');
+        return;
+      }
+    }
     setBusyKind('export');
-    setBusyMessage('Baking redactions, compressing WebP images, and building offline HTML...');
+    setBusyMessage(
+      exportEncryptEnabled
+        ? 'Baking redactions, compressing images, and encrypting with AES-GCM-256...'
+        : 'Baking redactions, compressing WebP images, and building offline HTML...'
+    );
     try {
-      const bakedGuide = await prepareBakedGuideForExport(guideRef.current, {
+      const bakedRaw = await prepareBakedGuideForExport(guideRef.current, {
         maxWidth: exportMaxWidth,
         quality: 0.82,
       });
+      const bakedGuide: StepGuideV1 =
+        !isPro && bakedRaw.brand?.hideAttribution
+          ? { ...bakedRaw, brand: { ...bakedRaw.brand, hideAttribution: false } }
+          : bakedRaw;
 
       if (host?.exportHtml) {
-        await host.exportHtml(bakedGuide, exportDefaultMode);
-        setStatusMessage('Sent baked guide to host for Interactive HTML export.');
+        await host.exportHtml(
+          bakedGuide,
+          exportDefaultMode,
+          exportEncryptEnabled ? exportPassword.trim() : undefined
+        );
+        setStatusMessage(
+          exportEncryptEnabled
+            ? 'Sent baked guide to host for encrypted HTML export.'
+            : 'Sent baked guide to host for Interactive HTML export.'
+        );
+        setExportPassword('');
         exportDialogRef.current?.close();
         return;
       }
@@ -1124,16 +1237,29 @@ export function EditorApp({
         viewerCssRes.text(),
       ]);
 
-      const html = exportGuideToInteractiveHtml(bakedGuide, {
-        viewerJs,
-        viewerCss,
-        defaultViewMode: exportDefaultMode,
-      });
+      const html = exportEncryptEnabled
+        ? await exportGuideToEncryptedHtml(bakedGuide, {
+            viewerJs,
+            viewerCss,
+            defaultViewMode: exportDefaultMode,
+            password: exportPassword.trim(),
+          })
+        : exportGuideToInteractiveHtml(bakedGuide, {
+            viewerJs,
+            viewerCss,
+            defaultViewMode: exportDefaultMode,
+          });
 
-      const filename = `${slugifyId(guideRef.current.title, 'step-guide')}.html`;
+      const suffix = exportEncryptEnabled ? '-protected.html' : '.html';
+      const filename = `${slugifyId(guideRef.current.title, 'step-guide')}${suffix}`;
       downloadTextOrBlob(filename, html, 'text/html;charset=utf-8');
       const kb = Math.round(html.length / 1024);
-      setStatusMessage(`Exported offline Interactive HTML (${filename}, ${kb} KB).`);
+      setStatusMessage(
+        exportEncryptEnabled
+          ? `Exported AES-GCM encrypted Interactive HTML (${filename}, ${kb} KB).`
+          : `Exported offline Interactive HTML (${filename}, ${kb} KB).`
+      );
+      setExportPassword('');
       exportDialogRef.current?.close();
     } catch (err) {
       const msg = `HTML export failed: ${err instanceof Error ? err.message : String(err)}`;
@@ -1142,6 +1268,137 @@ export function EditorApp({
     } finally {
       setBusyKind('none');
       setBusyMessage(null);
+    }
+  };
+
+  const handleExportDocx = async () => {
+    if (!isPro) {
+      openProModal('Native Word (.docx) SOP Export');
+      return;
+    }
+    setDialogError(null);
+    setBusyKind('export');
+    setBusyMessage('Baking PNG screenshots and generating Word (.docx) SOP...');
+    try {
+      const bakedGuide = await prepareBakedGuideForExport(guideRef.current, {
+        maxWidth: exportMaxWidth,
+        quality: 0.9,
+        preferredMimeType: 'image/png',
+      });
+      if (host?.exportDocx) {
+        await host.exportDocx(bakedGuide);
+        setStatusMessage('Sent baked guide to host for Word (.docx) export.');
+        exportDialogRef.current?.close();
+        return;
+      }
+      const docxBytes = exportGuideToDocxBytes(bakedGuide, {
+        hideAttribution: Boolean(bakedGuide.brand?.hideAttribution),
+      });
+      const filename = `${slugifyId(guideRef.current.title, 'step-guide')}.docx`;
+      const copy = new Uint8Array(docxBytes.byteLength);
+      copy.set(docxBytes);
+      const mime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+      downloadTextOrBlob(filename, new Blob([copy.buffer], { type: mime }), mime);
+      const kb = Math.round(docxBytes.byteLength / 1024);
+      setStatusMessage(`Exported Word SOP (${filename}, ${kb} KB).`);
+      exportDialogRef.current?.close();
+    } catch (err) {
+      const msg = `DOCX export failed: ${err instanceof Error ? err.message : String(err)}`;
+      setDialogError(msg);
+      setStatusMessage(msg);
+    } finally {
+      setBusyKind('none');
+      setBusyMessage(null);
+    }
+  };
+
+  const handleExportPptx = async () => {
+    if (!isPro) {
+      openProModal('PowerPoint (.pptx) Slide Deck Export');
+      return;
+    }
+    setDialogError(null);
+    setBusyKind('export');
+    setBusyMessage('Baking PNG screenshots and building PowerPoint (.pptx) deck...');
+    try {
+      const bakedGuide = await prepareBakedGuideForExport(guideRef.current, {
+        maxWidth: exportMaxWidth,
+        quality: 0.9,
+        preferredMimeType: 'image/png',
+      });
+      if (host?.exportPptx) {
+        await host.exportPptx(bakedGuide);
+        setStatusMessage('Sent baked guide to host for PowerPoint (.pptx) export.');
+        exportDialogRef.current?.close();
+        return;
+      }
+      const pptxBytes = exportGuideToPptxBytes(bakedGuide, {
+        hideAttribution: Boolean(bakedGuide.brand?.hideAttribution),
+      });
+      const filename = `${slugifyId(guideRef.current.title, 'step-guide')}.pptx`;
+      const copy = new Uint8Array(pptxBytes.byteLength);
+      copy.set(pptxBytes);
+      const mime = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+      downloadTextOrBlob(filename, new Blob([copy.buffer], { type: mime }), mime);
+      const kb = Math.round(pptxBytes.byteLength / 1024);
+      setStatusMessage(`Exported PowerPoint Deck (${filename}, ${kb} KB).`);
+      exportDialogRef.current?.close();
+    } catch (err) {
+      const msg = `PPTX export failed: ${err instanceof Error ? err.message : String(err)}`;
+      setDialogError(msg);
+      setStatusMessage(msg);
+    } finally {
+      setBusyKind('none');
+      setBusyMessage(null);
+    }
+  };
+
+  const handleExportVideoReel = async () => {
+    if (!isPro) {
+      openProModal('Animated Video Step-Reel Export');
+      return;
+    }
+    setDialogError(null);
+    setBusyKind('export');
+    setBusyMessage('Baking screenshots and recording local HD video reel...');
+    try {
+      const bakedGuide = await prepareBakedGuideForExport(guideRef.current, {
+        maxWidth: Math.min(exportMaxWidth, 1600),
+        quality: 0.86,
+      });
+      const reel = await exportGuideToVideoReel(bakedGuide, {
+        secondsPerStep: 2.2,
+        onProgress: (cur, total) => {
+          setBusyMessage(`Recording local HD video reel (Step ${cur} of ${total})...`);
+        },
+      });
+      const filename = `${slugifyId(guideRef.current.title, 'step-guide')}-reel.${reel.ext}`;
+      downloadTextOrBlob(filename, reel.blob, reel.mimeType);
+      const kb = Math.round(reel.blob.size / 1024);
+      setStatusMessage(`Exported animated video reel (${filename}, ${kb} KB).`);
+      exportDialogRef.current?.close();
+    } catch (err) {
+      const msg = `Video reel export failed: ${err instanceof Error ? err.message : String(err)}`;
+      setDialogError(msg);
+      setStatusMessage(msg);
+    } finally {
+      setBusyKind('none');
+      setBusyMessage(null);
+    }
+  };
+
+  const handleUploadBrandLogo = async (file: File) => {
+    try {
+      const media = await readImageFileAsMedia(file, { maxWidth: 320, quality: 0.88 });
+      commitGuide(prev => ({
+        ...prev,
+        brand: { ...prev.brand, logoSrc: media.src },
+      }));
+      setStatusMessage('Updated brand logo image locally.');
+    } catch (err) {
+      const msg = `Logo upload failed: ${err instanceof Error ? err.message : String(err)}`;
+      setDialogError(msg);
+      setStatusMessage(msg);
     }
   };
 
@@ -1478,7 +1735,69 @@ export function EditorApp({
         }}
       />
 
-      <header class="sg-editor-header">
+      <input
+        ref={logoInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/svg+xml"
+        hidden
+        onChange={e => {
+          const file = (e.currentTarget as HTMLInputElement).files?.[0];
+          if (file) void handleUploadBrandLogo(file);
+          (e.currentTarget as HTMLInputElement).value = '';
+        }}
+      />
+
+      {showWelcome ? (
+        <WelcomeScreen
+          activeThemeId={guide.theme}
+          savedGuides={savedGuides}
+          canReturnToGuide={hasEnteredEditor}
+          isPro={isPro}
+          bannerError={bannerError}
+          onDismissError={() => setBannerError(null)}
+          onSelectTheme={themeId => {
+            updateGuideTransient(prev => ({ ...prev, theme: themeId }));
+          }}
+          onOpenProDialog={() => openProModal()}
+          onStartBlank={() => {
+            const blank = createEmptyGuide({
+              title: 'Untitled Step Guide',
+              theme: guide.theme,
+            });
+            resetWorkspaceWithGuide(blank, null);
+            setStatusMessage('Started a blank guide. Paste (Ctrl+V) or drop a screenshot to add Step 1.');
+          }}
+          onOpenProjectFile={() => projectInputRef.current?.click()}
+          onUploadScreenshot={() => imageInputRef.current?.click()}
+          onLoadTemplate={tpl => {
+            const fresh = tpl.create();
+            resetWorkspaceWithGuide(fresh, null);
+            setStatusMessage(`Created "${fresh.title}" from ${tpl.name} template.`);
+          }}
+          onLoadDemo={(demo, mode) => {
+            const copy = structuredClone(demo);
+            resetWorkspaceWithGuide(copy, null);
+            setWorkspaceMode(mode);
+            setStatusMessage(
+              mode === 'preview'
+                ? `Previewing demo "${copy.title}". Switch to Edit anytime.`
+                : `Loaded demo "${copy.title}".`
+            );
+          }}
+          onOpenSavedGuide={id => {
+            void (async () => {
+              const loaded = await loadSavedGuide(id);
+              if (loaded) {
+                resetWorkspaceWithGuide(loaded, null);
+                setStatusMessage(`Opened "${loaded.title}".`);
+              }
+            })();
+          }}
+          onReturnToGuide={() => setShowWelcome(false)}
+        />
+      ) : (
+        <>
+          <header class="sg-editor-header">
         <div class="sg-brand-group">
           <button
             type="button"
@@ -1489,8 +1808,7 @@ export function EditorApp({
           >
             <BrandLogoMark size={30} decorative={true} gradId="sg-header-orange" />
           </button>
-          <label class="sg-title-input-wrap">
-            <span class="visually-hidden">Guide title</span>
+          <div class="sg-title-bar">
             <input
               type="text"
               class="sg-guide-title-input"
@@ -1504,16 +1822,16 @@ export function EditorApp({
                 if (e.isComposing || e.keyCode === 229) return;
               }}
             />
-          </label>
-          <button
-            type="button"
-            class="sg-title-edit-btn"
-            aria-label="This guide settings"
-            title="This guide settings (subtitle, author, frame, brand & footer)"
-            onClick={() => settingsDialogRef.current?.showModal()}
-          >
-            <IconEdit size={14} />
-          </button>
+            <button
+              type="button"
+              class="sg-title-edit-btn"
+              aria-label="This guide settings"
+              title="This guide settings (subtitle, author, frame, brand & footer)"
+              onClick={() => settingsDialogRef.current?.showModal()}
+            >
+              <IconSettings size={14} />
+            </button>
+          </div>
         </div>
 
         <nav class="sg-header-actions" aria-label="Workspace actions">
@@ -1549,16 +1867,17 @@ export function EditorApp({
               <>
                 <button
                   type="button"
-                  class="sg-header-icon-btn"
+                  class="sg-header-action-btn"
                   aria-label="My Guides & Files"
-                  title="New guide, saved guides, open .stepguide file or URL"
+                  title="Open saved guides, new guide, .stepguide file, or URL"
                   onClick={() => {
                     setDialogError(null);
                     void refreshSavedGuides();
                     filesDialogRef.current?.showModal();
                   }}
                 >
-                  <IconFolderOpen size={16} />
+                  <IconFolderOpen size={15} />
+                  <span>Open</span>
                 </button>
                 <button
                   type="button"
@@ -1573,6 +1892,17 @@ export function EditorApp({
                   <IconTemplates size={16} />
                 </button>
               </>
+            ) : host?.openGuide ? (
+              <button
+                type="button"
+                class="sg-header-action-btn"
+                aria-label="Open .stepguide file"
+                title="Open an existing .stepguide file from workspace or disk"
+                onClick={() => void host.openGuide?.()}
+              >
+                <IconFolderOpen size={15} />
+                <span>Open</span>
+              </button>
             ) : null}
 
             <button
@@ -1655,6 +1985,32 @@ export function EditorApp({
             <div class="sg-popover-divider" />
 
             <div class="sg-popover-actions">
+              <button
+                type="button"
+                class="sg-popover-item"
+                onClick={() => {
+                  closeMoreMenu();
+                  openProModal();
+                }}
+              >
+                <IconSparkles size={15} />
+                <span>{isPro ? 'Pro License (Active)' : 'Step Guide Studio Pro'}</span>
+                {!isPro ? <span class="sg-pro-pill">PRO</span> : null}
+              </button>
+              {caps.canUseLibrary ? (
+                <button
+                  type="button"
+                  class="sg-popover-item"
+                  onClick={() => {
+                    closeMoreMenu();
+                    void refreshSavedGuides();
+                    setShowWelcome(true);
+                  }}
+                >
+                  <IconTemplates size={15} />
+                  <span>Start Screen</span>
+                </button>
+              ) : null}
               <button
                 type="button"
                 class="sg-popover-item"
@@ -1746,18 +2102,68 @@ export function EditorApp({
                 {colorToolsEnabled ? (
                   <>
                     <span role="separator" aria-orientation="vertical" class="sg-toolbar-sep" />
-                    <div role="group" aria-label="Highlight color" class="sg-toolbar-group">
-                      {(['accent', 'amber', 'green', 'red'] as const).map(color => (
+                    <div role="group" aria-label="Annotation color" class="sg-toolbar-group">
+                      {ANNOTATION_COLOR_PRESETS.map(color => (
                         <button
                           key={color}
                           type="button"
                           class={`sg-swatch-btn sg-swatch-${color}`}
                           aria-label={`Color ${color}`}
-                          aria-pressed={activeColor === color}
+                          aria-pressed={displayedColor === color}
                           title={`Color: ${color}`}
-                          onClick={() => setActiveColor(color)}
+                          onClick={() => {
+                            setActiveColor(color);
+                            if (selectedStep && selectedAnnSupportsColor && selectedAnnotation) {
+                              updateSelectedStep(prev => ({
+                                ...prev,
+                                annotations: prev.annotations.map(a =>
+                                  a.id === selectedAnnotation.id &&
+                                  (a.type === 'highlight' ||
+                                    a.type === 'arrow' ||
+                                    a.type === 'hotspot' ||
+                                    a.type === 'callout')
+                                    ? { ...a, color }
+                                    : a
+                                ),
+                              }));
+                            }
+                          }}
                         />
                       ))}
+                      <label
+                        class={
+                          isHexColor(displayedColor)
+                            ? 'sg-swatch-custom sg-swatch-custom-active'
+                            : 'sg-swatch-custom'
+                        }
+                        title="Pick custom annotation color"
+                      >
+                        <input
+                          type="color"
+                          class="sg-swatch-color-input"
+                          aria-label="Custom annotation color"
+                          value={isHexColor(displayedColor) ? displayedColor : '#ea580c'}
+                          onInput={e => {
+                            const hex = (e.currentTarget as HTMLInputElement).value.toLowerCase();
+                            if (!isHexColor(hex)) return;
+                            setActiveColor(hex);
+                            if (selectedStep && selectedAnnSupportsColor && selectedAnnotation) {
+                              updateStepDebounced(selectedStep.id, prev => ({
+                                ...prev,
+                                annotations: prev.annotations.map(a =>
+                                  a.id === selectedAnnotation.id &&
+                                  (a.type === 'highlight' ||
+                                    a.type === 'arrow' ||
+                                    a.type === 'hotspot' ||
+                                    a.type === 'callout')
+                                    ? { ...a, color: hex }
+                                    : a
+                                ),
+                              }));
+                            }
+                          }}
+                        />
+                      </label>
                     </div>
                   </>
                 ) : null}
@@ -1930,6 +2336,9 @@ export function EditorApp({
             {rightPaneOpen ? (
               <InspectorPanel
                 step={selectedStep}
+                allSteps={guide.steps}
+                isPro={isPro}
+                onRequestPro={label => openProModal(label)}
                 selectedAnnotationId={selectedAnnotationId}
                 totalUnbakedRedactions={totalUnbakedRedactions}
                 onSelectAnnotation={setSelectedAnnotationId}
@@ -2171,7 +2580,7 @@ export function EditorApp({
               <div class="sg-about-name-row">
                 <strong>Step Guide Studio</strong>
                 <span class="sg-about-version">
-                  v{typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.3.0'}
+                  v{typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.3.1'}
                 </span>
               </div>
               <p class="sg-about-tagline">
@@ -2203,7 +2612,7 @@ export function EditorApp({
                 stepguide.studio
               </a>
               <a
-                href="https://github.com/micstn/step-guide-studio"
+                href="https://github.com/Slate-and-Pulse/step-guide-studio"
                 target="_blank"
                 rel="noopener noreferrer"
                 class="sg-btn sg-btn-sm"
@@ -2211,16 +2620,6 @@ export function EditorApp({
               >
                 GitHub
               </a>
-              <button
-                type="button"
-                class="sg-btn sg-btn-ghost sg-btn-sm"
-                onClick={() => {
-                  aboutDialogRef.current?.close();
-                  shortcutsDialogRef.current?.showModal();
-                }}
-              >
-                Shortcuts
-              </button>
             </div>
             <p class="sg-muted-hint" style={{ margin: '10px 0 0' }}>
               License: PolyForm Shield 1.0.0
@@ -2381,29 +2780,38 @@ export function EditorApp({
             </div>
           </div>
 
-          <label class="sg-field">
-            <span class="sg-field-label">Brand logo URL (HTTPS or data:image/)</span>
-            <input
-              type="url"
-              class="sg-input sg-mono"
-              value={guide.brand?.logoSrc ?? ''}
-              placeholder="https://example.com/logo.png"
-              onInput={e => {
-                const val = (e.currentTarget as HTMLInputElement).value;
-                updateGuideDebounced(prev => {
-                  const nextBrand = { ...prev.brand, logoSrc: val.trim() || undefined };
-                  if (!nextBrand.logoSrc) delete nextBrand.logoSrc;
-                  const hasAny = Boolean(
-                    nextBrand.accentColor ||
-                      nextBrand.footerText ||
-                      nextBrand.logoSrc ||
-                      nextBrand.hideAttribution
-                  );
-                  return { ...prev, brand: hasAny ? nextBrand : undefined };
-                });
-              }}
-            />
-          </label>
+          <div class="sg-field">
+            <span class="sg-field-label">Brand logo (HTTPS URL or local upload)</span>
+            <div class="sg-inline-row">
+              <input
+                type="url"
+                class="sg-input sg-mono"
+                value={guide.brand?.logoSrc ?? ''}
+                placeholder="https://example.com/logo.png"
+                onInput={e => {
+                  const val = (e.currentTarget as HTMLInputElement).value;
+                  updateGuideDebounced(prev => {
+                    const nextBrand = { ...prev.brand, logoSrc: val.trim() || undefined };
+                    if (!nextBrand.logoSrc) delete nextBrand.logoSrc;
+                    const hasAny = Boolean(
+                      nextBrand.accentColor ||
+                        nextBrand.footerText ||
+                        nextBrand.logoSrc ||
+                        nextBrand.hideAttribution
+                    );
+                    return { ...prev, brand: hasAny ? nextBrand : undefined };
+                  });
+                }}
+              />
+              <button
+                type="button"
+                class="sg-btn sg-btn-secondary sg-btn-xs"
+                onClick={() => logoInputRef.current?.click()}
+              >
+                Upload
+              </button>
+            </div>
+          </div>
 
           <label class="sg-field">
             <span class="sg-field-label">Footer text</span>
@@ -2428,6 +2836,158 @@ export function EditorApp({
               }}
             />
           </label>
+
+          <div class="sg-field-row">
+            <label class="sg-field">
+              <span class="sg-field-label">End-of-tour CTA label</span>
+              <input
+                type="text"
+                class="sg-input"
+                value={guide.brand?.ctaLabel ?? ''}
+                placeholder="e.g. Open Support Portal"
+                onInput={e => {
+                  const val = (e.currentTarget as HTMLInputElement).value;
+                  updateGuideDebounced(prev => {
+                    const nextBrand = { ...prev.brand, ctaLabel: val || undefined };
+                    if (!nextBrand.ctaLabel?.trim()) delete nextBrand.ctaLabel;
+                    const hasAny = Boolean(
+                      nextBrand.accentColor ||
+                        nextBrand.footerText ||
+                        nextBrand.logoSrc ||
+                        nextBrand.hideAttribution ||
+                        nextBrand.ctaLabel ||
+                        nextBrand.ctaUrl
+                    );
+                    return { ...prev, brand: hasAny ? nextBrand : undefined };
+                  });
+                }}
+              />
+            </label>
+            <label class="sg-field">
+              <span class="sg-field-label">End-of-tour CTA URL (HTTPS)</span>
+              <input
+                type="url"
+                class="sg-input sg-mono"
+                value={guide.brand?.ctaUrl ?? ''}
+                placeholder="https://example.com/help"
+                onInput={e => {
+                  const val = (e.currentTarget as HTMLInputElement).value;
+                  updateGuideDebounced(prev => {
+                    const nextBrand = { ...prev.brand, ctaUrl: val.trim() || undefined };
+                    if (!nextBrand.ctaUrl) delete nextBrand.ctaUrl;
+                    const hasAny = Boolean(
+                      nextBrand.accentColor ||
+                        nextBrand.footerText ||
+                        nextBrand.logoSrc ||
+                        nextBrand.hideAttribution ||
+                        nextBrand.ctaLabel ||
+                        nextBrand.ctaUrl
+                    );
+                    return { ...prev, brand: hasAny ? nextBrand : undefined };
+                  });
+                }}
+              />
+            </label>
+          </div>
+
+          <div class="sg-brand-kits-box">
+            <div class="sg-inline-row" style={{ justifyContent: 'space-between' }}>
+              <span class="sg-field-label">White-Label &amp; Saved Brand Kits</span>
+              {!isPro ? <span class="sg-pro-pill">PRO</span> : null}
+            </div>
+            <label class="sg-checkbox-row sg-pro-row">
+              <input
+                type="checkbox"
+                checked={Boolean(isPro && guide.brand?.hideAttribution)}
+                onChange={e => {
+                  const checked = (e.currentTarget as HTMLInputElement).checked;
+                  if (!isPro) {
+                    (e.currentTarget as HTMLInputElement).checked = false;
+                    openProModal('White-Label Exports (Hide Attribution)');
+                    return;
+                  }
+                  commitGuide(prev => {
+                    const nextBrand = { ...prev.brand, hideAttribution: checked || undefined };
+                    if (!nextBrand.hideAttribution) delete nextBrand.hideAttribution;
+                    const hasAny = Boolean(
+                      nextBrand.accentColor ||
+                        nextBrand.footerText ||
+                        nextBrand.logoSrc ||
+                        nextBrand.hideAttribution ||
+                        nextBrand.ctaLabel ||
+                        nextBrand.ctaUrl
+                    );
+                    return { ...prev, brand: hasAny ? nextBrand : undefined };
+                  });
+                }}
+              />
+              <span>Hide &quot;Created offline with Step Guide Studio&quot; footer badge</span>
+            </label>
+            <div class="sg-inline-row">
+              <input
+                type="text"
+                class="sg-input"
+                placeholder="e.g. Acme Client Kit"
+                value={newKitName}
+                onInput={e => setNewKitName((e.currentTarget as HTMLInputElement).value)}
+                onKeyDown={e => {
+                  if (e.isComposing || e.keyCode === 229) return;
+                }}
+              />
+              <button
+                type="button"
+                class="sg-btn sg-btn-secondary sg-btn-xs"
+                onClick={() => {
+                  if (!isPro) {
+                    openProModal('Saved Brand Kits');
+                    return;
+                  }
+                  if (!newKitName.trim()) return;
+                  const next = saveBrandKit(newKitName, guide.brand ?? {}, brandKits);
+                  setBrandKits(next);
+                  host?.saveBrandKits?.(next);
+                  setNewKitName('');
+                  setStatusMessage(`Saved Brand Kit "${newKitName.trim()}".`);
+                }}
+              >
+                Save Kit
+              </button>
+            </div>
+            {brandKits.length > 0 ? (
+              <div class="sg-brand-kit-list">
+                {brandKits.map(kit => (
+                  <div key={kit.id} class="sg-brand-kit-chip">
+                    <button
+                      type="button"
+                      class="sg-btn sg-btn-ghost sg-btn-xs"
+                      onClick={() => {
+                        if (!isPro) {
+                          openProModal('Saved Brand Kits');
+                          return;
+                        }
+                        commitGuide(prev => ({ ...prev, brand: structuredClone(kit.brand) }));
+                        setStatusMessage(`Applied Brand Kit "${kit.name}".`);
+                      }}
+                    >
+                      {kit.name}
+                    </button>
+                    <button
+                      type="button"
+                      class="sg-btn sg-btn-ghost sg-btn-xs"
+                      aria-label={`Delete brand kit ${kit.name}`}
+                      onClick={() => {
+                        const next = deleteBrandKit(kit.id, brandKits);
+                        setBrandKits(next);
+                        host?.saveBrandKits?.(next);
+                      }}
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </div>
         </div>
       </dialog>
 
@@ -2487,11 +3047,46 @@ export function EditorApp({
                   setExportMaxWidth(Number((e.currentTarget as HTMLSelectElement).value))
                 }
               >
-                <option value={1280}>1280px (Compact - smallest file)</option>
-                <option value={1600}>1600px (Balanced - recommended)</option>
-                <option value={2400}>2400px (High-DPI Retina)</option>
+                <option value={1280}>1280px (Compact)</option>
+                <option value={1600}>1600px (Balanced)</option>
+                <option value={2400}>2400px (Retina)</option>
               </select>
             </label>
+          </div>
+
+          <div class="sg-export-pro-box">
+            <label class="sg-checkbox-row sg-pro-row">
+              <input
+                type="checkbox"
+                checked={isPro && exportEncryptEnabled}
+                onChange={e => {
+                  const checked = (e.currentTarget as HTMLInputElement).checked;
+                  if (!isPro) {
+                    (e.currentTarget as HTMLInputElement).checked = false;
+                    openProModal('Password-Protected Offline HTML');
+                    return;
+                  }
+                  setExportEncryptEnabled(checked);
+                }}
+              />
+              <span>Password-protect HTML with AES-GCM-256 (100% offline decrypt)</span>
+              {!isPro ? <span class="sg-pro-pill">PRO</span> : null}
+            </label>
+            {isPro && exportEncryptEnabled ? (
+              <label class="sg-field" style={{ marginTop: '8px' }}>
+                <span class="sg-field-label">Encryption password (min. 4 characters)</span>
+                <input
+                  type="password"
+                  class="sg-input"
+                  placeholder="Enter passphrase for recipients"
+                  value={exportPassword}
+                  onInput={e => setExportPassword((e.currentTarget as HTMLInputElement).value)}
+                  onKeyDown={e => {
+                    if (e.isComposing || e.keyCode === 229) return;
+                  }}
+                />
+              </label>
+            ) : null}
           </div>
 
           <div class="sg-export-buttons">
@@ -2501,15 +3096,44 @@ export function EditorApp({
               disabled={busyKind === 'export'}
               onClick={() => void handleExportHtml()}
             >
-              Export Single-File Interactive HTML
+              {isPro && exportEncryptEnabled
+                ? 'Export Password-Protected Interactive HTML'
+                : 'Export Single-File Interactive HTML'}
             </button>
             <button
               type="button"
-              class="sg-btn"
+              class="sg-btn sg-export-btn-row"
+              disabled={busyKind === 'export'}
+              onClick={() => void handleExportDocx()}
+            >
+              <span>Export Word SOP (.docx)</span>
+              {!isPro ? <span class="sg-pro-pill">PRO</span> : null}
+            </button>
+            <button
+              type="button"
+              class="sg-btn sg-export-btn-row"
+              disabled={busyKind === 'export'}
+              onClick={() => void handleExportPptx()}
+            >
+              <span>Export PowerPoint Deck (.pptx)</span>
+              {!isPro ? <span class="sg-pro-pill">PRO</span> : null}
+            </button>
+            <button
+              type="button"
+              class="sg-btn sg-export-btn-row"
+              disabled={busyKind === 'export'}
+              onClick={() => void handleExportVideoReel()}
+            >
+              <span>Export Animated Video Reel (.webm)</span>
+              {!isPro ? <span class="sg-pro-pill">PRO</span> : null}
+            </button>
+            <button
+              type="button"
+              class="sg-btn sg-export-btn-row"
               disabled={busyKind === 'export'}
               onClick={() => void handleExportMarkdown()}
             >
-              Export Markdown (.md)
+              <span>Export Markdown (.md)</span>
             </button>
             {!caps.managesDocumentSync ? (
               <button
@@ -2578,6 +3202,28 @@ export function EditorApp({
           </dl>
         </div>
       </dialog>
+        </>
+      )}
+
+      <ProLicenseDialog
+        dialogRef={proDialogRef}
+        license={proLicense}
+        highlightFeature={proHighlightFeature}
+        onActivate={(rawKey, payload) => {
+          saveStoredLicenseKey(rawKey);
+          host?.saveProLicenseKey?.(rawKey);
+          setProLicense(payload);
+          setProHighlightFeature(null);
+          setStatusMessage(`Activated Step Guide Studio Pro (${payload.id}) offline.`);
+        }}
+        onRemove={() => {
+          clearStoredLicenseKey();
+          host?.saveProLicenseKey?.(null);
+          setProLicense(null);
+          setExportEncryptEnabled(false);
+          setStatusMessage('Removed Pro license.');
+        }}
+      />
     </div>
   );
 }

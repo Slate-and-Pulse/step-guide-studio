@@ -229,6 +229,10 @@ declare module 'vscode' {
     readonly subscriptions: { push(...items: Disposable[]): number };
     readonly extensionUri: Uri;
     readonly extensionPath: string;
+    readonly globalState: {
+      get<T>(key: string): T | undefined;
+      update(key: string, value: unknown): Thenable<void>;
+    };
     asAbsolutePath(relativePath: string): string;
   }
 
@@ -277,6 +281,11 @@ declare module 'vscode' {
       pathOrUri: string | Uri,
       includeWorkspaceFolder?: boolean
     ): string;
+    export function findFiles(
+      include: string,
+      exclude?: string | null,
+      maxResults?: number
+    ): Thenable<Uri[]>;
   }
 
   export namespace commands {

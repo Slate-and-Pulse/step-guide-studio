@@ -1,9 +1,11 @@
+assets/demos/**
 src/**
 test/**
 scripts/**
 docs/**
 dist/web/**
 dist/test/**
+dist/vsix/**
 node_modules/**
 .github/**
 .vscode/**

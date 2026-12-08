@@ -10,7 +10,8 @@ export type GuideThemeId =
 export type FrameStyle = 'none' | 'browser' | 'window' | 'minimal';
 export type ViewMode = 'tour' | 'guide';
 export type StepKind = 'image' | 'note' | 'code' | 'diagram';
-export type AnnotationColor = 'accent' | 'amber' | 'green' | 'red';
+export type AnnotationColorPreset = 'accent' | 'amber' | 'green' | 'red';
+export type AnnotationColor = AnnotationColorPreset | `#${string}`;
 export type RedactionMode = 'pixelate' | 'blur' | 'solid';
 export type CalloutTone = 'info' | 'tip' | 'warning';
 export type StepSource = 'manual' | 'capture' | 'playwright' | 'agent';
@@ -25,6 +26,8 @@ export interface GuideBrand {
   logoSrc?: string;
   footerText?: string;
   hideAttribution?: boolean;
+  ctaLabel?: string;
+  ctaUrl?: string;
 }
 
 export interface StepMedia {
@@ -69,6 +72,7 @@ export interface HotspotAnnotation {
   label?: string;
   stepBadge?: string;
   advanceOnClick: boolean;
+  color?: AnnotationColor;
 }
 
 export interface HighlightAnnotation {
@@ -97,6 +101,7 @@ export interface CalloutAnnotation {
   x: number;
   y: number;
   text: string;
+  color?: AnnotationColor;
 }
 
 export interface RedactionAnnotation {
@@ -128,6 +133,12 @@ export type StepAnnotation =
   | RedactionAnnotation
   | ZoomLoupeAnnotation;
 
+export interface StepChoice {
+  id: string;
+  label: string;
+  targetStepId: string;
+}
+
 export interface StepItem {
   id: string;
   kind: StepKind;
@@ -138,6 +149,7 @@ export interface StepItem {
   codeBlock?: StepCodeBlock;
   diagramSvg?: string;
   annotations: StepAnnotation[];
+  choices?: StepChoice[];
   metadata?: StepMetadata;
 }
 
@@ -258,6 +270,11 @@ export function canonicalizeAnnotation(ann: StepAnnotation): StepAnnotation {
       if (ann.stepBadge !== undefined && ann.stepBadge.trim() !== '') {
         out.stepBadge = ann.stepBadge.trim();
       }
+      if (ann.color) {
+        out.color = ann.color.startsWith('#')
+          ? (ann.color.toLowerCase() as AnnotationColor)
+          : ann.color;
+      }
       return out;
     }
     case 'highlight': {
@@ -274,7 +291,9 @@ export function canonicalizeAnnotation(ann: StepAnnotation): StepAnnotation {
         h,
       };
       if (ann.color) {
-        out.color = ann.color;
+        out.color = ann.color.startsWith('#')
+          ? (ann.color.toLowerCase() as AnnotationColor)
+          : ann.color;
       }
       return out;
     }
@@ -288,18 +307,26 @@ export function canonicalizeAnnotation(ann: StepAnnotation): StepAnnotation {
         y2: clampCoord(ann.y2),
       };
       if (ann.color) {
-        out.color = ann.color;
+        out.color = ann.color.startsWith('#')
+          ? (ann.color.toLowerCase() as AnnotationColor)
+          : ann.color;
       }
       return out;
     }
     case 'callout': {
-      return {
+      const out: CalloutAnnotation = {
         id: ann.id,
         type: 'callout',
         x: clampCoord(ann.x),
         y: clampCoord(ann.y),
         text: ann.text.trim(),
       };
+      if (ann.color) {
+        out.color = ann.color.startsWith('#')
+          ? (ann.color.toLowerCase() as AnnotationColor)
+          : ann.color;
+      }
+      return out;
     }
     case 'redaction': {
       const x = clampCoord(ann.x);
@@ -388,6 +415,18 @@ export function canonicalizeStep(step: StepItem): StepItem {
   if (step.diagramSvg !== undefined && step.diagramSvg.trim() !== '') {
     out.diagramSvg = step.diagramSvg;
   }
+  if (step.choices && step.choices.length > 0) {
+    const cleanChoices = step.choices
+      .filter(c => c && c.label.trim() !== '' && c.targetStepId.trim() !== '')
+      .map(c => ({
+        id: c.id.trim() || slugifyId(c.label, 'choice'),
+        label: c.label.trim(),
+        targetStepId: c.targetStepId.trim(),
+      }));
+    if (cleanChoices.length > 0) {
+      out.choices = cleanChoices;
+    }
+  }
   if (step.metadata) {
     const metadata: StepMetadata = {};
     if (step.metadata.url?.trim()) metadata.url = step.metadata.url.trim();
@@ -447,6 +486,8 @@ export function canonicalizeStepGuide(guide: StepGuideV1): StepGuideV1 {
     if (guide.brand.logoSrc?.trim()) brand.logoSrc = guide.brand.logoSrc.trim();
     if (guide.brand.footerText?.trim()) brand.footerText = guide.brand.footerText.trim();
     if (guide.brand.hideAttribution) brand.hideAttribution = true;
+    if (guide.brand.ctaLabel?.trim()) brand.ctaLabel = guide.brand.ctaLabel.trim();
+    if (guide.brand.ctaUrl?.trim()) brand.ctaUrl = guide.brand.ctaUrl.trim();
     if (Object.keys(brand).length > 0) {
       out.brand = brand;
     }

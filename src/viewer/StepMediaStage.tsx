@@ -6,7 +6,15 @@ import {
   type FrameStyle,
   type StepItem,
 } from '../core/schema.js';
+import {
+  ANNOTATION_COLOR_PRESETS,
+  annotationMarkerId,
+  getContrastTextColor,
+  isHexColor,
+  resolveAnnotationColor,
+} from '../core/themes.js';
 import { sanitizeSvgMarkup } from '../core/validate.js';
+import { HighlightedCode } from '../ui/HighlightedCode.js';
 import { IconExpand } from '../ui/Icons.js';
 import type { CopyCodeHandler } from '../ui/SafeMarkdownView.js';
 
@@ -24,17 +32,23 @@ export interface StepMediaStageProps {
 }
 
 function colorToken(color?: AnnotationColor): string {
-  switch (color) {
-    case 'amber':
-      return 'var(--sg-amber)';
-    case 'green':
-      return 'var(--sg-green)';
-    case 'red':
-      return 'var(--sg-red)';
-    case 'accent':
-    default:
-      return 'var(--sg-accent)';
-  }
+  return resolveAnnotationColor(color);
+}
+
+function hotspotColorVars(color?: AnnotationColor): Record<string, string> {
+  if (!color) return {};
+  const resolved = resolveAnnotationColor(color);
+  const contrast = isHexColor(color)
+    ? getContrastTextColor(color)
+    : color === 'accent'
+      ? 'var(--sg-accent-contrast)'
+      : color === 'green'
+        ? 'var(--sg-green-contrast)'
+        : '#ffffff';
+  return {
+    '--sg-hotspot': resolved,
+    '--sg-hotspot-contrast': contrast,
+  };
 }
 
 function pct(permille: number): string {
@@ -143,7 +157,7 @@ export function StepMediaStage({
           ) : null}
         </div>
         <pre class="sg-code-pre">
-          <code>{step.codeBlock.code}</code>
+          <HighlightedCode code={step.codeBlock.code} language={step.codeBlock.language} />
         </pre>
       </div>
     );
@@ -190,6 +204,12 @@ export function StepMediaStage({
   const hasChrome = frameStyle === 'browser' || frameStyle === 'window';
   const multiHotspotClass = hotspots.length > 1 ? ' sg-stage-multi-hotspot' : '';
   const markerPrefix = inLightbox ? `sg-lb-arrow-${step.id}` : `sg-arrowhead-${step.id}`;
+  const arrowMarkerColors: AnnotationColor[] = Array.from(
+    new Set<AnnotationColor>([
+      ...ANNOTATION_COLOR_PRESETS,
+      ...arrows.map(a => a.color ?? 'accent'),
+    ])
+  );
 
   return (
     <figure class={`sg-frame sg-frame-${frameStyle}`}>
@@ -220,10 +240,10 @@ export function StepMediaStage({
           aria-hidden="true"
         >
           <defs>
-            {(['accent', 'amber', 'green', 'red'] as const).map(c => (
+            {arrowMarkerColors.map(c => (
               <marker
-                key={c}
-                id={`${markerPrefix}-${c}`}
+                key={annotationMarkerId(c)}
+                id={`${markerPrefix}-${annotationMarkerId(c)}`}
                 markerWidth="8"
                 markerHeight="8"
                 refX="6"
@@ -296,7 +316,7 @@ export function StepMediaStage({
                   stroke={colorToken(colorKey)}
                   stroke-width={arrowStroke}
                   stroke-linecap="round"
-                  marker-end={`url(#${markerPrefix}-${colorKey})`}
+                  marker-end={`url(#${markerPrefix}-${annotationMarkerId(colorKey)})`}
                 />
               </g>
             );
@@ -349,7 +369,11 @@ export function StepMediaStage({
             <div
               key={co.id}
               class={coClass}
-              style={{ left: pct(co.x), top: pct(co.y) }}
+              style={{
+                left: pct(co.x),
+                top: pct(co.y),
+                ...(co.color ? { borderColor: colorToken(co.color) } : {}),
+              }}
             >
               {co.text}
             </div>
@@ -376,7 +400,11 @@ export function StepMediaStage({
               <div
                 key={hs.id}
                 class="sg-hotspot-anchor"
-                style={{ left: pct(hs.x), top: pct(hs.y) }}
+                style={{
+                  left: pct(hs.x),
+                  top: pct(hs.y),
+                  ...hotspotColorVars(hs.color),
+                }}
               >
                 <button
                   type="button"
@@ -403,7 +431,11 @@ export function StepMediaStage({
             <div
               key={hs.id}
               class="sg-hotspot-anchor"
-              style={{ left: pct(hs.x), top: pct(hs.y) }}
+              style={{
+                left: pct(hs.x),
+                top: pct(hs.y),
+                ...hotspotColorVars(hs.color),
+              }}
               aria-hidden="true"
             >
               <span class="sg-hotspot-static">{badge}</span>

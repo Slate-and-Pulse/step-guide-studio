@@ -3,6 +3,12 @@ import type { StepGuideV1 } from '../core/schema.js';
 import { validateStepGuide } from '../core/validate.js';
 import { ViewerApp } from './ViewerApp.js';
 
+declare global {
+  interface Window {
+    __sgBootViewer?: () => void;
+  }
+}
+
 function bootStandaloneViewer(): void {
   const rootEl = document.getElementById('app');
   const dataEl = document.getElementById('stepguide-data');
@@ -23,6 +29,8 @@ function bootStandaloneViewer(): void {
     }`;
   }
 }
+
+window.__sgBootViewer = bootStandaloneViewer;
 
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', bootStandaloneViewer, { once: true });

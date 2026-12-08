@@ -99,7 +99,7 @@ export const WORKFLOW_TEMPLATES: readonly GuideTemplate[] = [
           kind: 'note',
           title: 'Environment & Summary',
           bodyMarkdown:
-            '**Expected:** Action completes without errors.\n\n**Actual:** Describe the failure or visual glitch.\n\n| Field | Value |\n| :--- | :--- |\n| Version | v0.3.0 |\n| Browser / OS | Chrome / Linux |',
+            '**Expected:** Action completes without errors.\n\n**Actual:** Describe the failure or visual glitch.\n\n| Field | Value |\n| :--- | :--- |\n| Version | v0.3.1 |\n| Browser / OS | Chrome / Linux |',
           callout: {
             tone: 'warning',
             text: 'Use Redact PII (R) over customer emails, tokens, or account IDs before sharing.',

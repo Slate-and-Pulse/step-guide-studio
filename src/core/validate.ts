@@ -10,6 +10,7 @@ import {
   SCHEMA_VERSION,
   type StepAnnotation,
   type StepCallout,
+  type StepChoice,
   type StepCodeBlock,
   type StepGuideV1,
   type StepItem,
@@ -22,7 +23,8 @@ import {
   clampDimension,
   slugifyId,
 } from './schema.js';
-import { stripMarkdownToPlainText } from './safeMarkdown.js';
+import { isSafeHref, stripMarkdownToPlainText } from './safeMarkdown.js';
+import { normalizeAnnotationColor } from './themes.js';
 
 export interface ValidationIssue {
   severity: 'error' | 'warning';
@@ -46,7 +48,6 @@ const VALID_THEMES = new Set<GuideThemeId>([
 const VALID_FRAMES = new Set<FrameStyle>(['none', 'browser', 'window', 'minimal']);
 const VALID_VIEW_MODES = new Set<ViewMode>(['tour', 'guide']);
 const VALID_STEP_KINDS = new Set<StepKind>(['image', 'note', 'code', 'diagram']);
-const VALID_COLORS = new Set<AnnotationColor>(['accent', 'amber', 'green', 'red']);
 const VALID_REDACTION_MODES = new Set<RedactionMode>(['pixelate', 'blur', 'solid']);
 const VALID_CALLOUT_TONES = new Set<CalloutTone>(['info', 'tip', 'warning']);
 const VALID_MIME_TYPES = new Set<MediaMimeType>([
@@ -378,6 +379,7 @@ export function validateStepGuide(
 
       switch (rawAnn.type) {
         case 'hotspot': {
+          const color = normalizeAnnotationColor(rawAnn.color);
           annotations.push({
             id: annId,
             type: 'hotspot',
@@ -387,14 +389,12 @@ export function validateStepGuide(
             stepBadge: typeof rawAnn.stepBadge === 'string' ? rawAnn.stepBadge : undefined,
             advanceOnClick:
               typeof rawAnn.advanceOnClick === 'boolean' ? rawAnn.advanceOnClick : true,
+            color,
           });
           break;
         }
         case 'highlight': {
-          const color =
-            typeof rawAnn.color === 'string' && VALID_COLORS.has(rawAnn.color as AnnotationColor)
-              ? (rawAnn.color as AnnotationColor)
-              : undefined;
+          const color = normalizeAnnotationColor(rawAnn.color);
           annotations.push({
             id: annId,
             type: 'highlight',
@@ -407,10 +407,7 @@ export function validateStepGuide(
           break;
         }
         case 'arrow': {
-          const color =
-            typeof rawAnn.color === 'string' && VALID_COLORS.has(rawAnn.color as AnnotationColor)
-              ? (rawAnn.color as AnnotationColor)
-              : undefined;
+          const color = normalizeAnnotationColor(rawAnn.color);
           annotations.push({
             id: annId,
             type: 'arrow',
@@ -432,12 +429,14 @@ export function validateStepGuide(
               message: 'Callout annotation requires non-empty text.',
             });
           }
+          const color = normalizeAnnotationColor(rawAnn.color);
           annotations.push({
             id: annId,
             type: 'callout',
             x: checkCoord('x', rawAnn.x),
             y: checkCoord('y', rawAnn.y),
             text: text || 'Note',
+            color,
           });
           break;
         }
@@ -656,6 +655,25 @@ export function validateStepGuide(
       };
     }
 
+    if (Array.isArray(rawStep.choices) && rawStep.choices.length > 0) {
+      const parsedChoices: StepChoice[] = [];
+      rawStep.choices.forEach((rawChoice, cIdx) => {
+        if (!isRecord(rawChoice)) return;
+        const label = typeof rawChoice.label === 'string' ? rawChoice.label.trim() : '';
+        const targetStepId =
+          typeof rawChoice.targetStepId === 'string' ? rawChoice.targetStepId.trim() : '';
+        if (!label || !targetStepId) return;
+        const cid =
+          typeof rawChoice.id === 'string' && rawChoice.id.trim()
+            ? rawChoice.id.trim()
+            : `ch-${String(cIdx + 1).padStart(2, '0')}`;
+        parsedChoices.push({ id: cid, label, targetStepId });
+      });
+      if (parsedChoices.length > 0) {
+        step.choices = parsedChoices;
+      }
+    }
+
     // Warn when unbaked redactions exist on source image so callers remember to bake on export
     if (
       step.media &&
@@ -699,6 +717,16 @@ export function validateStepGuide(
               ? input.brand.footerText
               : undefined,
           hideAttribution: Boolean(input.brand.hideAttribution),
+          ctaLabel:
+            typeof input.brand.ctaLabel === 'string' && input.brand.ctaLabel.trim()
+              ? input.brand.ctaLabel.trim()
+              : undefined,
+          ctaUrl:
+            typeof input.brand.ctaUrl === 'string' &&
+            input.brand.ctaUrl.trim() &&
+            isSafeHref(input.brand.ctaUrl.trim())
+              ? input.brand.ctaUrl.trim()
+              : undefined,
         }
       : undefined,
     steps,

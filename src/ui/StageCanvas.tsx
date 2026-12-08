@@ -13,7 +13,15 @@ import {
   clampCoord,
   nextAnnotationId,
 } from '../core/schema.js';
+import {
+  ANNOTATION_COLOR_PRESETS,
+  annotationMarkerId,
+  getContrastTextColor,
+  isHexColor,
+  resolveAnnotationColor,
+} from '../core/themes.js';
 import { sanitizeSvgMarkup } from '../core/validate.js';
+import { HighlightedCode } from './HighlightedCode.js';
 import { SafeMarkdownView } from './SafeMarkdownView.js';
 
 export type EditorTool =
@@ -92,17 +100,23 @@ const MIN_BOX_PERMILLE = 80;
 const MIN_ARROW_PERMILLE = 80;
 
 function colorToken(color?: AnnotationColor): string {
-  switch (color) {
-    case 'amber':
-      return 'var(--sg-amber)';
-    case 'green':
-      return 'var(--sg-green)';
-    case 'red':
-      return 'var(--sg-red)';
-    case 'accent':
-    default:
-      return 'var(--sg-accent)';
-  }
+  return resolveAnnotationColor(color);
+}
+
+function hotspotColorVars(color?: AnnotationColor): Record<string, string> {
+  if (!color) return {};
+  const resolved = resolveAnnotationColor(color);
+  const contrast = isHexColor(color)
+    ? getContrastTextColor(color)
+    : color === 'accent'
+      ? 'var(--sg-accent-contrast)'
+      : color === 'green'
+        ? 'var(--sg-green-contrast)'
+        : '#ffffff';
+  return {
+    '--sg-hotspot': resolved,
+    '--sg-hotspot-contrast': contrast,
+  };
 }
 
 function pct(permille: number): string {
@@ -344,7 +358,10 @@ export function StageCanvas({
               ) : null}
             </div>
             <pre class="sg-code-pre">
-              <code>{step.codeBlock?.code || '# Edit command in the Inspector panel'}</code>
+              <HighlightedCode
+                code={step.codeBlock?.code || '# Edit command in the Inspector panel'}
+                language={step.codeBlock?.language || 'bash'}
+              />
             </pre>
           </div>
         </article>
@@ -650,6 +667,13 @@ export function StageCanvas({
   const hotspots = step.annotations.filter(a => a.type === 'hotspot');
   const callouts = step.annotations.filter(a => a.type === 'callout');
   const zoomLoupes = step.annotations.filter(a => a.type === 'zoomLoupe');
+  const arrowMarkerColors: AnnotationColor[] = Array.from(
+    new Set<AnnotationColor>([
+      ...ANNOTATION_COLOR_PRESETS,
+      activeColor,
+      ...arrows.map(a => a.color ?? 'accent'),
+    ])
+  );
 
   const mediaW = step.media.width;
   const mediaH = step.media.height;
@@ -809,10 +833,10 @@ export function StageCanvas({
                       stroke-opacity="0.48"
                     />
                   </pattern>
-                  {(['accent', 'amber', 'green', 'red'] as const).map(c => (
+                  {arrowMarkerColors.map(c => (
                     <marker
-                      key={c}
-                      id={`sg-ed-arrow-${c}`}
+                      key={annotationMarkerId(c)}
+                      id={`sg-ed-arrow-${annotationMarkerId(c)}`}
                       markerWidth="8"
                       markerHeight="8"
                       refX="6"
@@ -945,7 +969,7 @@ export function StageCanvas({
                         stroke={strokeColor}
                         stroke-width={isSelected ? arrowStroke * 1.38 : arrowStroke}
                         stroke-linecap="round"
-                        marker-end={`url(#sg-ed-arrow-${colorKey})`}
+                        marker-end={`url(#sg-ed-arrow-${annotationMarkerId(colorKey)})`}
                       />
                       {isSelected ? (
                         <>
@@ -998,7 +1022,7 @@ export function StageCanvas({
                     stroke={colorToken(activeColor)}
                     stroke-width={arrowStroke}
                     stroke-dasharray={`${arrowStroke * 2.2} ${arrowStroke * 1.4}`}
-                    marker-end={`url(#sg-ed-arrow-${activeColor})`}
+                    marker-end={`url(#sg-ed-arrow-${annotationMarkerId(activeColor)})`}
                   />
                 ) : null}
 
@@ -1144,7 +1168,11 @@ export function StageCanvas({
                     key={co.id}
                     type="button"
                     class={coClass}
-                    style={{ left: pct(co.x), top: pct(co.y) }}
+                    style={{
+                      left: pct(co.x),
+                      top: pct(co.y),
+                      ...(co.color ? { borderColor: colorToken(co.color) } : {}),
+                    }}
                     title="Drag to move, double-click to edit text"
                     onPointerDown={e => startMoveDrag(e, co)}
                     onDblClick={e => {
@@ -1173,7 +1201,11 @@ export function StageCanvas({
                   <div
                     key={hs.id}
                     class="sg-hotspot-anchor"
-                    style={{ left: pct(hs.x), top: pct(hs.y) }}
+                    style={{
+                      left: pct(hs.x),
+                      top: pct(hs.y),
+                      ...hotspotColorVars(hs.color),
+                    }}
                   >
                     <button
                       type="button"

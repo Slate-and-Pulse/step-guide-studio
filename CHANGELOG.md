@@ -2,6 +2,26 @@
 
 All notable changes to Step Guide Studio are documented in this file.
 
+## [0.3.1] - 2026-12-08
+
+### Added
+- **Welcome / Starting Screen (`WelcomeScreen.tsx`):** First-time web visitors now land on a calm Start Screen (instead of silently loading demo slides) with 4 clear actions (*New Blank Guide*, *Start from Screenshot*, *Open `.stepguide` File*, *Explore Interactive Demo*), Workflow Templates, Starter Demos (*Preview Tour* or *Open in Editor*), Recent Local Guides, top-bar theme dots, direct paste/drag-and-drop entry, and a *Start Screen* item in the `⋮` menu.
+- **Custom & Preset Annotation Colors:** Extended `AnnotationColor` to support both theme presets (`accent`, `amber`, `green`, `red`) and custom `#rrggbb` hex colors across Arrows, Highlights, Hotspots, and Callouts (with dynamic SVG arrow marker defs and automatic WCAG hotspot badge text contrast). Upgraded the Inspector and Toolbar to visual color swatches + native custom color pickers that update selected annotations immediately.
+- **Step Guide Studio Pro Foundation (100% Offline Licensing):**
+  - Zero-backend Ed25519 offline license verification (`src/core/license.ts`, `SGS1.<payload>.<sig>`) and offline keypair/license minting CLI (`scripts/mint-license.mjs`).
+  - Calm `Step Guide Studio Pro` unlock dialog and contextual `PRO` touchpoints in the Welcome Screen, `⋮` menu, This Guide Settings, and Export dialogs.
+  - **White-Label & Saved Brand Kits (`src/core/brandKits.ts`):** Pro-gated `hideAttribution`, reusable local Brand Kits, direct local logo image upload, and customizable End-of-Tour CTA button (`brand.ctaLabel` + `brand.ctaUrl`).
+  - **AES-GCM-256 Password-Protected Offline HTML (`exportGuideToEncryptedHtml`):** Client-side `PBKDF2-SHA256` + `AES-GCM-256` encryption inside a single CSP-safe offline `.html` file across Web App, VS Code, and CLI (`stepguide export-html --password`).
+  - **Pure-JS Native Word (`.docx`) & PowerPoint (`.pptx`) Exporters (`docxExporter.ts`, `pptxExporter.ts`):** Zero-dependency OOXML generators embedding baked PNG screenshots, checklists, callouts, code blocks, branching paths, and tables across Web App, VS Code, and CLI (`stepguide export-docx`, `stepguide export-pptx`).
+  - **100% Local Animated Video Step-Reel Exporter (`videoExporter.ts`):** Records HD 1280x720 animated `.webm` walkthrough reels with baked screenshots, pulsing hotspots, arrows/highlights, and progress bars directly via Canvas + `MediaRecorder` in the browser.
+  - **Interactive Branching Choices (`step.choices`):** Add simple decision buttons (e.g., macOS vs Windows paths) in the Step Inspector with smart history-aware `Previous` navigation in Tour Mode and jump links in Scrollable Guide Mode.
+- **CSP-Safe Code Syntax Highlighting (`syntaxHighlight.ts`):** Zero-dependency token highlighting for `diff`, `bash`, `json`, `yaml`, `ts`/`js`, `python`, `html`, `css`, and `sql` across Editor, Preview, and exported HTML.
+- **Go-To-Market & Commercialisation Docs:** Added `docs/MARKETING_STRATEGY.md` and `docs/COMMERCIALISATION_PLAN.md`.
+
+### Improved
+- **Unified Guide Title Bar:** Embedded the circular **This guide settings** (`<IconSettings />`) button directly inside the right edge of a wider `.sg-title-bar` pill so it is visually distinct from the `Edit` / `Preview` mode toggle and leaves more room for longer guide titles.
+- **Footer Attribution Clarity:** Free guides with custom `footerText` now keep the subtle attribution link intact until white-label `hideAttribution` is enabled in Pro.
+
 ## [0.3.0] - 2026-12-08
 
 ### Added

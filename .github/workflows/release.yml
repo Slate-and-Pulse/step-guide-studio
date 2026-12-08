@@ -112,7 +112,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: release-vsix-${{ needs.check-release.outputs.version }}
-          path: step-guide-studio-${{ needs.check-release.outputs.version }}.vsix
+          path: dist/vsix/step-guide-studio-${{ needs.check-release.outputs.version }}.vsix
           retention-days: 30
 
   publish:

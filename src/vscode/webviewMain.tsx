@@ -1,4 +1,5 @@
 import { render } from 'preact';
+import type { SavedBrandKit } from '../core/brandKits.js';
 import type { StepFileRef, StepGuideV1, ViewMode } from '../core/schema.js';
 import { EditorApp } from '../ui/EditorApp.js';
 import type { StudioHostAdapter } from '../ui/hostAdapter.js';
@@ -41,8 +42,14 @@ const hostAdapter: StudioHostAdapter = {
       externalListeners.delete(listener);
     };
   },
-  async exportHtml(bakedGuide: StepGuideV1, defaultMode: ViewMode) {
-    vscodeApi.postMessage({ type: 'exportHtml', bakedGuide, defaultMode });
+  async exportHtml(bakedGuide: StepGuideV1, defaultMode: ViewMode, password?: string) {
+    vscodeApi.postMessage({ type: 'exportHtml', bakedGuide, defaultMode, password });
+  },
+  async exportDocx(bakedGuide: StepGuideV1) {
+    vscodeApi.postMessage({ type: 'exportDocx', bakedGuide });
+  },
+  async exportPptx(bakedGuide: StepGuideV1) {
+    vscodeApi.postMessage({ type: 'exportPptx', bakedGuide });
   },
   async exportMarkdown(bakedGuide: StepGuideV1, inlineImages: boolean) {
     vscodeApi.postMessage({ type: 'exportMarkdown', bakedGuide, inlineImages });
@@ -65,19 +72,32 @@ const hostAdapter: StudioHostAdapter = {
   openFileRef(fileRef: StepFileRef) {
     vscodeApi.postMessage({ type: 'openFileRef', fileRef });
   },
+  openGuide() {
+    vscodeApi.postMessage({ type: 'openGuide' });
+  },
   notify(message: string, level?: 'info' | 'warning' | 'error') {
     vscodeApi.postMessage({ type: 'notify', message, level });
+  },
+  saveProLicenseKey(key: string | null) {
+    vscodeApi.postMessage({ type: 'saveProLicense', key });
+  },
+  saveBrandKits(kits: SavedBrandKit[]) {
+    vscodeApi.postMessage({ type: 'saveBrandKits', kits });
   },
 };
 
 function mountApp(
   initialGuide: StepGuideV1,
   initialError?: string | null,
-  initialWorkspaceMode: 'edit' | 'preview' = 'edit'
+  initialWorkspaceMode: 'edit' | 'preview' = 'edit',
+  proLicenseKey?: string | null,
+  brandKits?: SavedBrandKit[]
 ): void {
   const root = document.getElementById('app');
   if (!root) return;
   mounted = true;
+  hostAdapter.initialProLicenseKey = proLicenseKey ?? null;
+  hostAdapter.initialBrandKits = brandKits ?? [];
   render(
     <EditorApp
       initialGuide={initialGuide}
@@ -95,7 +115,13 @@ window.addEventListener('message', (event: MessageEvent<ExtensionToWebviewMessag
 
   if (msg.type === 'init') {
     if (!mounted) {
-      mountApp(msg.guide, msg.error, msg.openMode ?? 'edit');
+      mountApp(
+        msg.guide,
+        msg.error,
+        msg.openMode ?? 'edit',
+        msg.proLicenseKey,
+        msg.brandKits
+      );
     } else {
       for (const listener of externalListeners) {
         listener(msg.guide);

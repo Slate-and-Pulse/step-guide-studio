@@ -29,8 +29,12 @@ import {
   sanitizeSvgMarkup,
   validateStepGuide,
 } from '../core/validate.js';
+import { normalizeAnnotationColor } from '../core/themes.js';
+import { exportGuideToDocxBytes } from '../export/docxExporter.js';
+import { exportGuideToPptxBytes } from '../export/pptxExporter.js';
 import {
   UnbakedRedactionError,
+  exportGuideToEncryptedHtml,
   exportGuideToInteractiveHtml,
 } from '../export/htmlExporter.js';
 import { exportGuideToMarkdown } from '../export/markdownExporter.js';
@@ -199,10 +203,7 @@ function parseRectArg(
       strength: 7,
     };
   }
-  const color: AnnotationColor =
-    extraPart === 'amber' || extraPart === 'green' || extraPart === 'red'
-      ? extraPart
-      : 'accent';
+  const color: AnnotationColor = normalizeAnnotationColor(extraPart) ?? 'accent';
   return {
     id: nextAnnotationId(existing, 'hl'),
     type: 'highlight',
@@ -217,10 +218,7 @@ function parseRectArg(
 function parseArrowArg(raw: string, existing: readonly StepAnnotation[]): StepAnnotation {
   const [coordsPart, colorPart] = raw.split(':');
   const [x1Str, y1Str, x2Str, y2Str] = (coordsPart ?? '').split(',');
-  const color: AnnotationColor =
-    colorPart === 'amber' || colorPart === 'green' || colorPart === 'red'
-      ? colorPart
-      : 'accent';
+  const color: AnnotationColor = normalizeAnnotationColor(colorPart) ?? 'accent';
   return {
     id: nextAnnotationId(existing, 'ar'),
     type: 'arrow',
@@ -268,7 +266,9 @@ Usage:
             [--svg "<svg>...</svg>"] [--svg-file ./diagram.svg]
   stepguide edit <file.stepguide> --ops <ops.json>
   stepguide validate <file.stepguide> [--fix]
-  stepguide export-html <file.stepguide> -o <out.html> [--mode tour|guide] [--allow-unbaked]
+  stepguide export-html <file.stepguide> -o <out.html> [--mode tour|guide] [--password <pw>] [--bake] [--allow-unbaked]
+  stepguide export-docx <file.stepguide> -o <out.docx> [--bake] [--allow-unbaked]
+  stepguide export-pptx <file.stepguide> -o <out.pptx> [--bake] [--allow-unbaked]
   stepguide export-md <file.stepguide> -o <out.md> [--assets-dir ./assets] [--inline] [--allow-unbaked]
   stepguide demo <demo-configure-2fa|demo-checkout-bug|demo-client-onboarding> -o <out.stepguide>
 `);
@@ -437,7 +437,7 @@ function applyBatchOps(
   return validated.guide;
 }
 
-export function runCli(argv: string[]): number {
+export async function runCli(argv: string[]): Promise<number> {
   const [command, ...rest] = argv;
   if (!command || command === '--help' || command === '-h') {
     printHelp();
@@ -740,6 +740,7 @@ export function runCli(argv: string[]): number {
         options: {
           output: { type: 'string', short: 'o' },
           mode: { type: 'string' },
+          password: { type: 'string' },
           bake: { type: 'boolean', default: false },
           'allow-unbaked': { type: 'boolean', default: false },
         },
@@ -759,18 +760,97 @@ export function runCli(argv: string[]): number {
       }
       const viewerJs = resolveDistAsset('viewer.js');
       const viewerCss = resolveDistAsset('viewer.css');
-      const html = exportGuideToInteractiveHtml(resolvedGuide, {
-        viewerJs,
-        viewerCss,
-        defaultViewMode: values.mode as ViewMode | undefined,
-        allowUnbakedRedactions: values['allow-unbaked'],
-      });
+      const html = values.password?.trim()
+        ? await exportGuideToEncryptedHtml(resolvedGuide, {
+            viewerJs,
+            viewerCss,
+            defaultViewMode: values.mode as ViewMode | undefined,
+            allowUnbakedRedactions: values['allow-unbaked'],
+            password: values.password.trim(),
+          })
+        : exportGuideToInteractiveHtml(resolvedGuide, {
+            viewerJs,
+            viewerCss,
+            defaultViewMode: values.mode as ViewMode | undefined,
+            allowUnbakedRedactions: values['allow-unbaked'],
+          });
       const absOut = path.resolve(outPath);
       fs.mkdirSync(path.dirname(absOut), { recursive: true });
       fs.writeFileSync(absOut, html, 'utf8');
       console.log(
-        JSON.stringify({ ok: true, output: absOut, bytes: Buffer.byteLength(html, 'utf8') })
+        JSON.stringify({
+          ok: true,
+          output: absOut,
+          encrypted: Boolean(values.password?.trim()),
+          bytes: Buffer.byteLength(html, 'utf8'),
+        })
       );
+      return 0;
+    }
+
+    if (command === 'export-docx') {
+      const { values, positionals } = parseArgs({
+        args: rest,
+        allowPositionals: true,
+        options: {
+          output: { type: 'string', short: 'o' },
+          bake: { type: 'boolean', default: false },
+          'allow-unbaked': { type: 'boolean', default: false },
+        },
+      });
+      const filePath = positionals[0];
+      const outPath = values.output;
+      if (!filePath || !outPath) {
+        throw new Error('Usage: stepguide export-docx <file.stepguide> -o <out.docx>');
+      }
+      const rawGuide = loadGuideFile(filePath);
+      let resolvedGuide = resolveSidecarMediaForExport(
+        rawGuide,
+        path.dirname(path.resolve(filePath))
+      );
+      if (values.bake) {
+        resolvedGuide = bakeStepGuideRedactionsInNode(resolvedGuide).guide;
+      }
+      const bytes = exportGuideToDocxBytes(resolvedGuide, {
+        allowUnbakedRedactions: values['allow-unbaked'],
+      });
+      const absOut = path.resolve(outPath);
+      fs.mkdirSync(path.dirname(absOut), { recursive: true });
+      fs.writeFileSync(absOut, Buffer.from(bytes));
+      console.log(JSON.stringify({ ok: true, output: absOut, bytes: bytes.byteLength }));
+      return 0;
+    }
+
+    if (command === 'export-pptx') {
+      const { values, positionals } = parseArgs({
+        args: rest,
+        allowPositionals: true,
+        options: {
+          output: { type: 'string', short: 'o' },
+          bake: { type: 'boolean', default: false },
+          'allow-unbaked': { type: 'boolean', default: false },
+        },
+      });
+      const filePath = positionals[0];
+      const outPath = values.output;
+      if (!filePath || !outPath) {
+        throw new Error('Usage: stepguide export-pptx <file.stepguide> -o <out.pptx>');
+      }
+      const rawGuide = loadGuideFile(filePath);
+      let resolvedGuide = resolveSidecarMediaForExport(
+        rawGuide,
+        path.dirname(path.resolve(filePath))
+      );
+      if (values.bake) {
+        resolvedGuide = bakeStepGuideRedactionsInNode(resolvedGuide).guide;
+      }
+      const bytes = exportGuideToPptxBytes(resolvedGuide, {
+        allowUnbakedRedactions: values['allow-unbaked'],
+      });
+      const absOut = path.resolve(outPath);
+      fs.mkdirSync(path.dirname(absOut), { recursive: true });
+      fs.writeFileSync(absOut, Buffer.from(bytes));
+      console.log(JSON.stringify({ ok: true, output: absOut, bytes: bytes.byteLength }));
       return 0;
     }
 
@@ -874,8 +954,9 @@ const isMain =
   path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 
 if (isMain) {
-  const code = runCli(process.argv.slice(2));
-  if (code >= 0) {
-    process.exit(code);
-  }
+  void runCli(process.argv.slice(2)).then(code => {
+    if (code >= 0) {
+      process.exit(code);
+    }
+  });
 }

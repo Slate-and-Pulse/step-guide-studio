@@ -1,6 +1,5 @@
 import { render } from 'preact';
-import { STARTER_DEMOS } from '../core/demos.js';
-import type { StepGuideV1 } from '../core/schema.js';
+import { type StepGuideV1, createEmptyGuide } from '../core/schema.js';
 import { EditorApp } from '../ui/EditorApp.js';
 import { fetchRemoteStepGuide, loadActiveGuideLocally } from './localStore.js';
 
@@ -51,8 +50,10 @@ async function bootWebApp(): Promise<void> {
     initialGuide = await loadActiveGuideLocally();
   }
 
+  let showWelcome = false;
   if (!initialGuide) {
-    initialGuide = structuredClone(STARTER_DEMOS[0]!);
+    initialGuide = createEmptyGuide({ title: 'Untitled Step Guide' });
+    showWelcome = true;
   }
 
   render(
@@ -60,6 +61,7 @@ async function bootWebApp(): Promise<void> {
       initialGuide={initialGuide}
       initialReadOnlyUrl={readOnlyUrl}
       initialError={initialError}
+      initialShowWelcome={showWelcome}
     />,
     rootEl
   );
