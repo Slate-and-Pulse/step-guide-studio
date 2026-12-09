@@ -1360,6 +1360,34 @@
   flex: 1 1 auto;
 }
 
+.sg-preview-pane-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  overflow: auto;
+  background: var(--sg-bg);
+}
+
+.sg-confirm-dialog {
+  width: min(440px, calc(100vw - 32px));
+}
+
+.sg-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.sg-popover-item-danger {
+  color: var(--sg-red);
+}
+
+.sg-icon-toggle-danger:not(:disabled):hover {
+  color: var(--sg-red);
+  border-color: color-mix(in srgb, var(--sg-red) 45%, var(--sg-border));
+}
+
 /* Native <dialog> modals following Modern Web Guidance */
 .sg-dialog {
   width: min(560px, calc(100vw - 32px));

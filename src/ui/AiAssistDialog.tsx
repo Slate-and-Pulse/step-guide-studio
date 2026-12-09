@@ -96,15 +96,15 @@ export function AiAssistDialog({
         </div>
 
         <p class="sg-dialog-note">
-          Core editing works 100% offline without AI. Text-only assist never uploads your
-          screenshots, and API keys stay strictly in local browser storage.
+          Everything works 100% offline without AI. Optional writing help only sends step text
+          (never your screenshots), and any API key stays privately in your browser.
         </p>
 
         {tab === 'actions' ? (
           <div class="sg-ai-actions-stack">
             <div class="sg-ai-card">
               <div class="sg-section-row">
-                <strong>1. Polish Current Step Copy</strong>
+                <strong>1. Polish This Step</strong>
                 <button
                   type="button"
                   class="sg-btn sg-btn-primary sg-btn-xs"
@@ -115,14 +115,14 @@ export function AiAssistDialog({
                 </button>
               </div>
               <p class="sg-meta-line">
-                Tightens the active step title and Markdown notes without touching screenshots or coordinates.
+                Makes the current step title and instructions clearer without changing your screenshots or callouts.
               </p>
             </div>
 
             <div class="sg-ai-card">
-              <strong>2. Rewrite Whole Guide for Audience</strong>
+              <strong>2. Adapt Whole Guide for Your Audience</strong>
               <p class="sg-meta-line">
-                Adapts copy across all steps while preserving every screenshot, hotspot, and redaction box.
+                Adjusts tone across all steps while keeping every screenshot, hotspot, and hidden area intact.
               </p>
               <div class="sg-inline-row">
                 <select
@@ -151,15 +151,15 @@ export function AiAssistDialog({
             </div>
 
             <div class="sg-ai-card">
-              <strong>3. Draft New Guide from Outline</strong>
+              <strong>3. Draft a Guide from Rough Notes</strong>
               <p class="sg-meta-line">
-                Paste rough bullets or a procedure to generate structured screen, code, and checklist steps.
+                Paste bullet points or rough process notes to turn them into ready-to-edit steps and checklists.
               </p>
               <textarea
                 class="sg-textarea"
                 rows={4}
                 value={outlineText}
-                placeholder={'Deploy Staging Hotfix\n- Open Admin Console and pause job queue\n- Run `npm run migrate:staging`\n- Verify healthcheck and resume queue'}
+                placeholder={'Approve a Vendor Invoice\n- Open the Finance portal and select Pending Invoices\n- Check the PO number and invoice total\n- Hide vendor bank details before sharing\n- Click Approve for Payment'}
                 onInput={e => setOutlineText((e.currentTarget as HTMLTextAreaElement).value)}
               />
               <div class="sg-ai-card-foot">

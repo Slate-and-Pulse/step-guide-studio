@@ -14,15 +14,15 @@ function makeFreshId(prefix: string): string {
 
 export const WORKFLOW_TEMPLATES: readonly GuideTemplate[] = [
   {
-    id: 'pr-walkthrough',
-    name: 'PR / Feature Walkthrough',
-    summary: 'Context summary, before/after screenshot steps, code link, and verification checklist.',
-    badge: 'Engineering',
+    id: 'software-howto',
+    name: 'Software How-To Guide',
+    summary: 'Step-by-step screen walkthrough with click targets, helpful tips, and a quick wrap-up check.',
+    badge: 'General',
     create: () => {
       const guide = createEmptyGuide({
-        id: makeFreshId('pr-walkthrough'),
-        title: 'PR Walkthrough: Feature Summary',
-        subtitle: 'Visual tour of changes, key files, and local verification steps',
+        id: makeFreshId('how-to-guide'),
+        title: 'How to Complete [Task Name]',
+        subtitle: 'Clear click-through guide for teammates and customers',
         theme: 'paper-light',
         frameStyle: 'browser',
         defaultViewMode: 'tour',
@@ -31,98 +31,39 @@ export const WORKFLOW_TEMPLATES: readonly GuideTemplate[] = [
         {
           id: 'step-01',
           kind: 'note',
-          title: 'Overview & Scope of Changes',
+          title: 'Before you begin',
           bodyMarkdown:
-            'Summarize **what changed**, **why**, and any breaking behavior.\n\n| Area | Change | Risk |\n| :--- | :--- | :--- |\n| UI | Updated layout & readability | Low |\n| API | Backward-compatible schema | Low |',
-          callout: {
-            tone: 'info',
-            text: 'Use the file link below to jump straight to the primary entry point in VS Code.',
-          },
+            'Briefly explain **who this guide is for**, **how long it takes**, and what people need before starting:\n\n- [ ] Signed in to the right workspace or portal\n- [ ] Any required files or approval details ready',
           annotations: [],
-          metadata: {
-            source: 'manual',
-            fileRef: { path: 'src/index.ts', startLine: 1, endLine: 25, symbol: 'init' },
-          },
+          metadata: { source: 'manual' },
         },
         {
           id: 'step-02',
           kind: 'image',
-          title: 'Visual UI Change (Paste Screenshot)',
+          title: 'Open the starting screen (Paste Screenshot)',
           bodyMarkdown:
-            'Paste (`Ctrl+V`) or drop a screenshot showing the updated screen, then drop a numbered hotspot on the key control.',
+            'Press **Ctrl+V** (or drag an image here) to add your first screenshot, then place a numbered **Hotspot** on the button people should click.',
           annotations: [],
           metadata: { source: 'manual' },
         },
         {
           id: 'step-03',
-          kind: 'code',
-          title: 'Run Local Tests & Verify',
-          bodyMarkdown: 'Execute the test suite before approving or merging:',
-          codeBlock: {
-            language: 'bash',
-            code: 'npm run typecheck\nnpm test',
-            caption: 'Verify build and tests pass locally',
-          },
+          kind: 'image',
+          title: 'Complete the key action (Paste Screenshot)',
+          bodyMarkdown:
+            'Add the next screenshot and use **Highlight** or **Arrow** to point out any important fields. Use **Hide Info** to cover customer names, emails, or account numbers.',
           annotations: [],
           metadata: { source: 'manual' },
         },
         {
           id: 'step-04',
           kind: 'note',
-          title: 'Reviewer Verification Checklist',
+          title: 'Wrap-up checklist',
           bodyMarkdown:
-            '- [ ] Checked UI behavior in both Light and Dark themes\n- [ ] Verified no sensitive credentials or PII appear in screenshots\n- [ ] Confirmed unit and E2E tests pass',
-          annotations: [],
-          metadata: { source: 'manual' },
-        },
-      ];
-      return guide;
-    },
-  },
-  {
-    id: 'bug-repro',
-    name: 'Bug Reproduction Report',
-    summary: 'Environment details, exact click path screenshots, expected vs actual, and logs.',
-    badge: 'QA / Support',
-    create: () => {
-      const guide = createEmptyGuide({
-        id: makeFreshId('bug-repro'),
-        title: 'Bug Report: Describe Issue Here',
-        subtitle: 'Deterministic local reproduction steps with redacted screenshots',
-        theme: 'warm-editorial',
-        frameStyle: 'browser',
-        defaultViewMode: 'tour',
-      });
-      guide.steps = [
-        {
-          id: 'step-01',
-          kind: 'note',
-          title: 'Environment & Summary',
-          bodyMarkdown:
-            '**Expected:** Action completes without errors.\n\n**Actual:** Describe the failure or visual glitch.\n\n| Field | Value |\n| :--- | :--- |\n| Version | v0.3.1 |\n| Browser / OS | Chrome / Linux |',
+            'Confirm everything is complete:\n\n- [ ] Changes saved and confirmation message visible\n- [ ] Next team or stakeholder notified if needed',
           callout: {
-            tone: 'warning',
-            text: 'Use Redact PII (R) over customer emails, tokens, or account IDs before sharing.',
-          },
-          annotations: [],
-          metadata: { source: 'manual' },
-        },
-        {
-          id: 'step-02',
-          kind: 'image',
-          title: 'Step to Trigger Issue (Paste Screenshot)',
-          bodyMarkdown: 'Paste the screenshot right before clicking the failing control.',
-          annotations: [],
-          metadata: { source: 'manual' },
-        },
-        {
-          id: 'step-03',
-          kind: 'code',
-          title: 'Console Error / Stack Trace',
-          codeBlock: {
-            language: 'text',
-            code: 'Error: Paste console output or HTTP 500 payload here',
-            caption: 'Observed console error',
+            tone: 'tip',
+            text: 'Export as Single-File HTML to share a click-through guide that opens in any browser.',
           },
           annotations: [],
           metadata: { source: 'manual' },
@@ -132,15 +73,15 @@ export const WORKFLOW_TEMPLATES: readonly GuideTemplate[] = [
     },
   },
   {
-    id: 'it-runbook',
-    name: 'IT / Ops SOP Runbook',
-    summary: 'Prerequisites, clickable UI steps, terminal verification, and rollback checklist.',
-    badge: 'IT / MSP',
+    id: 'process-sop',
+    name: 'Team Process / SOP',
+    summary: 'Standard procedure with prerequisites, owners table, key screen steps, and sign-off checklist.',
+    badge: 'Operations',
     create: () => {
       const guide = createEmptyGuide({
-        id: makeFreshId('it-runbook'),
-        title: 'SOP Runbook: Standard Procedure',
-        subtitle: 'Offline-ready operational guide with interactive verification tasks',
+        id: makeFreshId('team-sop'),
+        title: 'Standard Procedure: [Process Name]',
+        subtitle: 'Printable team guide with ownership and verification checks',
         theme: 'paper-light',
         frameStyle: 'window',
         defaultViewMode: 'guide',
@@ -149,12 +90,12 @@ export const WORKFLOW_TEMPLATES: readonly GuideTemplate[] = [
         {
           id: 'step-01',
           kind: 'note',
-          title: 'Prerequisites & Access Check',
+          title: 'Purpose, timing & owners',
           bodyMarkdown:
-            'Confirm these requirements before starting:\n\n- [ ] VPN connected and admin role granted\n- [ ] Change ticket approved\n- [ ] Backup snapshot confirmed',
+            'Outline when this process runs and who is responsible.\n\n| Role | Responsibility | Timing |\n| :--- | :--- | :--- |\n| Owner | Prepares & submits | Weekly / Monthly |\n| Reviewer | Checks accuracy & approves | Within 2 business days |',
           callout: {
-            tone: 'tip',
-            text: 'Export to Single-File HTML to attach directly to your internal wiki or ticket.',
+            tone: 'info',
+            text: 'Switch to Scrollable Guide view to print or save a clean PDF copy for your team handbook.',
           },
           annotations: [],
           metadata: { source: 'manual' },
@@ -162,21 +103,18 @@ export const WORKFLOW_TEMPLATES: readonly GuideTemplate[] = [
         {
           id: 'step-02',
           kind: 'image',
-          title: 'Configure Target Setting (Paste Screenshot)',
+          title: 'Update the main dashboard or form (Paste Screenshot)',
           bodyMarkdown:
-            'Paste the admin console screen and highlight the exact toggle or form fields to update.',
+            'Drop a screenshot of the screen your team uses and highlight the exact fields or controls to update.',
           annotations: [],
           metadata: { source: 'manual' },
         },
         {
           id: 'step-03',
-          kind: 'code',
-          title: 'Post-Change Health Check',
-          codeBlock: {
-            language: 'bash',
-            code: 'curl -fsS https://internal.example.local/healthz',
-            caption: 'Confirm service returns HTTP 200 OK',
-          },
+          kind: 'note',
+          title: 'Final review & sign-off',
+          bodyMarkdown:
+            'Complete these checks before closing out the task:\n\n- [ ] All required numbers or attachments verified\n- [ ] Private customer or employee data hidden before external sharing\n- [ ] Status updated in your team tracker',
           annotations: [],
           metadata: { source: 'manual' },
         },
@@ -186,45 +124,97 @@ export const WORKFLOW_TEMPLATES: readonly GuideTemplate[] = [
   },
   {
     id: 'onboarding-checklist',
-    name: 'Onboarding Checklist',
-    summary: 'Welcome guide, setup commands, and interactive first-day verification tasks.',
-    badge: 'Team',
+    name: 'New Hire Onboarding',
+    summary: 'Welcoming first-week handbook with checklists, key contacts table, and workspace setup.',
+    badge: 'People & HR',
     create: () => {
       const guide = createEmptyGuide({
-        id: makeFreshId('onboarding-checklist'),
-        title: 'New Team Member Onboarding',
-        subtitle: 'Step-by-step workstation setup and first-week checklist',
-        theme: 'midnight-slate',
+        id: makeFreshId('onboarding-guide'),
+        title: 'Welcome to the Team: First-Week Guide',
+        subtitle: 'Everything you need to settle in during your first week',
+        theme: 'warm-editorial',
         frameStyle: 'minimal',
-        defaultViewMode: 'tour',
+        defaultViewMode: 'guide',
       });
       guide.steps = [
         {
           id: 'step-01',
           kind: 'note',
-          title: 'Day 1 Accounts & Access',
+          title: 'Day 1 essentials',
           bodyMarkdown:
-            'Check off each item as you complete it:\n\n- [ ] Enable hardware/app 2FA on SSO account\n- [ ] Join core team channels\n- [ ] Verify repository SSH key access',
+            'Check off each item as you go:\n\n- [ ] Sign in to company email and team chat\n- [ ] Meet your onboarding buddy\n- [ ] Review your first-week calendar and intro sessions',
           annotations: [],
           metadata: { source: 'manual' },
         },
         {
           id: 'step-02',
-          kind: 'code',
-          title: 'Bootstrap Local Dev Environment',
-          codeBlock: {
-            language: 'bash',
-            code: 'git clone git@github.com:org/repo.git\ncd repo && npm install && npm test',
-            caption: 'Clone repository and run initial verification',
-          },
+          kind: 'note',
+          title: 'Key contacts & helpful links',
+          bodyMarkdown:
+            '| Topic | Who to contact | Where to reach them |\n| :--- | :--- | :--- |\n| Payroll & benefits | People Team | people@company.com |\n| Laptop & logins | IT Helpdesk | #it-help |\n| Role & goals | Your Manager | Weekly 1:1 |',
           annotations: [],
           metadata: { source: 'manual' },
         },
         {
           id: 'step-03',
           kind: 'image',
-          title: 'Verify Local App Running (Paste Screenshot)',
-          bodyMarkdown: 'Drop a reference screenshot of the expected local dashboard.',
+          title: 'Set up your main workspace tool (Paste Screenshot)',
+          bodyMarkdown:
+            'Add a screenshot of your company intranet, portal, or core app so new hires immediately recognize where to click.',
+          annotations: [],
+          metadata: { source: 'manual' },
+        },
+      ];
+      return guide;
+    },
+  },
+  {
+    id: 'issue-report',
+    name: 'Issue or Support Report',
+    summary: 'Clear summary of what went wrong, annotated screenshot, and optional technical details.',
+    badge: 'IT & Support',
+    create: () => {
+      const guide = createEmptyGuide({
+        id: makeFreshId('issue-report'),
+        title: 'Issue Report: [Short Summary]',
+        subtitle: 'Exact steps to reproduce an issue with private details hidden',
+        theme: 'midnight-slate',
+        frameStyle: 'browser',
+        defaultViewMode: 'tour',
+      });
+      guide.steps = [
+        {
+          id: 'step-01',
+          kind: 'note',
+          title: 'What happened vs. what was expected',
+          bodyMarkdown:
+            '**What should happen:** Describe the expected outcome.\n\n**What happened instead:** Describe the error message or unexpected behavior.\n\n| Detail | Value |\n| :--- | :--- |\n| App / Website | Name and page |\n| Browser & Device | e.g. Chrome on Windows |',
+          callout: {
+            tone: 'warning',
+            text: 'Use Hide Info (6) to cover customer emails, phone numbers, or account IDs before sharing.',
+          },
+          annotations: [],
+          metadata: { source: 'manual' },
+        },
+        {
+          id: 'step-02',
+          kind: 'image',
+          title: 'Where the issue appeared (Paste Screenshot)',
+          bodyMarkdown:
+            'Paste a screenshot showing the screen right when the issue happened, and highlight the button or error message.',
+          annotations: [],
+          metadata: { source: 'manual' },
+        },
+        {
+          id: 'step-03',
+          kind: 'code',
+          title: 'Error message or technical details (Optional)',
+          bodyMarkdown: 'Paste any error code, reference ID, or log snippet if helpful for Support or IT.',
+          codeBlock: {
+            language: 'text',
+            code: 'Paste error message or reference number here (optional)',
+            caption: 'Error details',
+          },
           annotations: [],
           metadata: { source: 'manual' },
         },

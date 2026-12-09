@@ -2,6 +2,23 @@
 
 All notable changes to Step Guide Studio are documented in this file.
 
+## [0.3.2] - 2026-12-09
+
+### Added
+- **Direct New Guide & Clear Guide Actions (Web + VS Code):** Added a dedicated **New** button right in the top bar (and `⋮` menu) across both the Web App and VS Code extension, plus a **Clear Current Guide** action (accessible from the Steps sidebar, `⋮` menu, and `My Guides & Files`) backed by a safe confirmation dialog (`Cancel` autofocused, undoable with `Ctrl+Z`).
+- **Full-Screen Preview & Single-Bar Preview Header:** Collapsed embedded Preview's double top chrome into one unified slim bar (`Interactive Tour / Scrollable Guide`, inline `Previous / Step X of Y / Next Step`, `Print / PDF`, and a **Full Screen** toggle icon with `F` / `Esc` shortcuts) that hides the editor header completely for distraction-free presenting and reviewing. Also added a Full Screen icon toggle to standalone exported HTML walkthroughs.
+- **Brand-New Corporate Example Guides & Broadened Starter Templates:** Replaced the previous IT/dev-only starter demos with 3 everyday workplace examples:
+  1. **Submit a Travel Expense Report (8 steps, Finance & Operations):** Flagship interactive tour showcasing click targets, arrows, callouts, hiding private card/address info, Zoom Loupe magnification, domestic vs. international choice buttons, an approval flow diagram, and a final checklist.
+  2. **New Hire First-Week Welcome Guide (4 steps, People & Workplace):** Non-UI printable onboarding handbook with interactive checklists, a key-contacts directory table, and a 30-day visual roadmap diagram.
+  3. **Set Up Two-Step Sign-In for Your Work Account (4 steps, IT Helpdesk):** Approachable everyday employee IT self-service guide.
+  Also broadened the 4 Starter Templates (*Software How-To Guide*, *Team Process / SOP*, *New Hire Onboarding*, *Issue or Support Report*).
+
+### Improved
+- **Plain-English Copywriting Pass:** Rewrote technical phrasing across the Welcome Screen, Editor toolbar, Steps sidebar, Details inspector, Export dialog, Pro dialog, AI Assist dialog, and HTML metadata for everyday corporate readability (e.g., *Hide Info* instead of *Redact PII*, *Step instructions* instead of *Notes (Safe Markdown)*, *Diagram* instead of *SVG Diagram Markup*, plain-English privacy & password descriptions).
+
+### Fixed
+- **Deleting the Active Local Guide:** Deleting the currently active guide in `My Guides & Files` now switches cleanly to the next saved guide (or a fresh blank guide) instead of being re-saved on the next autosave.
+
 ## [0.3.1] - 2026-12-08
 
 ### Added

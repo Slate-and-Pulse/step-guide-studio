@@ -147,7 +147,7 @@ function renderStepHeaderAndProse(
         <SafeMarkdownView markdown={step.bodyMarkdown} />
       ) : step.kind === 'note' ? (
         <p class="sg-muted-hint">
-          Add notes, checklists (- [ ] Item), tables, or prerequisites in the Inspector panel on the right.
+          Write your step instructions, checklists (- [ ] Item), or tables in the Details panel on the right.
         </p>
       ) : null}
       {step.callout ? (
@@ -384,7 +384,7 @@ export function StageCanvas({
             </div>
           ) : (
             <div class="sg-dropzone-empty">
-              <p>Paste sanitized SVG markup in the Inspector panel on the right to render a diagram step.</p>
+              <p>Paste a diagram graphic (SVG) in the Details panel on the right to display a flowchart or visual here.</p>
             </div>
           )}
         </article>
@@ -400,7 +400,7 @@ export function StageCanvas({
           <div class="sg-dropzone-empty">
             <h3>Add a screenshot for Step {stepNumber}</h3>
             <p>
-              Press <kbd>Ctrl+V</kbd> / <kbd>Cmd+V</kbd> to paste from clipboard, drag and drop a PNG/JPG/WebP image anywhere, or pick a file below.
+              Press <kbd>Ctrl+V</kbd> / <kbd>Cmd+V</kbd> to paste from your clipboard, drag and drop an image anywhere here, or pick a file below.
             </p>
             <div class="sg-dropzone-actions">
               <button type="button" class="sg-btn sg-btn-primary" onClick={onTriggerUploadImage}>

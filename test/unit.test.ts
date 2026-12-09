@@ -509,8 +509,9 @@ describe('Destructive pixel-baked redaction engine', () => {
 });
 
 describe('Starter demos, HTML exporter, and Markdown exporter', () => {
-  it('validates all 3 built-in starter demos cleanly', () => {
+  it('validates all 3 built-in starter demos and 4 starter templates cleanly', () => {
     assert.equal(STARTER_DEMOS.length, 3);
+    assert.ok(STARTER_DEMOS[0]!.steps.length >= 7, 'Flagship demo should have at least 7 steps');
     for (const demo of STARTER_DEMOS) {
       const result = validateStepGuide(demo, { fix: false });
       assert.equal(
@@ -518,7 +519,17 @@ describe('Starter demos, HTML exporter, and Markdown exporter', () => {
         true,
         `Starter demo "${demo.id}" failed validation: ${JSON.stringify(result.issues)}`
       );
-      assert.ok(demo.steps.length >= 2);
+      assert.ok(demo.steps.length >= 4);
+    }
+    assert.equal(WORKFLOW_TEMPLATES.length, 4);
+    for (const tpl of WORKFLOW_TEMPLATES) {
+      const created = tpl.create();
+      const result = validateStepGuide(created, { fix: false });
+      assert.equal(
+        result.valid,
+        true,
+        `Starter template "${tpl.id}" failed validation: ${JSON.stringify(result.issues)}`
+      );
     }
   });
 
@@ -574,19 +585,19 @@ describe('Starter demos, HTML exporter, and Markdown exporter', () => {
   });
 
   it('exports clean Markdown with extracted relative assets and hotspot click targets', () => {
-    const checkoutDemo = STARTER_DEMOS[1]!;
-    const result = exportGuideToMarkdown(checkoutDemo, {
+    const expenseDemo = STARTER_DEMOS[0]!;
+    const result = exportGuideToMarkdown(expenseDemo, {
       assetMode: 'relative',
       assetsDir: './guide-assets',
+      allowUnbakedRedactions: true,
     });
 
-    assert.ok(result.markdown.includes('# Reproduce & Fix Checkout 504 Timeout'));
-    assert.ok(result.markdown.includes('**Click target:** Click Complete Order'));
-    assert.ok(result.markdown.includes('```bash'));
+    assert.ok(result.markdown.includes('# Submit a Travel Expense Report'));
+    assert.ok(result.markdown.includes('**Click target:** Click + New Expense Report'));
     assert.ok(result.markdown.includes('!['));
     assert.ok(result.markdown.includes('./guide-assets/step-01.svg'));
-    assert.ok(result.markdown.includes('./guide-assets/step-03.svg'));
-    assert.equal(result.assets.length, 2);
+    assert.ok(result.markdown.includes('./guide-assets/step-07.svg'));
+    assert.equal(result.assets.length, 5);
   });
 
   it('exports callout annotations and sanitizes diagramSvg in Markdown export', () => {
@@ -636,9 +647,9 @@ describe('Optional zero-backend AI Assist', () => {
     const step = structuredClone(STARTER_DEMOS[0]!.steps[0]!);
     step.title = 'step 1: click security settings.';
     step.bodyMarkdown = '';
-    const polished = await polishStepCopy(step, 'Admin Guide', demoConfig);
+    const polished = await polishStepCopy(step, 'Expense Guide', demoConfig);
     assert.equal(polished.title, 'Click security settings');
-    assert.ok(polished.bodyMarkdown.includes('Click Security & 2FA'));
+    assert.ok(polished.bodyMarkdown.includes('Click + New Expense Report'));
     assert.ok(polished.callout?.text.includes('redacted'));
   });
 

@@ -82,10 +82,10 @@ describe('Playwright E2E - Web Editor & Exported Standalone HTML Viewer', () => 
     await page.waitForSelector('[data-testid="welcome-screen"]');
     await page.getByRole('button', { name: /Explore Interactive Demo/i }).click();
 
-    // Starter demo loads with 3 steps
+    // Starter demo loads with 8 steps (Submit a Travel Expense Report)
     await page.waitForSelector('.sg-step-item');
     const stepCount = await page.locator('.sg-step-item').count();
-    assert.equal(stepCount, 3);
+    assert.equal(stepCount, 8);
 
     // Select Hotspot tool via accessible toolbar and place an extra hotspot on stage
     const hotspotTool = page.getByRole('button', { name: 'Hotspot', exact: true });
@@ -107,10 +107,10 @@ describe('Playwright E2E - Web Editor & Exported Standalone HTML Viewer', () => 
     const aiPolishBtn = page.getByRole('button', { name: 'AI Polish', exact: true });
     await aiPolishBtn.click();
 
-    // Switch to Preview mode and verify interactive preview works
+    // Switch to Preview mode and verify unified single preview bar works
     await page.getByRole('button', { name: 'Preview', exact: true }).click();
     await page.waitForSelector('.sg-tour-card');
-    assert.ok((await page.locator('.sg-progress-text').textContent()).includes('Step 1 of 3'));
+    assert.ok((await page.locator('.sg-progress-text').textContent()).includes('Step 1 of 8'));
     await page.getByRole('button', { name: 'Edit', exact: true }).click();
 
     // Open native Export <dialog> and download single-file Interactive HTML
@@ -128,12 +128,12 @@ describe('Playwright E2E - Web Editor & Exported Standalone HTML Viewer', () => 
     assert.ok(exportedHtml.includes('Content-Security-Policy'));
     assert.ok(!exportedHtml.includes('"type":"redaction"'), 'Exported HTML must strip redaction rects');
     assert.ok(
-      !exportedHtml.includes('ACME-9941-K8Q2-77PL-SECRET'),
-      'Unbaked secret recovery key must not appear in exported HTML source'
+      !exportedHtml.includes('4532-8819-3304-8841'),
+      'Unbaked card number must not appear in exported HTML source'
     );
     assert.ok(
-      !exportedHtml.includes('admin@acme-corp.internal'),
-      'Unbaked admin email must not appear in exported HTML source'
+      !exportedHtml.includes('claire.bennett@northstar-co.internal'),
+      'Unbaked employee email must not appear in exported HTML source'
     );
 
     assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join('; ')}`);
@@ -169,9 +169,13 @@ describe('Playwright E2E - Web Editor & Exported Standalone HTML Viewer', () => 
     );
 
     await page.locator('.sg-hotspot-btn').first().click();
-    assert.ok((await page.locator('.sg-progress-text').textContent()).includes('Step 2 of 3'));
+    assert.ok((await page.locator('.sg-progress-text').textContent()).includes('Step 2 of 8'));
 
-    // Step 2: verify the solid-redacted recovery key box region has uniform solid pixels (0 contrast variance)
+    // Step 2 -> Step 3 (Hotel receipt with solid card number redaction)
+    await page.locator('.sg-hotspot-btn').first().click();
+    assert.ok((await page.locator('.sg-progress-text').textContent()).includes('Step 3 of 8'));
+
+    // Step 3: verify the solid-redacted card number box region has uniform solid pixels (0 contrast variance)
     const redactionVariance = await page.evaluate(async () => {
       const img = document.querySelector('.sg-stage-img');
       if (!img) return -1;
@@ -181,10 +185,10 @@ describe('Playwright E2E - Web Editor & Exported Standalone HTML Viewer', () => 
       canvas.height = img.naturalHeight;
       const ctx = canvas.getContext('2d');
       ctx.drawImage(img, 0, 0);
-      // Sample interior of Step 2 solid redaction rect (x: 27.2%..63.1%, y: 49.4%..55.5%)
-      const sx = Math.round(canvas.width * 0.32);
+      // Sample interior of Step 3 solid redaction rect (x: 46.9%..82.0%, y: 49.4%..55.3%)
+      const sx = Math.round(canvas.width * 0.52);
       const sy = Math.round(canvas.height * 0.515);
-      const sw = Math.round(canvas.width * 0.25);
+      const sw = Math.round(canvas.width * 0.24);
       const sh = Math.round(canvas.height * 0.025);
       const data = ctx.getImageData(sx, sy, sw, sh).data;
       let minR = 255;
@@ -200,18 +204,26 @@ describe('Playwright E2E - Web Editor & Exported Standalone HTML Viewer', () => 
       `Expected uniform baked solid redaction pixels (spread <= 8), got ${redactionVariance}`
     );
 
-    // Click Step 2 hotspot -> advances to Step 3 (Note checklist step)
+    // Step 3 -> Step 4 (Line items with Zoom Loupe) -> Step 5 (Branching choice buttons)
     await page.locator('.sg-hotspot-btn').first().click();
-    assert.ok((await page.locator('.sg-progress-text').textContent()).includes('Step 3 of 3'));
+    assert.ok((await page.locator('.sg-progress-text').textContent()).includes('Step 4 of 8'));
+    await page.locator('.sg-hotspot-btn').first().click();
+    assert.ok((await page.locator('.sg-progress-text').textContent()).includes('Step 5 of 8'));
 
-    // Click Finish -> Completion screen
+    // Click branching choice "Domestic trip (same currency)" -> jumps straight to Step 7 (Diagram)
+    await page.getByRole('button', { name: /Domestic trip/i }).click();
+    assert.ok((await page.locator('.sg-progress-text').textContent()).includes('Step 7 of 8'));
+
+    // Step 7 -> Step 8 (Final checklist) -> Finish
+    await page.getByRole('button', { name: 'Next Step', exact: true }).click();
+    assert.ok((await page.locator('.sg-progress-text').textContent()).includes('Step 8 of 8'));
     await page.getByRole('button', { name: 'Finish', exact: true }).click();
     await page.waitForSelector('.sg-complete-card');
     assert.ok((await page.locator('.sg-complete-card h2').textContent()).includes('Walkthrough Complete'));
 
-    // Switch to Scrollable Guide Mode -> verify all 3 steps render in ordered list
+    // Switch to Scrollable Guide Mode -> verify all 8 steps render in ordered list
     await page.getByRole('button', { name: 'View Scrollable Guide' }).click();
-    assert.equal(await page.locator('.sg-guide-step-card').count(), 3);
+    assert.equal(await page.locator('.sg-guide-step-card').count(), 8);
 
     // Verify 0 outbound network requests and 0 errors
     assert.deepEqual(externalRequests, [], `Exported HTML made external requests: ${externalRequests.join(', ')}`);
@@ -246,7 +258,7 @@ describe('Playwright E2E - Web Editor & Exported Standalone HTML Viewer', () => 
     assert.ok(await page.locator('#sg-files-title').isVisible());
     await page.keyboard.press('Escape');
 
-    await page.getByRole('button', { name: 'Templates & Demos' }).click();
+    await page.getByRole('button', { name: 'Templates & Examples' }).click();
     assert.ok(await page.locator('#sg-templates-title').isVisible());
     await page.keyboard.press('Escape');
 
@@ -291,24 +303,52 @@ describe('Playwright E2E - Web Editor & Exported Standalone HTML Viewer', () => 
     assert.ok(await page.locator('#sg-shortcuts-title').isVisible());
     await page.keyboard.press('Escape');
 
-    // 6. Preview mode: sticky top Next/Previous bar stays pinned at top above card, lightbox opens, and Step 3 checklists are interactive
+    // 6. Preview mode: single unified preview bar sits above card, full-screen hides editor chrome, lightbox opens, and Step 8 checklists are interactive
     await page.getByRole('button', { name: 'Preview', exact: true }).click();
     await page.waitForSelector('.sg-tour-card');
-    const navBarBox = await page.locator('.sg-tour-nav-bar').boundingBox();
+    assert.equal(await page.locator('.sg-topbar').count(), 0, 'Embedded preview should not stack a redundant second header');
+    const navBarBox = await page.locator('.sg-preview-bar').boundingBox();
     const cardBox = await page.locator('.sg-tour-card').boundingBox();
-    assert.ok(navBarBox && cardBox && navBarBox.y < cardBox.y, 'Previous/Next bar must sit above the tour card');
+    assert.ok(navBarBox && cardBox && navBarBox.y < cardBox.y, 'Preview bar must sit above the tour card');
+
+    // Full-screen preview hides the editor header and restores it on Exit
+    await page.getByRole('button', { name: 'Full screen preview' }).click();
+    assert.equal(await page.locator('.sg-editor-header').count(), 0, 'Full screen preview should hide editor header');
+    await page.getByRole('button', { name: 'Exit full screen preview' }).click();
+    assert.equal(await page.locator('.sg-editor-header').count(), 1, 'Exiting full screen should restore editor header');
+
     await page.getByRole('button', { name: /Zoom step 1 image/i }).click();
     assert.ok(await page.locator('.sg-lightbox-dialog[open]').isVisible());
     await page.keyboard.press('Escape');
 
-    // Jump to Step 3 (checklist step) and toggle an interactive checkbox
-    await page.getByRole('button', { name: 'Next Step', exact: true }).click();
-    await page.getByRole('button', { name: 'Next Step', exact: true }).click();
+    // Jump to Step 8 (checklist step) via dot and toggle an interactive checkbox
+    await page.getByRole('button', { name: /Go to step 8/i }).click();
     const firstCheckbox = page.locator('.sg-check-input').first();
     await firstCheckbox.waitFor();
     const initialChecked = await firstCheckbox.isChecked();
     await firstCheckbox.click();
     assert.equal(await firstCheckbox.isChecked(), !initialChecked);
+
+    // 7. Return to Edit, test Clear Guide confirmation (undoable) and direct New Guide button
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    assert.equal(await page.locator('.sg-step-item').count(), 8);
+    await page.getByRole('button', { name: 'Clear all steps in this guide' }).click();
+    assert.ok(await page.locator('#sg-clear-title').isVisible());
+    await page.getByRole('button', { name: 'Clear Guide', exact: true }).click();
+    await page.waitForFunction(() => document.querySelectorAll('.sg-step-item').length === 1);
+    assert.equal(await page.locator('.sg-step-item').count(), 1);
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    await page.waitForFunction(() => document.querySelectorAll('.sg-step-item').length === 8);
+    assert.equal(await page.locator('.sg-step-item').count(), 8);
+
+    await page.getByRole('button', { name: 'New Guide', exact: true }).click();
+    await page.waitForFunction(
+      () =>
+        document.querySelectorAll('.sg-step-item').length === 1 &&
+        document.querySelector('.sg-guide-title-input')?.value === 'Untitled Guide'
+    );
+    assert.equal(await page.locator('.sg-step-item').count(), 1);
+    assert.equal(await page.locator('.sg-guide-title-input').inputValue(), 'Untitled Guide');
 
     assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join('; ')}`);
     await context.close();

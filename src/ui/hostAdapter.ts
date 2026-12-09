@@ -26,6 +26,7 @@ export interface StudioHostAdapter {
   copyText?: (text: string) => Promise<boolean>;
   openFileRef?: (fileRef: StepFileRef) => Promise<void> | void;
   openGuide?: () => Promise<void> | void;
+  newGuide?: () => Promise<void> | void;
   notify?: (message: string, level?: 'info' | 'warning' | 'error') => void;
   initialProLicenseKey?: string | null;
   initialBrandKits?: SavedBrandKit[];

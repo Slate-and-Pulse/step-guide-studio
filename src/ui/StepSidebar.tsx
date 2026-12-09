@@ -8,6 +8,7 @@ import {
   IconDiagram,
   IconImage,
   IconNote,
+  IconTrash,
 } from './Icons.js';
 
 export interface StepSidebarProps {
@@ -18,6 +19,7 @@ export interface StepSidebarProps {
   onDuplicateStep: (id: string) => void;
   onDeleteStep: (id: string) => void;
   onReorderSteps: (fromIndex: number, toIndex: number) => void;
+  onRequestClearGuide?: () => void;
 }
 
 function kindMeta(kind: StepKind): { label: string; icon: JSX.Element; tone: string } {
@@ -27,9 +29,9 @@ function kindMeta(kind: StepKind): { label: string; icon: JSX.Element; tone: str
     case 'code':
       return { label: 'Code', icon: <IconCode size={12} />, tone: 'code' };
     case 'diagram':
-      return { label: 'SVG', icon: <IconDiagram size={12} />, tone: 'diagram' };
+      return { label: 'Diagram', icon: <IconDiagram size={12} />, tone: 'diagram' };
     case 'note':
-      return { label: 'Note', icon: <IconNote size={12} />, tone: 'note' };
+      return { label: 'Text', icon: <IconNote size={12} />, tone: 'note' };
   }
 }
 
@@ -41,6 +43,7 @@ export function StepSidebar({
   onDuplicateStep,
   onDeleteStep,
   onReorderSteps,
+  onRequestClearGuide,
 }: StepSidebarProps): JSX.Element {
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [overIndex, setOverIndex] = useState<number | null>(null);
@@ -64,16 +67,30 @@ export function StepSidebar({
       <div class="sg-sidebar-header">
         <div class="sg-sidebar-title-row">
           <h2 class="sg-panel-heading">Steps ({steps.length})</h2>
-          <button
-            type="button"
-            class="sg-icon-toggle-btn"
-            aria-pressed={compactMode}
-            title={compactMode ? 'Switch to screenshot cards view' : 'Switch to compact list view'}
-            aria-label={compactMode ? 'Switch to screenshot cards view' : 'Switch to compact list view'}
-            onClick={() => setCompactMode(prev => !prev)}
-          >
-            {compactMode ? <IconCardsGrid size={14} /> : <IconCompactList size={14} />}
-          </button>
+          <div class="sg-inline-row" style={{ gap: '4px' }}>
+            {onRequestClearGuide ? (
+              <button
+                type="button"
+                class="sg-icon-toggle-btn sg-icon-toggle-danger"
+                disabled={steps.length === 0}
+                title="Clear all steps in this guide"
+                aria-label="Clear all steps in this guide"
+                onClick={onRequestClearGuide}
+              >
+                <IconTrash size={14} />
+              </button>
+            ) : null}
+            <button
+              type="button"
+              class="sg-icon-toggle-btn"
+              aria-pressed={compactMode}
+              title={compactMode ? 'Switch to screenshot cards view' : 'Switch to compact list view'}
+              aria-label={compactMode ? 'Switch to screenshot cards view' : 'Switch to compact list view'}
+              onClick={() => setCompactMode(prev => !prev)}
+            >
+              {compactMode ? <IconCardsGrid size={14} /> : <IconCompactList size={14} />}
+            </button>
+          </div>
         </div>
 
         <div class="sg-add-step-grid" role="group" aria-label="Add step by type">
@@ -91,7 +108,7 @@ export function StepSidebar({
             onClick={() => onAddStep('note')}
           >
             <IconNote size={13} />
-            <span>+ Note</span>
+            <span>+ Text</span>
           </button>
           <button
             type="button"
@@ -107,7 +124,7 @@ export function StepSidebar({
             onClick={() => onAddStep('diagram')}
           >
             <IconDiagram size={13} />
-            <span>+ SVG</span>
+            <span>+ Diagram</span>
           </button>
         </div>
 
@@ -200,8 +217,11 @@ export function StepSidebar({
                     </span>
                   ) : null}
                   {redactionCount > 0 ? (
-                    <span class="sg-mini-pill sg-mini-pill-warn" title="Unbaked PII redactions">
-                      Unbaked {redactionCount}
+                    <span
+                      class="sg-mini-pill sg-mini-pill-warn"
+                      title="Sensitive areas will be permanently hidden on export"
+                    >
+                      Hide {redactionCount}
                     </span>
                   ) : null}
                 </div>

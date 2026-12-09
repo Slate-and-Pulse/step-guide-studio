@@ -72,32 +72,32 @@ export function ProLicenseDialog({
         ) : null}
 
         <p class="sg-dialog-note" style={{ marginTop: 0 }}>
-          One-time perpetual license for <strong>Step Guide Studio</strong>. Verified 100%
-          offline using Ed25519 cryptography with zero license servers or tracking.
+          One-time license for <strong>Step Guide Studio</strong> - no subscription required.
+          Verified directly on your device with no account login or tracking.
         </p>
 
         <ul class="sg-pro-feature-list">
           <li>
-            <strong>White-Label &amp; Saved Brand Kits:</strong> Remove the footer attribution badge,
-            save reusable client/company brand kits, add end-of-tour CTAs, and upload inline logos.
+            <strong>White-Label &amp; Saved Brand Kits:</strong> Remove the footer badge, save
+            reusable company or client brand presets, upload your logo, and add a custom
+            end-of-guide button.
           </li>
           <li>
-            <strong>Password-Protected Offline HTML:</strong> Encrypt single-file walkthroughs with
-            AES-GCM-256 and decrypt locally in any browser.
+            <strong>Password-Protected Offline HTML:</strong> Lock sensitive walkthroughs with a
+            password so recipients unlock them safely in any browser, even offline.
           </li>
           <li>
-            <strong>Word (.docx) &amp; PowerPoint (.pptx) Exports:</strong> Generate print-ready{' '}
-            <code class="sg-inline-code">.docx</code> runbooks and 16:9{' '}
-            <code class="sg-inline-code">.pptx</code> slide decks with baked screenshots.
+            <strong>Word (.docx) &amp; PowerPoint (.pptx) Exports:</strong> Turn any guide into a
+            clean Word document or 16:9 PowerPoint presentation with your screenshots included.
           </li>
           <li>
-            <strong>Animated Video Step-Reel Export:</strong> Render HD local{' '}
-            <code class="sg-inline-code">.webm</code> walkthrough reels with pulsing hotspots directly
-            in your browser.
+            <strong>Video Walkthrough Export:</strong> Record an HD{' '}
+            <code class="sg-inline-code">.webm</code> video walkthrough with animated click targets
+            right on your device.
           </li>
           <li>
-            <strong>Interactive Branching Flows:</strong> Add decision buttons in Tour Mode (e.g.
-            macOS vs Windows paths) with smart Back navigation.
+            <strong>Interactive Choice Paths:</strong> Add decision buttons in Tour mode (such as
+            Domestic vs. International or Mac vs. Windows) with smart Back navigation.
           </li>
         </ul>
 

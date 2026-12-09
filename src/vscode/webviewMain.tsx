@@ -75,6 +75,9 @@ const hostAdapter: StudioHostAdapter = {
   openGuide() {
     vscodeApi.postMessage({ type: 'openGuide' });
   },
+  newGuide() {
+    vscodeApi.postMessage({ type: 'newGuide' });
+  },
   notify(message: string, level?: 'info' | 'warning' | 'error') {
     vscodeApi.postMessage({ type: 'notify', message, level });
   },

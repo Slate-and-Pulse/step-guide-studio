@@ -25,19 +25,19 @@ export interface AudienceMeta {
 export const AUDIENCE_PRESETS: readonly AudienceMeta[] = [
   {
     id: 'it-sop',
-    label: 'Internal IT / Ops SOP',
+    label: 'Team Process / Operations SOP',
     instruction:
-      'Use crisp, imperative, unambiguous operational language suitable for sysadmins and MSP engineers. Highlight security or rollback precautions.',
+      'Use crisp, direct, easy-to-follow operational language suitable for workplace teams. Highlight important precautions and verification checks.',
   },
   {
     id: 'customer-help',
     label: 'Customer Help Center',
     instruction:
-      'Use warm, friendly, plain-English instructions for non-technical end users. Keep each step short and reassuring.',
+      'Use warm, friendly, plain-English instructions for everyday users. Keep each step short and reassuring.',
   },
   {
     id: 'executive-brief',
-    label: 'Concise Executive Walkthrough',
+    label: 'Concise Executive Summary',
     instruction:
       'Focus on high-level outcomes, key decisions, and business impact in 1-2 crisp sentences per step.',
   },

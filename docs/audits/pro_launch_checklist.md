@@ -58,7 +58,15 @@ Current placeholders in `src/core/license.ts`:
 
 ---
 
-## 4. Final Pre-Launch Smoke Test (Before Tagging `v0.3.2` / `v0.4.0`)
+## 4. Next Iteration UX Improvements (`v0.3.2`)
+
+- [x] **Clear Guide / Start New Guide Directly from UI:** Added direct **New** button in top bar + `⋮` menu (Web & VS Code) and undoable **Clear Current Guide** confirmation dialog from sidebar, `⋮` menu, and `My Guides & Files`.
+- [x] **Decluttered Preview & Full-Screen View:** Unified Preview into a single slim control/navigation bar plus a distraction-free Full-Screen Preview toggle (`F` / `Esc`).
+- [x] **Plain-English Copywriting & Corporate Example Guides:** Full copywriting pass across all UI surfaces plus 3 new workplace example guides (including an 8-step Travel Expense Report) and broadened Starter Templates.
+
+---
+
+## 5. Final Pre-Launch Smoke Test (Before Tagging `v0.3.2` / `v0.4.0`)
 
 - [ ] Test full purchase flow in **Polar Sandbox (`sandbox.polar.sh`)** with a \$0 test card.
 - [ ] Activate the received license key in both **Web PWA (`stepguide.studio`)** and **VS Code Extension** (`dist/vsix/`).

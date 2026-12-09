@@ -10,6 +10,7 @@ import type {
 } from '../core/schema.js';
 import { GUIDE_THEMES, THEME_LIST, getThemeCssVars } from '../core/themes.js';
 import { attachDialogLightDismiss } from '../ui/dialogUtils.js';
+import { IconMaximize, IconMinimize } from '../ui/Icons.js';
 import { SafeMarkdownView, countChecklistStats } from '../ui/SafeMarkdownView.js';
 import { StepMediaStage } from './StepMediaStage.js';
 
@@ -18,6 +19,8 @@ export interface ViewerAppProps {
   initialMode?: ViewMode;
   standalone?: boolean;
   canPrint?: boolean;
+  isFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
   onCopyText?: (text: string) => Promise<boolean>;
   onOpenFileRef?: (fileRef: StepFileRef) => void;
 }
@@ -114,6 +117,8 @@ export function ViewerApp({
   initialMode,
   standalone = true,
   canPrint = true,
+  isFullscreen,
+  onToggleFullscreen,
   onCopyText,
   onOpenFileRef,
 }: ViewerAppProps): JSX.Element {
@@ -125,10 +130,44 @@ export function ViewerApp({
   const [liveMessage, setLiveMessage] = useState<string>('');
   const [checkedOverrides, setCheckedOverrides] = useState<Record<string, boolean>>({});
   const [visitHistory, setVisitHistory] = useState<number[]>([]);
+  const [standaloneFs, setStandaloneFs] = useState<boolean>(false);
   const [lightboxTarget, setLightboxTarget] = useState<{
     step: StepItem;
     stepNumber: number;
   } | null>(null);
+
+  const effectiveFullscreen = onToggleFullscreen ? Boolean(isFullscreen) : standaloneFs;
+
+  useEffect(() => {
+    if (onToggleFullscreen || typeof document === 'undefined') return;
+    const onFsChange = () => {
+      setStandaloneFs(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, [onToggleFullscreen]);
+
+  const handleFullscreenToggle = () => {
+    if (onToggleFullscreen) {
+      onToggleFullscreen();
+      return;
+    }
+    if (typeof document === 'undefined') return;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen?.().catch(() => {
+        setStandaloneFs(false);
+      });
+    } else {
+      const target = document.documentElement;
+      if (target?.requestFullscreen) {
+        void target.requestFullscreen().catch(() => {
+          setStandaloneFs(prev => !prev);
+        });
+      } else {
+        setStandaloneFs(prev => !prev);
+      }
+    }
+  };
 
   const nudgeTimerRef = useRef<number | undefined>(undefined);
   const tourCardRef = useRef<HTMLElement | null>(null);
@@ -238,21 +277,39 @@ export function ViewerApp({
   }, [clampedIndex, completed, mode]);
 
   useEffect(() => {
-    if (mode !== 'tour' || totalSteps === 0) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return;
       if (lightboxDialogRef.current?.open) return;
       const target = e.target as HTMLElement | null;
-      if (
+      const isTextControl = Boolean(
         target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable ||
-          Boolean(target.closest('.sg-controls')))
-      ) {
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable)
+      );
+      if (isTextControl) return;
+
+      if (e.key === 'Escape' && effectiveFullscreen && onToggleFullscreen) {
+        e.preventDefault();
+        onToggleFullscreen();
         return;
       }
+
+      if (
+        (e.key === 'f' || e.key === 'F') &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey
+      ) {
+        e.preventDefault();
+        handleFullscreenToggle();
+        return;
+      }
+
+      if (mode !== 'tour' || totalSteps === 0) return;
+      if (target?.closest('.sg-controls')) return;
+
       if (e.key === 'ArrowRight') {
         e.preventDefault();
         goToStep(completed ? 0 : clampedIndex + 1);
@@ -273,7 +330,7 @@ export function ViewerApp({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [mode, clampedIndex, completed, totalSteps]);
+  }, [mode, clampedIndex, completed, totalSteps, effectiveFullscreen, onToggleFullscreen]);
 
   const triggerNudge = () => {
     if (nudgeTimerRef.current) {
@@ -382,12 +439,18 @@ export function ViewerApp({
 
   return (
     <div
-      class={standalone ? 'sg-viewer-shell' : 'sg-viewer-shell sg-viewer-embedded'}
+      class={[
+        'sg-viewer-shell',
+        standalone ? '' : 'sg-viewer-embedded',
+        effectiveFullscreen ? 'sg-viewer-fullscreen' : '',
+      ]
+        .filter(Boolean)
+        .join(' ')}
       data-sg-theme={themeId}
       style={shellStyle}
     >
       <a href="#sg-main-content" class="sg-skip-link visually-hidden">
-        Skip to walkthrough content
+        Skip to guide content
       </a>
 
       <div class="visually-hidden" aria-live="polite" aria-atomic="true">
@@ -395,175 +458,332 @@ export function ViewerApp({
       </div>
 
       <div class="sg-sticky-chrome">
-        <header class={standalone ? 'sg-topbar' : 'sg-topbar sg-topbar-compact'}>
-          {standalone ? (
-            <div class="sg-title-group sg-title-group-brand">
-              {safeBrandLogo ? (
-                <img
-                  src={safeBrandLogo}
-                  alt=""
-                  class="sg-viewer-brand-logo"
-                  draggable={false}
+        {standalone ? (
+          <>
+            <header class="sg-topbar">
+              <div class="sg-title-group sg-title-group-brand">
+                {safeBrandLogo ? (
+                  <img
+                    src={safeBrandLogo}
+                    alt=""
+                    class="sg-viewer-brand-logo"
+                    draggable={false}
+                  />
+                ) : null}
+                <div class="sg-title-text-wrap">
+                  <h1 class="sg-guide-title">{guide.title}</h1>
+                  {guide.subtitle ? <p class="sg-guide-subtitle">{guide.subtitle}</p> : null}
+                  <div class="sg-guide-meta">
+                    {guide.author ? <span>By {guide.author}</span> : null}
+                    <span>
+                      {totalSteps} {totalSteps === 1 ? 'step' : 'steps'}
+                    </span>
+                    {formattedUpdated ? <span>Updated {formattedUpdated}</span> : null}
+                    {totalTasks > 0 ? (
+                      <span class="sg-task-progress-pill">
+                        {doneTasks}/{totalTasks} checked
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+
+              <nav class="sg-controls" aria-label="Guide view and theme controls">
+                <div class="sg-segmented" role="group" aria-label="View mode">
+                  <button
+                    type="button"
+                    class={mode === 'tour' ? 'sg-seg-btn sg-seg-active' : 'sg-seg-btn'}
+                    aria-pressed={mode === 'tour'}
+                    onClick={() => setMode('tour')}
+                  >
+                    Interactive Tour
+                  </button>
+                  <button
+                    type="button"
+                    class={mode === 'guide' ? 'sg-seg-btn sg-seg-active' : 'sg-seg-btn'}
+                    aria-pressed={mode === 'guide'}
+                    onClick={() => setMode('guide')}
+                  >
+                    Scrollable Guide
+                  </button>
+                </div>
+
+                <label class="sg-theme-select-wrap">
+                  <span class="visually-hidden">Theme</span>
+                  <select
+                    class="sg-select"
+                    value={themeId}
+                    onChange={e =>
+                      setThemeId((e.currentTarget as HTMLSelectElement).value as GuideThemeId)
+                    }
+                  >
+                    {THEME_LIST.map(t => (
+                      <option key={t.id} value={t.id}>
+                        {t.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                {canPrint ? (
+                  <button type="button" class="sg-btn sg-btn-ghost" onClick={handlePrint}>
+                    Print / PDF
+                  </button>
+                ) : null}
+
+                <button
+                  type="button"
+                  class="sg-btn sg-btn-ghost sg-fs-icon-btn"
+                  aria-pressed={effectiveFullscreen}
+                  aria-label={effectiveFullscreen ? 'Exit full screen' : 'Full screen view'}
+                  title={effectiveFullscreen ? 'Exit full screen (Esc)' : 'Full screen view (F)'}
+                  onClick={handleFullscreenToggle}
+                >
+                  {effectiveFullscreen ? <IconMinimize size={15} /> : <IconMaximize size={15} />}
+                </button>
+              </nav>
+            </header>
+
+            {mode === 'tour' && totalSteps > 0 ? (
+              <nav class="sg-tour-nav-bar" aria-label="Step navigation">
+                <div class="sg-tour-nav-inner">
+                  <button
+                    type="button"
+                    class="sg-btn sg-btn-ghost sg-tour-nav-btn"
+                    disabled={!completed && clampedIndex === 0 && visitHistory.length === 0}
+                    onClick={goBackStep}
+                  >
+                    Previous
+                  </button>
+
+                  <div class="sg-tour-nav-center">
+                    <span class="sg-progress-text">
+                      {completed
+                        ? `Completed (${totalSteps} of ${totalSteps})`
+                        : `Step ${clampedIndex + 1} of ${totalSteps}`}
+                    </span>
+
+                    {totalSteps <= 10 ? (
+                      <div class="sg-step-dots" role="group" aria-label="Jump to step">
+                        {guide.steps.map((s, idx) => (
+                          <button
+                            key={s.id}
+                            type="button"
+                            class={
+                              !completed && idx === clampedIndex
+                                ? 'sg-step-dot sg-step-dot-active'
+                                : 'sg-step-dot'
+                            }
+                            title={`Step ${idx + 1}: ${s.title}`}
+                            aria-label={`Go to step ${idx + 1}: ${s.title}`}
+                            aria-current={!completed && idx === clampedIndex ? 'step' : undefined}
+                            onClick={() => goToStep(idx)}
+                          />
+                        ))}
+                      </div>
+                    ) : (
+                      <label class="sg-step-jump-wrap">
+                        <span class="visually-hidden">Jump to step</span>
+                        <select
+                          class="sg-select sg-step-jump-select"
+                          aria-label="Jump to step"
+                          value={completed ? totalSteps - 1 : clampedIndex}
+                          onChange={e =>
+                            goToStep(Number((e.currentTarget as HTMLSelectElement).value))
+                          }
+                        >
+                          {guide.steps.map((s, idx) => (
+                            <option key={s.id} value={idx}>
+                              {idx + 1}. {s.title}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    class="sg-btn sg-btn-primary sg-tour-nav-btn"
+                    onClick={() => goToStep(completed ? 0 : clampedIndex + 1)}
+                  >
+                    {completed
+                      ? 'Replay'
+                      : clampedIndex === totalSteps - 1
+                        ? 'Finish'
+                        : 'Next Step'}
+                  </button>
+                </div>
+                <progress
+                  class="sg-progress-bar sg-tour-nav-progress"
+                  max={totalSteps}
+                  value={progressValue}
+                  aria-label="Guide progress"
                 />
-              ) : null}
-              <div class="sg-title-text-wrap">
-                <h1 class="sg-guide-title">{guide.title}</h1>
-                {guide.subtitle ? <p class="sg-guide-subtitle">{guide.subtitle}</p> : null}
-                <div class="sg-guide-meta">
-                  {guide.author ? <span>By {guide.author}</span> : null}
-                  <span>
+              </nav>
+            ) : null}
+          </>
+        ) : (
+          <nav
+            class={
+              effectiveFullscreen
+                ? 'sg-tour-nav-bar sg-preview-bar sg-preview-bar-fullscreen'
+                : 'sg-tour-nav-bar sg-preview-bar'
+            }
+            aria-label="Preview and step controls"
+          >
+            <div class="sg-preview-bar-inner">
+              <div class="sg-preview-bar-left sg-controls">
+                {effectiveFullscreen ? (
+                  <span class="sg-preview-fs-title" title={guide.title}>
+                    {guide.title}
+                  </span>
+                ) : null}
+                <div class="sg-segmented sg-segmented-compact" role="group" aria-label="View mode">
+                  <button
+                    type="button"
+                    class={mode === 'tour' ? 'sg-seg-btn sg-seg-active' : 'sg-seg-btn'}
+                    aria-pressed={mode === 'tour'}
+                    onClick={() => setMode('tour')}
+                  >
+                    Interactive Tour
+                  </button>
+                  <button
+                    type="button"
+                    class={mode === 'guide' ? 'sg-seg-btn sg-seg-active' : 'sg-seg-btn'}
+                    aria-pressed={mode === 'guide'}
+                    onClick={() => setMode('guide')}
+                  >
+                    Scrollable Guide
+                  </button>
+                </div>
+              </div>
+
+              {mode === 'tour' && totalSteps > 0 ? (
+                <div class="sg-preview-bar-center">
+                  <button
+                    type="button"
+                    class="sg-btn sg-btn-ghost sg-tour-nav-btn"
+                    disabled={!completed && clampedIndex === 0 && visitHistory.length === 0}
+                    onClick={goBackStep}
+                  >
+                    Previous
+                  </button>
+
+                  <div class="sg-tour-nav-center">
+                    <span class="sg-progress-text">
+                      {completed
+                        ? `Completed (${totalSteps} of ${totalSteps})`
+                        : `Step ${clampedIndex + 1} of ${totalSteps}`}
+                    </span>
+
+                    {totalSteps <= 10 ? (
+                      <div class="sg-step-dots" role="group" aria-label="Jump to step">
+                        {guide.steps.map((s, idx) => (
+                          <button
+                            key={s.id}
+                            type="button"
+                            class={
+                              !completed && idx === clampedIndex
+                                ? 'sg-step-dot sg-step-dot-active'
+                                : 'sg-step-dot'
+                            }
+                            title={`Step ${idx + 1}: ${s.title}`}
+                            aria-label={`Go to step ${idx + 1}: ${s.title}`}
+                            aria-current={!completed && idx === clampedIndex ? 'step' : undefined}
+                            onClick={() => goToStep(idx)}
+                          />
+                        ))}
+                      </div>
+                    ) : (
+                      <label class="sg-step-jump-wrap">
+                        <span class="visually-hidden">Jump to step</span>
+                        <select
+                          class="sg-select sg-step-jump-select"
+                          aria-label="Jump to step"
+                          value={completed ? totalSteps - 1 : clampedIndex}
+                          onChange={e =>
+                            goToStep(Number((e.currentTarget as HTMLSelectElement).value))
+                          }
+                        >
+                          {guide.steps.map((s, idx) => (
+                            <option key={s.id} value={idx}>
+                              {idx + 1}. {s.title}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    class="sg-btn sg-btn-primary sg-tour-nav-btn"
+                    onClick={() => goToStep(completed ? 0 : clampedIndex + 1)}
+                  >
+                    {completed
+                      ? 'Replay'
+                      : clampedIndex === totalSteps - 1
+                        ? 'Finish'
+                        : 'Next Step'}
+                  </button>
+                </div>
+              ) : (
+                <div class="sg-preview-bar-center">
+                  <span class="sg-topbar-count">
                     {totalSteps} {totalSteps === 1 ? 'step' : 'steps'}
                   </span>
-                  {formattedUpdated ? <span>Updated {formattedUpdated}</span> : null}
                   {totalTasks > 0 ? (
                     <span class="sg-task-progress-pill">
                       {doneTasks}/{totalTasks} checked
                     </span>
                   ) : null}
                 </div>
-              </div>
-            </div>
-          ) : (
-            <div class="sg-topbar-summary">
-              <span class="sg-topbar-count">
-                {totalSteps} {totalSteps === 1 ? 'step' : 'steps'}
-              </span>
-              {totalTasks > 0 ? (
-                <span class="sg-task-progress-pill">
-                  {doneTasks}/{totalTasks} checked
-                </span>
-              ) : null}
-              {guide.subtitle ? (
-                <span class="sg-topbar-sub">{guide.subtitle}</span>
-              ) : null}
-            </div>
-          )}
+              )}
 
-          <nav class="sg-controls" aria-label="Walkthrough view and theme controls">
-            <div class="sg-segmented" role="group" aria-label="View mode">
-              <button
-                type="button"
-                class={mode === 'tour' ? 'sg-seg-btn sg-seg-active' : 'sg-seg-btn'}
-                aria-pressed={mode === 'tour'}
-                onClick={() => setMode('tour')}
-              >
-                Interactive Tour
-              </button>
-              <button
-                type="button"
-                class={mode === 'guide' ? 'sg-seg-btn sg-seg-active' : 'sg-seg-btn'}
-                aria-pressed={mode === 'guide'}
-                onClick={() => setMode('guide')}
-              >
-                Scrollable Guide
-              </button>
-            </div>
-
-            {standalone ? (
-              <label class="sg-theme-select-wrap">
-                <span class="visually-hidden">Theme</span>
-                <select
-                  class="sg-select"
-                  value={themeId}
-                  onChange={e =>
-                    setThemeId((e.currentTarget as HTMLSelectElement).value as GuideThemeId)
+              <div class="sg-preview-bar-right sg-controls">
+                {canPrint ? (
+                  <button
+                    type="button"
+                    class="sg-btn sg-btn-ghost sg-tour-nav-btn"
+                    onClick={handlePrint}
+                  >
+                    Print / PDF
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  class={
+                    effectiveFullscreen
+                      ? 'sg-btn sg-btn-ghost sg-tour-nav-btn sg-fs-exit-btn'
+                      : 'sg-btn sg-btn-ghost sg-fs-icon-btn'
                   }
+                  aria-pressed={effectiveFullscreen}
+                  aria-label={effectiveFullscreen ? 'Exit full screen preview' : 'Full screen preview'}
+                  title={effectiveFullscreen ? 'Exit full screen (Esc)' : 'Full screen preview (F)'}
+                  onClick={handleFullscreenToggle}
                 >
-                  {THEME_LIST.map(t => (
-                    <option key={t.id} value={t.id}>
-                      {t.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ) : null}
-
-            {canPrint ? (
-              <button type="button" class="sg-btn sg-btn-ghost" onClick={handlePrint}>
-                Print / PDF
-              </button>
-            ) : null}
-          </nav>
-        </header>
-
-        {mode === 'tour' && totalSteps > 0 ? (
-          <nav class="sg-tour-nav-bar" aria-label="Step navigation">
-            <div class="sg-tour-nav-inner">
-              <button
-                type="button"
-                class="sg-btn sg-btn-ghost sg-tour-nav-btn"
-                disabled={!completed && clampedIndex === 0 && visitHistory.length === 0}
-                onClick={goBackStep}
-              >
-                Previous
-              </button>
-
-              <div class="sg-tour-nav-center">
-                <span class="sg-progress-text">
-                  {completed
-                    ? `Completed (${totalSteps} of ${totalSteps})`
-                    : `Step ${clampedIndex + 1} of ${totalSteps}`}
-                </span>
-
-                {totalSteps <= 10 ? (
-                  <div class="sg-step-dots" role="group" aria-label="Jump to step">
-                    {guide.steps.map((s, idx) => (
-                      <button
-                        key={s.id}
-                        type="button"
-                        class={
-                          !completed && idx === clampedIndex
-                            ? 'sg-step-dot sg-step-dot-active'
-                            : 'sg-step-dot'
-                        }
-                        title={`Step ${idx + 1}: ${s.title}`}
-                        aria-label={`Go to step ${idx + 1}: ${s.title}`}
-                        aria-current={!completed && idx === clampedIndex ? 'step' : undefined}
-                        onClick={() => goToStep(idx)}
-                      />
-                    ))}
-                  </div>
-                ) : (
-                  <label class="sg-step-jump-wrap">
-                    <span class="visually-hidden">Jump to step</span>
-                    <select
-                      class="sg-select sg-step-jump-select"
-                      aria-label="Jump to step"
-                      value={completed ? totalSteps - 1 : clampedIndex}
-                      onChange={e =>
-                        goToStep(Number((e.currentTarget as HTMLSelectElement).value))
-                      }
-                    >
-                      {guide.steps.map((s, idx) => (
-                        <option key={s.id} value={idx}>
-                          {idx + 1}. {s.title}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                )}
+                  {effectiveFullscreen ? (
+                    <>
+                      <IconMinimize size={15} />
+                      <span>Exit</span>
+                    </>
+                  ) : (
+                    <IconMaximize size={15} />
+                  )}
+                </button>
               </div>
-
-              <button
-                type="button"
-                class="sg-btn sg-btn-primary sg-tour-nav-btn"
-                onClick={() => goToStep(completed ? 0 : clampedIndex + 1)}
-              >
-                {completed
-                  ? 'Replay'
-                  : clampedIndex === totalSteps - 1
-                    ? 'Finish'
-                    : 'Next Step'}
-              </button>
             </div>
-            <progress
-              class="sg-progress-bar sg-tour-nav-progress"
-              max={totalSteps}
-              value={progressValue}
-              aria-label="Walkthrough progress"
-            />
+            {mode === 'tour' && totalSteps > 0 ? (
+              <progress
+                class="sg-progress-bar sg-tour-nav-progress"
+                max={totalSteps}
+                value={progressValue}
+                aria-label="Guide progress"
+              />
+            ) : null}
           </nav>
-        ) : null}
+        )}
       </div>
 
       <main id="sg-main-content" class="sg-main" tabindex={-1}>

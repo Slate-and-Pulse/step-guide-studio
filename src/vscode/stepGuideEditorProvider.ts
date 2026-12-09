@@ -432,6 +432,10 @@ export class StepGuideEditorProvider implements vscode.CustomTextEditorProvider 
           void vscode.commands.executeCommand('stepGuideStudio.openGuide');
           break;
         }
+        case 'newGuide': {
+          void vscode.commands.executeCommand('stepGuideStudio.newGuide');
+          break;
+        }
         case 'applyGuide': {
           applyGuideToDocument(raw.guide);
           break;

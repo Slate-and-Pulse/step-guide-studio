@@ -65,7 +65,7 @@ export function WelcomeScreen({
             </button>
           ) : (
             <span class="sg-welcome-privacy-pill">
-              100% local on your device · Zero accounts · Offline HTML export
+              Private on your device · No account needed · Shareable offline guides
             </span>
           )}
         </div>
@@ -122,8 +122,8 @@ export function WelcomeScreen({
                 Step Guide Studio
               </h1>
               <p class="sg-welcome-subtitle">
-                Create interactive, click-through software guides and SOPs offline with
-                destructive pixel-baked PII redaction.
+                Create clear step-by-step guides, handbooks, and interactive click-through
+                walkthroughs privately on your device - with permanent privacy blur before sharing.
               </p>
             </div>
           </div>
@@ -139,7 +139,7 @@ export function WelcomeScreen({
               </span>
               <span class="sg-welcome-action-copy">
                 <strong>New Blank Guide</strong>
-                <span>Start from scratch or press Ctrl+V to paste a screenshot</span>
+                <span>Start fresh or press Ctrl+V to paste a screenshot</span>
               </span>
             </button>
 
@@ -153,7 +153,7 @@ export function WelcomeScreen({
               </span>
               <span class="sg-welcome-action-copy">
                 <strong>Start from Screenshot</strong>
-                <span>Pick PNG, WebP, or JPG images from your computer</span>
+                <span>Pick images (PNG, JPG, WebP) from your computer</span>
               </span>
             </button>
 
@@ -166,8 +166,8 @@ export function WelcomeScreen({
                 <IconFolderOpen size={18} />
               </span>
               <span class="sg-welcome-action-copy">
-                <strong>Open .stepguide File</strong>
-                <span>Resume a saved guide or drop a file anywhere here</span>
+                <strong>Open Saved Guide</strong>
+                <span>Resume a .stepguide file or drop one anywhere here</span>
               </span>
             </button>
 
@@ -181,7 +181,7 @@ export function WelcomeScreen({
               </span>
               <span class="sg-welcome-action-copy">
                 <strong>Explore Interactive Demo</strong>
-                <span>Open the 3-step 2FA guide with hotspots & redaction</span>
+                <span>Try the 8-step travel expense guide with click targets &amp; privacy blur</span>
               </span>
             </button>
           </div>
@@ -192,9 +192,9 @@ export function WelcomeScreen({
             <div class="sg-welcome-section-head">
               <h2 id="sg-welcome-recent-heading" class="sg-welcome-section-title">
                 <IconFolderOpen size={14} />
-                <span>Recent Local Guides</span>
+                <span>Your Recent Guides</span>
               </h2>
-              <span class="sg-welcome-section-hint">Stored locally in this browser</span>
+              <span class="sg-welcome-section-hint">Saved privately in this browser</span>
             </div>
             <div class="sg-welcome-recent-grid">
               {savedGuides.slice(0, 6).map(item => (
@@ -206,7 +206,9 @@ export function WelcomeScreen({
                 >
                   <div class="sg-welcome-list-card-top">
                     <strong>{item.title}</strong>
-                    <span class="sg-template-badge">{item.stepCount} steps</span>
+                    <span class="sg-template-badge">
+                      {item.stepCount} {item.stepCount === 1 ? 'step' : 'steps'}
+                    </span>
                   </div>
                   <span class="sg-welcome-list-card-meta">
                     Updated {item.updatedAt.slice(0, 10)}
@@ -222,9 +224,9 @@ export function WelcomeScreen({
             <div class="sg-welcome-section-head">
               <h2 id="sg-welcome-templates-heading" class="sg-welcome-section-title">
                 <IconTemplates size={14} />
-                <span>Workflow Templates</span>
+                <span>Starter Templates</span>
               </h2>
-              <span class="sg-welcome-section-hint">Pre-structured outlines</span>
+              <span class="sg-welcome-section-hint">Ready-to-fill outlines</span>
             </div>
             <div class="sg-welcome-stack">
               {WORKFLOW_TEMPLATES.map(tpl => (
@@ -248,9 +250,9 @@ export function WelcomeScreen({
             <div class="sg-welcome-section-head">
               <h2 id="sg-welcome-demos-heading" class="sg-welcome-section-title">
                 <IconPlay size={14} />
-                <span>Interactive Starter Demos</span>
+                <span>Example Guides</span>
               </h2>
-              <span class="sg-welcome-section-hint">See how guides look & work</span>
+              <span class="sg-welcome-section-hint">See finished guides in action</span>
             </div>
             <div class="sg-welcome-stack">
               {STARTER_DEMOS.map(demo => (

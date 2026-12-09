@@ -13,6 +13,7 @@ export type WebviewToExtensionMessage =
   | { type: 'copyText'; requestId: string; text: string }
   | { type: 'openFileRef'; fileRef: StepFileRef }
   | { type: 'openGuide' }
+  | { type: 'newGuide' }
   | { type: 'notify'; message: string; level?: NotificationLevel }
   | { type: 'saveProLicense'; key: string | null }
   | { type: 'saveBrandKits'; kits: SavedBrandKit[] };
@@ -66,6 +67,7 @@ export function isWebviewToExtensionMessage(
         typeof (msg.fileRef as Record<string, unknown>).path === 'string'
       );
     case 'openGuide':
+    case 'newGuide':
       return true;
     case 'notify':
       return typeof msg.message === 'string';

@@ -64,7 +64,7 @@ function describeAnnotation(ann: StepAnnotation): { tag: string; detail: string 
       };
     case 'redaction':
       return {
-        tag: 'Redact',
+        tag: 'Hide Info',
         detail: `${ann.mode} (${ann.strength ?? 7}/10)`,
       };
     case 'zoomLoupe':
@@ -343,7 +343,7 @@ export function InspectorPanel({
             {selectedAnn.type === 'redaction' ? (
               <>
                 <label class="sg-field">
-                  <span class="sg-field-label">Redaction style</span>
+                  <span class="sg-field-label">Cover style</span>
                   <select
                     class="sg-select sg-input-full"
                     value={selectedAnn.mode}
@@ -352,9 +352,9 @@ export function InspectorPanel({
                       updateAnnotation(a => (a.type === 'redaction' ? { ...a, mode } : a));
                     }}
                   >
-                    <option value="pixelate">Pixelate (Irreversible block average)</option>
-                    <option value="solid">Solid Mask (Opaque block)</option>
-                    <option value="blur">Destructive Blur (Downsampled)</option>
+                    <option value="pixelate">Pixelate (permanent)</option>
+                    <option value="solid">Solid cover (permanent)</option>
+                    <option value="blur">Blur (permanent)</option>
                   </select>
                 </label>
                 <label class="sg-field">
@@ -434,20 +434,20 @@ export function InspectorPanel({
                 }));
               }}
             >
-              <option value="image">Screenshot + Annotations</option>
-              <option value="note">Editorial Note / Checklist</option>
-              <option value="code">Code / Terminal Command</option>
-              <option value="diagram">SVG Diagram</option>
+              <option value="image">Screenshot &amp; Callouts</option>
+              <option value="note">Text &amp; Checklist</option>
+              <option value="code">Code or Command</option>
+              <option value="diagram">Diagram</option>
             </select>
           </label>
 
           <label class="sg-field">
-            <span class="sg-field-label">Notes (Safe Markdown)</span>
+            <span class="sg-field-label">Step instructions</span>
             <textarea
               class="sg-textarea"
               rows={4}
               value={step.bodyMarkdown ?? ''}
-              placeholder="Explain what to do. Supports **bold**, `code`, tables, and - [ ] checklists."
+              placeholder="Explain what to do. Supports **bold**, tables, and - [ ] checklists."
               onInput={e => {
                 const bodyMarkdown = (e.currentTarget as HTMLTextAreaElement).value;
                 updateStepTyping(prev => ({ ...prev, bodyMarkdown }));
@@ -624,7 +624,7 @@ export function InspectorPanel({
             </summary>
             <div class="sg-inspector-subbody">
               <p class="sg-muted-hint" style={{ margin: 0 }}>
-                Add decision buttons in Tour Mode that jump readers directly to another step (e.g. macOS vs Windows).
+                Add decision buttons in Tour mode that jump readers straight to another step (for example, Domestic vs. International or Mac vs. Windows).
               </p>
               {(step.choices ?? []).map((ch, idx) => (
                 <div key={ch.id} class="sg-choice-edit-row">
@@ -732,7 +732,7 @@ export function InspectorPanel({
             </p>
             <div class="sg-stack-actions">
               <button type="button" class="sg-btn sg-btn-sm" onClick={onReplaceScreenshot}>
-                Replace Screenshot (Keep Annotations)
+                Replace Screenshot (Keep Callouts)
               </button>
               {unbakedRedactionCount > 0 ? (
                 <button
@@ -742,11 +742,11 @@ export function InspectorPanel({
                   onClick={onBakeStepRedactions}
                 >
                   {bakingRedactions
-                    ? 'Baking pixels...'
-                    : `Bake ${unbakedRedactionCount} Redaction${unbakedRedactionCount > 1 ? 's' : ''} Permanently`}
+                    ? 'Hiding permanently...'
+                    : `Lock In ${unbakedRedactionCount} Hidden Area${unbakedRedactionCount > 1 ? 's' : ''} Permanently`}
                 </button>
               ) : step.media.redactionsBaked ? (
-                <span class="sg-baked-badge">✓ PII redactions baked into pixels</span>
+                <span class="sg-baked-badge">✓ Hidden areas locked into image</span>
               ) : null}
               {totalUnbakedRedactions > unbakedRedactionCount && onBakeAllRedactions ? (
                 <button
@@ -756,8 +756,8 @@ export function InspectorPanel({
                   onClick={onBakeAllRedactions}
                 >
                   {bakingRedactions
-                    ? 'Baking all steps...'
-                    : `Bake All Guide Redactions (${totalUnbakedRedactions})`}
+                    ? 'Hiding across all steps...'
+                    : `Lock In All Hidden Areas (${totalUnbakedRedactions})`}
                 </button>
               ) : null}
             </div>
@@ -780,8 +780,8 @@ export function InspectorPanel({
               onClick={onBakeAllRedactions}
             >
               {bakingRedactions
-                ? 'Baking all steps...'
-                : `Bake All Guide Redactions (${totalUnbakedRedactions})`}
+                ? 'Hiding across all steps...'
+                : `Lock In All Hidden Areas (${totalUnbakedRedactions})`}
             </button>
           </div>
         </section>
@@ -864,12 +864,12 @@ export function InspectorPanel({
           <div class="sg-inspector-card-head">
             <h3 class="sg-inspector-card-title">
               <IconDiagram size={13} />
-              <span>SVG Diagram Markup</span>
+              <span>Diagram Graphic</span>
             </h3>
           </div>
           <div class="sg-inspector-card-body">
             <label class="sg-field">
-              <span class="sg-field-label">Sanitized SVG</span>
+              <span class="sg-field-label">Diagram code (SVG)</span>
               <textarea
                 class="sg-textarea sg-mono"
                 rows={7}
@@ -891,14 +891,14 @@ export function InspectorPanel({
           <div class="sg-inspector-card-head">
             <h3 class="sg-inspector-card-title">
               <IconHotspot size={13} />
-              <span>Annotations</span>
+              <span>Callouts &amp; Highlights</span>
             </h3>
             <span class="sg-inspector-count-chip">{step.annotations.length}</span>
           </div>
           <div class="sg-inspector-card-body">
             {step.annotations.length === 0 ? (
               <p class="sg-muted-hint" style={{ margin: 0 }}>
-                No annotations yet. Pick a tool above to mark up this screenshot.
+                Nothing marked up yet. Pick a tool above to add a click target, highlight, arrow, or privacy cover.
               </p>
             ) : (
               <ul class="sg-ann-list">
