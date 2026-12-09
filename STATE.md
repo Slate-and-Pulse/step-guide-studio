@@ -1,6 +1,6 @@
 # STATE - Step Guide Studio
 
-- **Status:** Active Product (v0.4.0 releasing to `stepguide.studio`, VS Code Marketplace & Open VSX; 54 unit + 7 Playwright E2E tests green)
+- **Status:** Active Product (v0.4.1 releasing to `stepguide.studio`, VS Code Marketplace & Open VSX; 55 unit + 7 Playwright E2E tests green)
 - **Last Updated:** 2026-12-09
 - **Category:** Local-First Offline Walkthrough PWA, Agent CLI, MCP Server & VS Code Extension
 - **Agent Model:** Human-led + CI/CD + MCP Server (`stepguide mcp` with prompts/resources) + VS Code Language Model Tools (`#stepguideRead`, `#stepguideCreate`, `#stepguideEdit`, `#stepguideImportImages`, `#stepguideExport`)
@@ -12,10 +12,10 @@
 
 ## Now (Max 2)
 - [ ] Publish public `step-guide-studio` npm CLI/MCP package and register `server.json` on MCP registries + `skills.sh`
-- [ ] Finalize Polar \$29 checkout URL and production license verification once Polar org review completes
+- [ ] Run final \$0 Polar discount smoke test on `stepguide.studio` and VS Code Extension to verify `SGS-` Pro activation end-to-end
 
 ## Next Human Action
-- Verify v0.4.0 live on `https://stepguide.studio` and VS Code Marketplace / Open VSX, then run `npm publish` (if desired) and connect Polar checkout when approved.
+- Verify v0.4.1 live on `https://stepguide.studio` and VS Code Marketplace / Open VSX, test a \$0 Polar checkout key, and run `npm publish` if desired.
 
 ## Explicitly Parked
 - Tauri v2 Desktop Pro wrapper (deferred until PWA + VS Code extension adoption validates demand for OS global click-hook capture).

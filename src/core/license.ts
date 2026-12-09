@@ -26,8 +26,14 @@ export interface LicenseVerificationResult {
   reason?: string;
 }
 
-export const PRO_CHECKOUT_URL = 'https://stepguide.studio';
+export const PRO_CHECKOUT_URL =
+  'https://buy.polar.sh/polar_cl_LtPQ6pPd9dYTcYR3AyV1t1vgAXmpgu54fc7DT1Laaz1';
+export const POLAR_ORGANIZATION_ID = '9c59b4d6-f22f-4a84-ab7b-11d1d6a61d16';
+export const POLAR_VALIDATE_URL =
+  'https://api.polar.sh/v1/customer-portal/license-keys/validate';
+export const POLAR_LICENSE_PREFIX = 'SGS-';
 export const LICENSE_STORAGE_KEY = 'step-guide-studio:pro-license-v1';
+export const LICENSE_CACHE_STORAGE_KEY = 'step-guide-studio:pro-license-cache-v1';
 export const LICENSE_PREFIX = 'SGS1';
 
 /**
@@ -196,9 +202,185 @@ export function saveStoredLicenseKey(key: string): void {
 export function clearStoredLicenseKey(): void {
   try {
     localStorage.removeItem(LICENSE_STORAGE_KEY);
+    localStorage.removeItem(LICENSE_CACHE_STORAGE_KEY);
   } catch {
     // Ignore storage restrictions
   }
+}
+
+interface CachedLicenseEntry {
+  key: string;
+  payload: ProLicensePayload;
+}
+
+export function loadStoredLicensePayload(expectedKey?: string | null): ProLicensePayload | null {
+  try {
+    const raw = localStorage.getItem(LICENSE_CACHE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedLicenseEntry>;
+    if (
+      typeof parsed !== 'object' ||
+      parsed === null ||
+      typeof parsed.key !== 'string' ||
+      !isValidPayload(parsed.payload)
+    ) {
+      return null;
+    }
+    if (expectedKey && parsed.key !== expectedKey.trim()) {
+      return null;
+    }
+    return parsed.payload;
+  } catch {
+    return null;
+  }
+}
+
+export function saveStoredLicensePayload(key: string, payload: ProLicensePayload): void {
+  try {
+    const entry: CachedLicenseEntry = { key: key.trim(), payload };
+    localStorage.setItem(LICENSE_CACHE_STORAGE_KEY, JSON.stringify(entry));
+  } catch {
+    // Ignore storage quota / private-mode restrictions
+  }
+}
+
+interface PolarValidateResponse {
+  id?: string;
+  key?: string;
+  display_key?: string;
+  status?: string;
+  limit_activations?: number | null;
+  expires_at?: string | null;
+  created_at?: string;
+  customer?: {
+    email?: string | null;
+    name?: string | null;
+  } | null;
+  detail?: string | Array<{ msg?: string }>;
+}
+
+/**
+ * Validates a Polar-issued license key (SGS-...) once against Polar's public
+ * customer-portal validation endpoint. Callers cache the resulting payload
+ * locally so Pro continues working 100% offline afterwards.
+ */
+export async function validatePolarLicenseKey(
+  rawKey: string,
+  fetchFn: typeof fetch = globalThis.fetch,
+  organizationId: string = POLAR_ORGANIZATION_ID
+): Promise<LicenseVerificationResult> {
+  const trimmed = rawKey.trim().replace(/\s+/g, '');
+  if (!trimmed.startsWith(POLAR_LICENSE_PREFIX) || trimmed.length < 8) {
+    return { valid: false, reason: 'Invalid Polar license key format.' };
+  }
+  if (typeof fetchFn !== 'function') {
+    return { valid: false, reason: 'Network fetch is unavailable to validate license key.' };
+  }
+
+  try {
+    const response = await fetchFn(POLAR_VALIDATE_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        key: trimmed,
+        organization_id: organizationId,
+      }),
+    });
+
+    const data = (await response.json().catch(() => null)) as PolarValidateResponse | null;
+    if (!response.ok || !data) {
+      const detail =
+        typeof data?.detail === 'string'
+          ? data.detail
+          : Array.isArray(data?.detail)
+            ? data.detail.map(d => d.msg).filter(Boolean).join('; ')
+            : '';
+      return {
+        valid: false,
+        reason: detail || `License key could not be validated (HTTP ${response.status}).`,
+      };
+    }
+
+    if (data.status !== 'granted') {
+      return {
+        valid: false,
+        reason: `License key is ${data.status ?? 'inactive'}.`,
+      };
+    }
+
+    if (data.expires_at) {
+      const expiresMs = Date.parse(data.expires_at);
+      if (!Number.isNaN(expiresMs) && expiresMs < Date.now()) {
+        return { valid: false, reason: 'This license key has expired.' };
+      }
+    }
+
+    const holder =
+      (typeof data.customer?.name === 'string' && data.customer.name.trim()) ||
+      (typeof data.customer?.email === 'string' && data.customer.email.trim()) ||
+      undefined;
+    const issuedAt =
+      typeof data.created_at === 'string' && /^\d{4}-\d{2}-\d{2}/.test(data.created_at)
+        ? data.created_at.slice(0, 10)
+        : new Date().toISOString().slice(0, 10);
+    const seats =
+      typeof data.limit_activations === 'number' && data.limit_activations > 0
+        ? data.limit_activations
+        : 5;
+
+    return {
+      valid: true,
+      payload: {
+        v: 1,
+        id: data.display_key || trimmed,
+        tier: 'pro',
+        seats,
+        holder,
+        issuedAt,
+      },
+    };
+  } catch (err) {
+    return {
+      valid: false,
+      reason: `Could not reach Polar to validate key: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+}
+
+export interface ActivateLicenseOptions {
+  publicKeySpkiB64?: string;
+  validatePolar?: (key: string) => Promise<LicenseVerificationResult>;
+}
+
+/**
+ * Verifies either an offline Ed25519 key (SGS1...) or a Polar license key (SGS-...).
+ */
+export async function activateProLicenseKey(
+  rawKey: string,
+  options?: ActivateLicenseOptions
+): Promise<LicenseVerificationResult> {
+  const trimmed = rawKey.trim().replace(/\s+/g, '');
+  if (!trimmed) {
+    return {
+      valid: false,
+      reason: 'Enter a Polar license key (SGS-...) or offline key (SGS1....).',
+    };
+  }
+  if (trimmed.startsWith(`${LICENSE_PREFIX}.`)) {
+    return verifyProLicenseKey(trimmed, options?.publicKeySpkiB64);
+  }
+  if (trimmed.startsWith(POLAR_LICENSE_PREFIX)) {
+    return options?.validatePolar
+      ? options.validatePolar(trimmed)
+      : validatePolarLicenseKey(trimmed);
+  }
+  return {
+    valid: false,
+    reason: 'Invalid key format. Enter a Polar key (SGS-...) or offline key (SGS1....).',
+  };
 }
 
 export function formatLicenseTierLabel(tier: ProLicenseTier): string {

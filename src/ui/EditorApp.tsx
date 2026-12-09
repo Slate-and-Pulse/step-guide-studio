@@ -13,10 +13,13 @@ import {
   parseStyleTokensInput,
 } from '../core/styleImport.js';
 import {
+  POLAR_LICENSE_PREFIX,
   type ProLicensePayload,
   clearStoredLicenseKey,
   loadStoredLicenseKey,
+  loadStoredLicensePayload,
   saveStoredLicenseKey,
+  saveStoredLicensePayload,
   verifyProLicenseKey,
 } from '../core/license.js';
 import { STARTER_DEMOS } from '../core/demos.js';
@@ -539,6 +542,13 @@ export function EditorApp({
         ? host.initialProLicenseKey
         : loadStoredLicenseKey();
     if (!stored) return;
+    if (stored.startsWith(POLAR_LICENSE_PREFIX)) {
+      const cached = host?.initialProLicensePayload ?? loadStoredLicensePayload(stored);
+      if (cached) {
+        setProLicense(cached);
+      }
+      return;
+    }
     void verifyProLicenseKey(stored).then(res => {
       if (res.valid && res.payload) {
         setProLicense(res.payload);
@@ -4301,16 +4311,18 @@ export function EditorApp({
         dialogRef={proDialogRef}
         license={proLicense}
         highlightFeature={proHighlightFeature}
+        onValidatePolar={host?.validatePolarLicenseKey}
         onActivate={(rawKey, payload) => {
           saveStoredLicenseKey(rawKey);
-          host?.saveProLicenseKey?.(rawKey);
+          saveStoredLicensePayload(rawKey, payload);
+          host?.saveProLicenseKey?.(rawKey, payload);
           setProLicense(payload);
           setProHighlightFeature(null);
-          setStatusMessage(`Activated Step Guide Studio Pro (${payload.id}) offline.`);
+          setStatusMessage(`Activated Step Guide Studio Pro (${payload.id}).`);
         }}
         onRemove={() => {
           clearStoredLicenseKey();
-          host?.saveProLicenseKey?.(null);
+          host?.saveProLicenseKey?.(null, null);
           setProLicense(null);
           setExportEncryptEnabled(false);
           setStatusMessage('Removed Pro license.');

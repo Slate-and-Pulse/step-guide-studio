@@ -1,4 +1,5 @@
 import type { SavedBrandKit } from '../core/brandKits.js';
+import type { LicenseVerificationResult, ProLicensePayload } from '../core/license.js';
 import type { StepFileRef, StepGuideV1, ViewMode } from '../core/schema.js';
 
 export type NotificationLevel = 'info' | 'warning' | 'error';
@@ -15,7 +16,8 @@ export type WebviewToExtensionMessage =
   | { type: 'openGuide' }
   | { type: 'newGuide' }
   | { type: 'notify'; message: string; level?: NotificationLevel }
-  | { type: 'saveProLicense'; key: string | null }
+  | { type: 'saveProLicense'; key: string | null; payload?: ProLicensePayload | null }
+  | { type: 'validatePolarLicense'; requestId: string; key: string }
   | { type: 'saveBrandKits'; kits: SavedBrandKit[] };
 
 export type ExtensionToWebviewMessage =
@@ -25,10 +27,12 @@ export type ExtensionToWebviewMessage =
       error?: string | null;
       openMode?: 'edit' | 'preview';
       proLicenseKey?: string | null;
+      proLicensePayload?: ProLicensePayload | null;
       brandKits?: SavedBrandKit[];
     }
   | { type: 'externalUpdate'; guide: StepGuideV1 }
-  | { type: 'copyResult'; requestId: string; ok: boolean };
+  | { type: 'copyResult'; requestId: string; ok: boolean }
+  | { type: 'polarLicenseResult'; requestId: string; result: LicenseVerificationResult };
 
 export function isWebviewToExtensionMessage(
   value: unknown
@@ -73,6 +77,8 @@ export function isWebviewToExtensionMessage(
       return typeof msg.message === 'string';
     case 'saveProLicense':
       return msg.key === null || typeof msg.key === 'string';
+    case 'validatePolarLicense':
+      return typeof msg.requestId === 'string' && typeof msg.key === 'string';
     case 'saveBrandKits':
       return Array.isArray(msg.kits);
     default:

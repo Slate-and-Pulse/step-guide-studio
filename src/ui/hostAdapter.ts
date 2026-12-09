@@ -1,4 +1,5 @@
 import type { SavedBrandKit } from '../core/brandKits.js';
+import type { LicenseVerificationResult, ProLicensePayload } from '../core/license.js';
 import type { StepFileRef, StepGuideV1, ViewMode } from '../core/schema.js';
 
 export interface StudioHostCapabilities {
@@ -29,8 +30,10 @@ export interface StudioHostAdapter {
   newGuide?: () => Promise<void> | void;
   notify?: (message: string, level?: 'info' | 'warning' | 'error') => void;
   initialProLicenseKey?: string | null;
+  initialProLicensePayload?: ProLicensePayload | null;
   initialBrandKits?: SavedBrandKit[];
-  saveProLicenseKey?: (key: string | null) => void;
+  saveProLicenseKey?: (key: string | null, payload?: ProLicensePayload | null) => void;
+  validatePolarLicenseKey?: (key: string) => Promise<LicenseVerificationResult>;
   saveBrandKits?: (kits: SavedBrandKit[]) => void;
 }
 

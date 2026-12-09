@@ -1,10 +1,11 @@
 import type { JSX, RefObject } from 'preact';
 import { useState } from 'preact/hooks';
 import {
+  type LicenseVerificationResult,
   PRO_CHECKOUT_URL,
   type ProLicensePayload,
+  activateProLicenseKey,
   formatLicenseTierLabel,
-  verifyProLicenseKey,
 } from '../core/license.js';
 import { IconSparkles } from './Icons.js';
 
@@ -12,6 +13,7 @@ export interface ProLicenseDialogProps {
   dialogRef: RefObject<HTMLDialogElement>;
   license: ProLicensePayload | null;
   highlightFeature?: string | null;
+  onValidatePolar?: (key: string) => Promise<LicenseVerificationResult>;
   onActivate: (rawKey: string, payload: ProLicensePayload) => void;
   onRemove: () => void;
 }
@@ -20,6 +22,7 @@ export function ProLicenseDialog({
   dialogRef,
   license,
   highlightFeature,
+  onValidatePolar,
   onActivate,
   onRemove,
 }: ProLicenseDialogProps): JSX.Element {
@@ -32,7 +35,9 @@ export function ProLicenseDialog({
     setErrorMsg(null);
     setChecking(true);
     try {
-      const result = await verifyProLicenseKey(keyInput);
+      const result = await activateProLicenseKey(keyInput, {
+        validatePolar: onValidatePolar,
+      });
       if (!result.valid || !result.payload) {
         setErrorMsg(result.reason ?? 'Invalid license key.');
         return;
@@ -159,7 +164,7 @@ export function ProLicenseDialog({
                 <textarea
                   class="sg-textarea sg-mono"
                   rows={2}
-                  placeholder="SGS1.eyJ2IjoxLC..."
+                  placeholder="SGS-... or SGS1.eyJ2IjoxLC..."
                   value={keyInput}
                   onInput={e => setKeyInput((e.currentTarget as HTMLTextAreaElement).value)}
                   onKeyDown={e => {
@@ -177,7 +182,7 @@ export function ProLicenseDialog({
                 class="sg-btn sg-btn-secondary"
                 disabled={checking || !keyInput.trim()}
               >
-                {checking ? 'Verifying offline...' : 'Activate Pro Offline'}
+                {checking ? 'Verifying license...' : 'Activate Pro'}
               </button>
             </form>
           </>

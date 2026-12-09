@@ -44,7 +44,13 @@ import {
   permilleRectToPixels,
   stripRedactionAnnotations,
 } from '../src/media/redactPixels.js';
-import { verifyProLicenseKey } from '../src/core/license.js';
+import {
+  POLAR_ORGANIZATION_ID,
+  PRO_CHECKOUT_URL,
+  activateProLicenseKey,
+  validatePolarLicenseKey,
+  verifyProLicenseKey,
+} from '../src/core/license.js';
 import { tokenizeCode } from '../src/core/syntaxHighlight.js';
 import { exportGuideToDocxBytes } from '../src/export/docxExporter.js';
 import { exportGuideToPptxBytes } from '../src/export/pptxExporter.js';
@@ -1505,6 +1511,51 @@ describe('Pro Foundation: Offline Ed25519 licensing, AES-GCM encrypted HTML, and
     assert.equal(tampered.valid, false);
   });
 
+  it('validates Polar SGS- license keys via customer-portal endpoint and rejects revoked/invalid keys', async () => {
+    assert.match(PRO_CHECKOUT_URL, /^https:\/\/buy\.polar\.sh\/polar_cl_/);
+    assert.equal(POLAR_ORGANIZATION_ID, '9c59b4d6-f22f-4a84-ab7b-11d1d6a61d16');
+
+    const mockFetchGranted: typeof fetch = (async (_url, init) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { key?: string; organization_id?: string };
+      assert.equal(body.key, 'SGS-TEST-1234-ABCD');
+      assert.equal(body.organization_id, POLAR_ORGANIZATION_ID);
+      return new Response(
+        JSON.stringify({
+          id: 'lk_123',
+          display_key: 'SGS-****-ABCD',
+          status: 'granted',
+          limit_activations: 5,
+          created_at: '2026-12-09T18:00:00Z',
+          expires_at: null,
+          customer: { email: 'buyer@example.com', name: 'Buyer Name' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    const ok = await validatePolarLicenseKey('SGS-TEST-1234-ABCD', mockFetchGranted);
+    assert.equal(ok.valid, true);
+    assert.equal(ok.payload?.id, 'SGS-****-ABCD');
+    assert.equal(ok.payload?.seats, 5);
+    assert.equal(ok.payload?.holder, 'Buyer Name');
+    assert.equal(ok.payload?.issuedAt, '2026-12-09');
+
+    const mockFetchRevoked: typeof fetch = (async () =>
+      new Response(JSON.stringify({ status: 'revoked' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })) as typeof fetch;
+
+    const revoked = await validatePolarLicenseKey('SGS-TEST-1234-ABCD', mockFetchRevoked);
+    assert.equal(revoked.valid, false);
+    assert.match(revoked.reason ?? '', /revoked/i);
+
+    const routed = await activateProLicenseKey('SGS-TEST-1234-ABCD', {
+      validatePolar: key => validatePolarLicenseKey(key, mockFetchGranted),
+    });
+    assert.equal(routed.valid, true);
+  });
+
   it('encrypts single-file HTML with PBKDF2 + AES-GCM-256 and decrypts only with the right password', async () => {
     const guide = createEmptyGuide({ title: 'Top Secret Internal Runbook' });
     guide.steps.push({
@@ -2656,6 +2707,7 @@ describe('v0.4.0 Agent Discoverability, MCP Ergonomics & Distribution Manifests'
     assert.equal(schemaJson.properties.schemaVersion.const, 1);
 
     const serverJson = JSON.parse(fs.readFileSync(path.resolve('server.json'), 'utf8')) as {
+      version: string;
       packages: Array<{ identifier: string; transport: { type: string } }>;
     };
     assert.equal(serverJson.packages[0]!.identifier, 'step-guide-studio');
@@ -2677,7 +2729,8 @@ describe('v0.4.0 Agent Discoverability, MCP Ergonomics & Distribution Manifests'
       bin: Record<string, string>;
       contributes: { languageModelTools: Array<{ name: string }> };
     };
-    assert.equal(pkg.version, '0.4.0');
+    assert.equal(pkg.version, '0.4.1');
+    assert.equal(serverJson.version, pkg.version);
     assert.equal(pkg.bin['step-guide-studio'], './dist/cli.js');
     assert.ok(
       pkg.contributes.languageModelTools.some(t => t.name === 'stepguide_import_images')

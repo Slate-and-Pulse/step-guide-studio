@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import * as vscode from 'vscode';
 import type { SavedBrandKit } from '../core/brandKits.js';
+import { type ProLicensePayload, validatePolarLicenseKey } from '../core/license.js';
 import {
   type StepFileRef,
   type StepGuideV1,
@@ -383,6 +384,10 @@ export class StepGuideEditorProvider implements vscode.CustomTextEditorProvider 
             openMode,
             proLicenseKey:
               this.context.globalState.get<string>('stepGuideStudio.proLicenseKey') ?? null,
+            proLicensePayload:
+              this.context.globalState.get<ProLicensePayload>(
+                'stepGuideStudio.proLicensePayload'
+              ) ?? null,
             brandKits:
               this.context.globalState.get<SavedBrandKit[]>('stepGuideStudio.brandKits') ?? [],
           });
@@ -481,6 +486,20 @@ export class StepGuideEditorProvider implements vscode.CustomTextEditorProvider 
             'stepGuideStudio.proLicenseKey',
             raw.key ?? undefined
           );
+          void this.context.globalState.update(
+            'stepGuideStudio.proLicensePayload',
+            raw.key ? (raw.payload ?? undefined) : undefined
+          );
+          break;
+        }
+        case 'validatePolarLicense': {
+          void validatePolarLicenseKey(raw.key).then(result => {
+            postToWebview({
+              type: 'polarLicenseResult',
+              requestId: raw.requestId,
+              result,
+            });
+          });
           break;
         }
         case 'saveBrandKits': {

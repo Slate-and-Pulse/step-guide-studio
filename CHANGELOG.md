@@ -2,6 +2,14 @@
 
 All notable changes to Step Guide Studio are documented in this file.
 
+## [0.4.1] - 2026-12-09
+
+### Added
+- **Polar Checkout & License Key Activation (`src/core/license.ts`, `ProLicenseDialog.tsx`, VS Code Host):**
+  - Wired `PRO_CHECKOUT_URL` to the live Polar `$29` one-time checkout link and configured `POLAR_ORGANIZATION_ID`.
+  - Added `validatePolarLicenseKey` and `activateProLicenseKey` to support Polar-issued `SGS-` license keys alongside offline Ed25519 `SGS1.` keys, caching the validated payload locally (`localStorage` on Web, `globalState` in VS Code) so Pro continues working offline after activation.
+  - Routed VS Code Polar key validation through the extension host (`validatePolarLicense` / `polarLicenseResult`) so the webview keeps its strict offline CSP.
+
 ## [0.4.0] - 2026-12-09
 
 ### Added
