@@ -1,20 +1,57 @@
-import type { MediaMimeType, StepMedia } from '../core/schema.js';
+import {
+  type MediaMimeType,
+  type StepMedia,
+  sanitizeAttachmentFilename,
+} from '../core/schema.js';
 import { sanitizeSvgMarkup } from '../core/validate.js';
 import { bakeAndCompressImageDataUrl } from './redactBaker.js';
 
-function blobToDataUrl(blob: Blob): Promise<string> {
+export function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
         resolve(reader.result);
       } else {
-        reject(new Error('Failed to read image file as data URL.'));
+        reject(new Error('Failed to read file as data URL.'));
       }
     };
-    reader.onerror = () => reject(new Error('Error reading image file.'));
+    reader.onerror = () => reject(new Error('Error reading file.'));
     reader.readAsDataURL(blob);
   });
+}
+
+export async function readFileAsAttachmentData(file: File): Promise<{
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  dataUrl: string;
+}> {
+  const filename = sanitizeAttachmentFilename(file.name);
+  const mimeType = file.type.trim() || 'application/octet-stream';
+  const dataUrl = await blobToDataUrl(file);
+  return {
+    filename,
+    mimeType,
+    sizeBytes: file.size,
+    dataUrl,
+  };
+}
+
+export async function readDiagramFile(
+  file: File
+): Promise<{ kind: 'svg'; diagramSvg: string } | { kind: 'image'; media: StepMedia }> {
+  const isSvg = file.type === 'image/svg+xml' || /\.svg$/i.test(file.name);
+  if (isSvg) {
+    const rawSvg = await file.text();
+    const safeSvg = sanitizeSvgMarkup(rawSvg).svg;
+    if (!/<svg\b/i.test(safeSvg)) {
+      throw new Error('Selected file does not contain a valid <svg> graphic.');
+    }
+    return { kind: 'svg', diagramSvg: safeSvg };
+  }
+  const media = await readImageFileAsMedia(file);
+  return { kind: 'image', media };
 }
 
 export async function readImageFileAsMedia(

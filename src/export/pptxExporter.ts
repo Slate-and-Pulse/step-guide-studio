@@ -7,8 +7,13 @@
  *   (or formatted code/note body), callout/choices summary, and footer attribution.
  */
 
-import { stripMarkdownToPlainText } from '../core/safeMarkdown.js';
-import { type StepGuideV1, canonicalizeStepGuide } from '../core/schema.js';
+import { isSafeHref, stripMarkdownToPlainText } from '../core/safeMarkdown.js';
+import {
+  type StepGuideV1,
+  type StepWidget,
+  canonicalizeStepGuide,
+  formatBytes,
+} from '../core/schema.js';
 import { UnbakedRedactionError, findUnbakedRedactionStepIds } from './htmlExporter.js';
 import {
   type ZipEntry,
@@ -114,6 +119,91 @@ function wrapSlideXml(shapesXml: string, bgHex = 'f8fafc'): string {
   </p:cSld>
   <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>
 </p:sld>`;
+}
+
+type SlideTextLine = {
+  text: string;
+  sizePt: number;
+  bold?: boolean;
+  colorHex?: string;
+  mono?: boolean;
+};
+
+function appendWidgetPptxLines(
+  widget: StepWidget,
+  bodyLines: SlideTextLine[],
+  accentHex: string
+): void {
+  switch (widget.type) {
+    case 'attachment':
+      bodyLines.push({
+        text: `Attachment: ${widget.filename} (${formatBytes(widget.sizeBytes)})`,
+        sizePt: 11,
+        bold: true,
+        colorHex: '0f172a',
+      });
+      break;
+    case 'checklist':
+      if (widget.heading?.trim()) {
+        bodyLines.push({ text: widget.heading.trim(), sizePt: 12, bold: true, colorHex: '0f172a' });
+      }
+      for (const item of widget.items.slice(0, 6)) {
+        if (!item.text.trim()) continue;
+        bodyLines.push({
+          text: `${item.checked ? '[x]' : '[ ]'} ${item.text.trim()}`,
+          sizePt: 11,
+          colorHex: '1e293b',
+        });
+      }
+      break;
+    case 'templateText':
+      bodyLines.push({
+        text: `${widget.title || 'Message Template'}:`,
+        sizePt: 12,
+        bold: true,
+        colorHex: '0f172a',
+      });
+      for (const ln of widget.body.split('\n').slice(0, 4)) {
+        if (ln.trim()) bodyLines.push({ text: ln.trim(), sizePt: 11, colorHex: '334155' });
+      }
+      break;
+    case 'quiz': {
+      bodyLines.push({ text: `Quiz: ${widget.question}`, sizePt: 12, bold: true, colorHex: '0f172a' });
+      const correct = widget.options.find(o => o.id === widget.correctOptionId);
+      if (correct) {
+        bodyLines.push({
+          text: `Answer: ${correct.label}`,
+          sizePt: 11,
+          bold: true,
+          colorHex: '047857',
+        });
+      }
+      break;
+    }
+    case 'accordion':
+      for (const item of widget.items.slice(0, 3)) {
+        if (!item.title.trim()) continue;
+        const plain = item.bodyMarkdown.trim()
+          ? ` - ${stripMarkdownToPlainText(item.bodyMarkdown).slice(0, 120)}`
+          : '';
+        bodyLines.push({
+          text: `${item.title.trim()}${plain}`,
+          sizePt: 11,
+          colorHex: '334155',
+        });
+      }
+      break;
+    case 'links': {
+      const safe = widget.items.filter(it => it.label.trim() !== '' && isSafeHref(it.url));
+      if (safe.length === 0) break;
+      bodyLines.push({
+        text: `Links: ${safe.map(l => `${l.label.trim()} (${l.url.trim()})`).join(' | ')}`,
+        sizePt: 11,
+        colorHex: accentHex,
+      });
+      break;
+    }
+  }
 }
 
 export function exportGuideToPptxBytes(
@@ -255,6 +345,9 @@ export function exportGuideToPptxBytes(
         .map(c => `${c.label} -> Step ${stepIndexById.get(c.targetStepId) ?? '?'}`)
         .join('  |  ');
       bodyLines.push({ text: `Paths: ${paths}`, sizePt: 12, bold: true, colorHex: accentHex });
+    }
+    for (const widget of step.widgets ?? []) {
+      appendWidgetPptxLines(widget, bodyLines, accentHex);
     }
 
     if (bodyLines.length > 0) {

@@ -13,12 +13,14 @@ import { attachDialogLightDismiss } from '../ui/dialogUtils.js';
 import { IconMaximize, IconMinimize } from '../ui/Icons.js';
 import { SafeMarkdownView, countChecklistStats } from '../ui/SafeMarkdownView.js';
 import { StepMediaStage } from './StepMediaStage.js';
+import { StepWidgetsView, countWidgetChecklistStats } from './StepWidgetsView.js';
 
 export interface ViewerAppProps {
   guide: StepGuideV1;
   initialMode?: ViewMode;
   standalone?: boolean;
   canPrint?: boolean;
+  printTitleHeader?: boolean;
   isFullscreen?: boolean;
   onToggleFullscreen?: () => void;
   onCopyText?: (text: string) => Promise<boolean>;
@@ -117,6 +119,7 @@ export function ViewerApp({
   initialMode,
   standalone = true,
   canPrint = true,
+  printTitleHeader = false,
   isFullscreen,
   onToggleFullscreen,
   onCopyText,
@@ -415,14 +418,18 @@ export function ViewerApp({
       ? clampedIndex + 1
       : 0;
 
-  // Compute aggregate interactive checklist stats across the guide
+  // Compute aggregate interactive checklist stats across the guide (Markdown + Checklist widgets)
   let totalTasks = 0;
   let doneTasks = 0;
   for (const s of guide.steps) {
-    if (!s.bodyMarkdown) continue;
-    const st = countChecklistStats(s.bodyMarkdown, s.id, checkedOverrides);
-    totalTasks += st.total;
-    doneTasks += st.done;
+    if (s.bodyMarkdown) {
+      const st = countChecklistStats(s.bodyMarkdown, s.id, checkedOverrides);
+      totalTasks += st.total;
+      doneTasks += st.done;
+    }
+    const wst = countWidgetChecklistStats(s, checkedOverrides);
+    totalTasks += wst.total;
+    doneTasks += wst.done;
   }
 
   const safeBrandLogo =
@@ -742,15 +749,6 @@ export function ViewerApp({
               )}
 
               <div class="sg-preview-bar-right sg-controls">
-                {canPrint ? (
-                  <button
-                    type="button"
-                    class="sg-btn sg-btn-ghost sg-tour-nav-btn"
-                    onClick={handlePrint}
-                  >
-                    Print / PDF
-                  </button>
-                ) : null}
                 <button
                   type="button"
                   class={
@@ -785,6 +783,25 @@ export function ViewerApp({
           </nav>
         )}
       </div>
+
+      {!standalone && printTitleHeader ? (
+        <header class="sg-print-doc-head">
+          {safeBrandLogo ? (
+            <img src={safeBrandLogo} alt="" class="sg-viewer-brand-logo" draggable={false} />
+          ) : null}
+          <div>
+            <h1>{guide.title}</h1>
+            {guide.subtitle ? <p>{guide.subtitle}</p> : null}
+            <div class="sg-print-doc-meta">
+              {guide.author ? <span>By {guide.author}</span> : null}
+              <span>
+                {totalSteps} {totalSteps === 1 ? 'step' : 'steps'}
+              </span>
+              {formattedUpdated ? <span>Updated {formattedUpdated}</span> : null}
+            </div>
+          </div>
+        </header>
+      ) : null}
 
       <main id="sg-main-content" class="sg-main" tabindex={-1}>
         {totalSteps === 0 ? (
@@ -880,6 +897,14 @@ export function ViewerApp({
                   onOpenLightbox={openLightbox}
                 />
 
+                <StepWidgetsView
+                  step={currentStep}
+                  interactive={true}
+                  checkedOverrides={checkedOverrides}
+                  onToggleChecklistItem={handleToggleChecklistItem}
+                  onCopyText={handleCopyCode}
+                />
+
                 <StepMetaStrip step={currentStep} onOpenFileRef={onOpenFileRef} />
 
                 {currentStep.choices && currentStep.choices.length > 0 ? (
@@ -956,6 +981,13 @@ export function ViewerApp({
                     interactive={false}
                     onCopyCode={handleCopyCode}
                     onOpenLightbox={openLightbox}
+                  />
+                  <StepWidgetsView
+                    step={step}
+                    interactive={true}
+                    checkedOverrides={checkedOverrides}
+                    onToggleChecklistItem={handleToggleChecklistItem}
+                    onCopyText={handleCopyCode}
                   />
                   <StepMetaStrip step={step} onOpenFileRef={onOpenFileRef} />
                   {step.choices && step.choices.length > 0 ? (

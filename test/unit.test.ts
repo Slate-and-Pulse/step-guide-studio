@@ -554,10 +554,10 @@ describe('Starter demos, HTML exporter, and Markdown exporter', () => {
 
     const viewerJs = fs.readFileSync(viewerJsPath, 'utf8');
     const viewerCss = fs.readFileSync(viewerCssPath, 'utf8');
-    // Keep standalone viewer bundle lean (< 70 KB uncompressed)
+    // Keep standalone viewer bundle lean (< 95 KB uncompressed with v0.3.3 step widgets)
     assert.ok(
-      viewerJs.length < 70_000,
-      `Expected compact viewer.js < 70KB, got ${viewerJs.length} bytes`
+      viewerJs.length < 95_000,
+      `Expected compact viewer.js < 95KB, got ${viewerJs.length} bytes`
     );
 
     const bakedGuide: StepGuideV1 = structuredClone(STARTER_DEMOS[1]!);
@@ -597,7 +597,8 @@ describe('Starter demos, HTML exporter, and Markdown exporter', () => {
     assert.ok(result.markdown.includes('!['));
     assert.ok(result.markdown.includes('./guide-assets/step-01.svg'));
     assert.ok(result.markdown.includes('./guide-assets/step-07.svg'));
-    assert.equal(result.assets.length, 5);
+    assert.ok(result.markdown.includes('./guide-assets/step-08-travel-itemized-template.csv'));
+    assert.equal(result.assets.length, 6);
   });
 
   it('exports callout annotations and sanitizes diagramSvg in Markdown export', () => {
@@ -1641,5 +1642,468 @@ describe('Pro Foundation: Offline Ed25519 licensing, AES-GCM encrypted HTML, and
     assert.ok(ascii.includes('ppt/media/slide-03.png'));
     assert.ok(ascii.includes('macOS -&gt; Step 2'));
     assert.ok(!ascii.includes('Created offline with Step Guide Studio'));
+  });
+});
+
+describe('v0.3.3 Step Widgets, Sanitization, Exporters & Sidecar Attachments', () => {
+  it('validates, canonicalizes, and summarizes all 6 step widget types while rejecting unsafe URLs and attachments', () => {
+    const guide = createEmptyGuide({ title: 'Corporate Onboarding Pack' });
+    guide.steps.push({
+      id: 'step-01',
+      kind: 'note',
+      title: 'Complete Onboarding Tasks',
+      annotations: [],
+      widgets: [
+        {
+          id: 'wdg-att',
+          type: 'attachment',
+          filename: '../evil/expense-form.csv',
+          mimeType: 'text/csv',
+          sizeBytes: 3_000_000, // > 2 MB triggers warning
+          dataUrl: 'data:text/csv;base64,YSxi',
+          description: 'Travel form',
+        },
+        {
+          id: 'wdg-chk',
+          type: 'checklist',
+          heading: 'Day 1 Tasks',
+          items: [
+            { id: 'c1', text: 'Sign NDA', checked: true },
+            { id: 'c2', text: 'Set up 2FA', checked: false },
+          ],
+        },
+        {
+          id: 'wdg-tpl',
+          type: 'templateText',
+          title: 'Intro Slack Post',
+          body: 'Hi team, I am {{Name}} joining {{Team}}!',
+          placeholders: ['Name', 'Team'],
+        },
+        {
+          id: 'wdg-quiz',
+          type: 'quiz',
+          question: 'Where do you submit receipts?',
+          options: [
+            { id: 'o1', label: 'Northstar Expenses' },
+            { id: 'o2', label: 'Personal email' },
+          ],
+          correctOptionId: 'o1',
+          explanation: 'Use Northstar Expenses within 14 days.',
+        },
+        {
+          id: 'wdg-acc',
+          type: 'accordion',
+          items: [
+            {
+              id: 'a1',
+              title: 'Need laptop help?',
+              bodyMarkdown: 'Ping **IT Helpdesk** on `#it-help`.',
+            },
+          ],
+        },
+        {
+          id: 'wdg-lnk',
+          type: 'links',
+          heading: 'Resources',
+          items: [
+            { id: 'l1', label: 'Portal', url: 'https://stepguide.studio' },
+            { id: 'l2', label: 'Bad JS Link', url: 'javascript:alert(1)' },
+          ],
+        },
+      ],
+    });
+
+    // Strict validation catches unsafe link URL and warns on >2MB attachment
+    const strict = validateStepGuide(guide, { fix: false });
+    assert.equal(strict.valid, false);
+    assert.ok(strict.issues.some(i => i.code === 'UNSAFE_WIDGET_URL'));
+    assert.ok(strict.issues.some(i => i.code === 'LARGE_ATTACHMENT_WIDGET'));
+
+    // fix: true strips unsafe link and keeps safe link + sanitized filename
+    const fixed = validateStepGuide(guide, { fix: true });
+    assert.equal(fixed.valid, true);
+    const fixedWidgets = fixed.guide!.steps[0]!.widgets!;
+    assert.equal(fixedWidgets.length, 6);
+    const att = fixedWidgets[0]!;
+    assert.equal(att.type, 'attachment');
+    assert.ok(!att.filename.includes('..'));
+    const links = fixedWidgets[5]!;
+    assert.equal(links.type, 'links');
+    assert.equal(links.items.length, 1);
+    assert.equal(links.items[0]!.url, 'https://stepguide.studio');
+
+    // Compact & Full digests summarize widgets without leaking inline attachment base64
+    const compact = createCompactDigest(fixed.guide!);
+    assert.equal(compact.steps[0]!.widgetCount, 6);
+    assert.deepEqual(compact.steps[0]!.widgetTypes, [
+      'attachment',
+      'checklist',
+      'templateText',
+      'quiz',
+      'accordion',
+      'links',
+    ]);
+
+    const full = createFullDigest(fixed.guide!);
+    const fullAtt = full.steps[0]!.widgets![0]!;
+    assert.equal(fullAtt.type, 'attachment');
+    assert.ok(fullAtt.dataUrl.startsWith('[inline-data-uri:'));
+
+    // Rejects path-traversal or javascript: in attachment dataUrl
+    const badAtt = createEmptyGuide({ title: 'Bad Attachment' });
+    badAtt.steps.push({
+      id: 'step-01',
+      kind: 'note',
+      title: 'Bad',
+      annotations: [],
+      widgets: [
+        {
+          id: 'w1',
+          type: 'attachment',
+          filename: 'bad.txt',
+          mimeType: 'text/plain',
+          sizeBytes: 10,
+          dataUrl: '../../etc/passwd',
+        },
+      ],
+    });
+    const badRes = validateStepGuide(badAtt);
+    assert.equal(badRes.valid, false);
+    assert.ok(badRes.issues.some(i => i.code === 'UNSAFE_WIDGET_ATTACHMENT_SRC'));
+  });
+
+  it('exports all 6 widgets across Markdown, DOCX, PPTX, and Interactive HTML', () => {
+    const guide = structuredClone(STARTER_DEMOS[0]!);
+    // Add quiz + links + checklist + accordion on step-08 to exercise every widget exporter path
+    guide.steps[7]!.widgets!.push(
+      {
+        id: 'wdg-chk-exp',
+        type: 'checklist',
+        heading: 'Receipt Check',
+        items: [{ id: 'i1', text: 'Hotel folio attached', checked: true }],
+      },
+      {
+        id: 'wdg-quiz-exp',
+        type: 'quiz',
+        question: 'Within how many days should receipts be submitted?',
+        options: [
+          { id: 'o1', label: '14 days' },
+          { id: 'o2', label: '90 days' },
+        ],
+        correctOptionId: 'o1',
+        explanation: 'Submit within 14 days of returning.',
+      },
+      {
+        id: 'wdg-acc-exp',
+        type: 'accordion',
+        items: [{ id: 'a1', title: 'Lost receipt?', bodyMarkdown: 'Attach a card statement line.' }],
+      },
+      {
+        id: 'wdg-lnk-exp',
+        type: 'links',
+        heading: 'Finance Desk',
+        items: [{ id: 'l1', label: 'Email Finance', url: 'mailto:finance@northstar-co.example' }],
+      }
+    );
+
+    const md = exportGuideToMarkdown(guide, {
+      assetMode: 'relative',
+      assetsDir: './assets',
+      allowUnbakedRedactions: true,
+    });
+    assert.ok(md.markdown.includes('Manager Approval Message'));
+    assert.ok(md.markdown.includes('travel-itemized-template.csv'));
+    assert.ok(md.markdown.includes('- [x] Hotel folio attached'));
+    assert.ok(md.markdown.includes('**Knowledge Check:** Within how many days'));
+    assert.ok(md.markdown.includes('**Lost receipt?**'));
+    assert.ok(md.markdown.includes('[Email Finance](mailto:finance@northstar-co.example)'));
+
+    const docx = exportGuideToDocxBytes(guide, { allowUnbakedRedactions: true });
+    const docxAscii = Buffer.from(docx).toString('latin1');
+    assert.ok(docxAscii.includes('Manager Approval Message'));
+    assert.ok(docxAscii.includes('travel-itemized-template.csv'));
+    assert.ok(docxAscii.includes('Hotel folio attached'));
+    assert.ok(docxAscii.includes('Knowledge Check:'));
+
+    const pptx = exportGuideToPptxBytes(guide, { allowUnbakedRedactions: true });
+    const pptxAscii = Buffer.from(pptx).toString('latin1');
+    assert.ok(pptxAscii.includes('travel-itemized-template.csv'));
+    assert.ok(pptxAscii.includes('Hotel folio attached'));
+    assert.ok(pptxAscii.includes('Quiz:'));
+
+    const viewerJs = fs.readFileSync(path.resolve('dist/viewer.js'), 'utf8');
+    const viewerCss = fs.readFileSync(path.resolve('dist/viewer.css'), 'utf8');
+    const html = exportGuideToInteractiveHtml(guide, {
+      viewerJs,
+      viewerCss,
+      allowUnbakedRedactions: true,
+    });
+    assert.ok(html.includes('wdg-expense-msg'));
+    assert.ok(html.includes('wdg-quiz-exp'));
+  });
+
+  it('hydrates and restores sidecar attachment widgets in sidecarBridge', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stepguide-sidecar-att-'));
+    try {
+      const assetsDir = path.join(tmpDir, 'assets');
+      fs.mkdirSync(assetsDir, { recursive: true });
+      fs.writeFileSync(path.join(assetsDir, 'budget.csv'), 'Item,Cost\nMonitor,300\n', 'utf8');
+
+      const guide = createEmptyGuide({ title: 'Sidecar Attachment Guide' });
+      guide.steps.push({
+        id: 'step-01',
+        kind: 'note',
+        title: 'Download Template',
+        annotations: [],
+        widgets: [
+          {
+            id: 'wdg-01',
+            type: 'attachment',
+            filename: 'budget.csv',
+            mimeType: 'text/csv',
+            sizeBytes: 0,
+            dataUrl: './assets/budget.csv',
+          },
+        ],
+      });
+
+      const hydrated = hydrateSidecarMedia(guide, tmpDir, {
+        strict: true,
+        allowedRootDir: tmpDir,
+      });
+      const hydratedAtt = hydrated.guide.steps[0]!.widgets![0]!;
+      assert.equal(hydratedAtt.type, 'attachment');
+      assert.ok(hydratedAtt.dataUrl.startsWith('data:text/csv;base64,'));
+      assert.ok(hydratedAtt.sizeBytes > 0);
+
+      const restored = restoreSidecarMedia(hydrated.guide, hydrated.sidecarMap);
+      const restoredAtt = restored.steps[0]!.widgets![0]!;
+      assert.equal(restoredAtt.type, 'attachment');
+      assert.equal(restoredAtt.dataUrl, './assets/budget.csv');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('supports widgets, branching choices, addWidget/deleteWidget, and docx/pptx across Copilot LM ops, MCP server, and package.json schemas', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stepguide-copilot-v033-'));
+    try {
+      // 1. applyLmEditOps directly (shared by VS Code Copilot LM tools & MCP)
+      const base = createEmptyGuide({ title: 'Copilot Widget Test' });
+      const edited = applyLmEditOps(base, [
+        {
+          op: 'addStep',
+          id: 'step-01',
+          kind: 'note',
+          title: 'Kickoff',
+          choices: [{ id: 'ch-1', label: 'Skip to FAQ', targetStepId: 'step-02' }],
+          widgets: [
+            {
+              id: '',
+              type: 'checklist',
+              heading: 'Prep',
+              items: [{ id: 'i1', text: 'Verify VPN', checked: false }],
+            },
+          ],
+        },
+        {
+          op: 'addStep',
+          id: 'step-02',
+          kind: 'note',
+          title: 'FAQ',
+        },
+        {
+          op: 'addWidget',
+          stepId: 'step-02',
+          widget: {
+            type: 'templateText',
+            title: 'Slack Escalation',
+            body: 'Issue on {{env}}',
+            placeholders: ['env'],
+          },
+        },
+      ]);
+      assert.equal(edited.steps.length, 2);
+      assert.equal(edited.steps[0]!.choices?.length, 1);
+      assert.equal(edited.steps[0]!.widgets?.[0]?.id, 'wdg-01');
+      assert.equal(edited.steps[1]!.widgets?.[0]?.type, 'templateText');
+      const addedWidgetId = edited.steps[1]!.widgets![0]!.id;
+
+      const afterDelete = applyLmEditOps(edited, [
+        { op: 'deleteWidget', stepId: 'step-02', widgetId: addedWidgetId },
+      ]);
+      assert.equal(afterDelete.steps[1]!.widgets, undefined);
+
+      // 2. MCP server end-to-end (create with widgets + choices -> read compact/full -> edit addWidget -> export docx & pptx)
+      const createResp = handleMcpRequest(
+        {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: {
+            name: 'stepguide_create',
+            arguments: {
+              filePath: 'copilot-demo.stepguide',
+              title: 'Copilot v0.3.3 Guide',
+              steps: [
+                {
+                  kind: 'note',
+                  title: 'Start',
+                  choices: [{ label: 'Jump to Finish', targetStepId: 'step-02' }],
+                  widgets: [
+                    {
+                      type: 'attachment',
+                      filename: 'policy.txt',
+                      mimeType: 'text/plain',
+                      sizeBytes: 12,
+                      dataUrl: 'data:text/plain;base64,SGVsbG8gV29ybGQh',
+                    },
+                  ],
+                },
+                { kind: 'note', title: 'Finish', bodyMarkdown: 'All done.' },
+              ],
+            },
+          },
+        },
+        tmpDir
+      );
+      assert.ok(!(createResp?.result as { isError?: boolean }).isError);
+
+      const editResp = handleMcpRequest(
+        {
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'tools/call',
+          params: {
+            name: 'stepguide_edit',
+            arguments: {
+              filePath: 'copilot-demo.stepguide',
+              operations: [
+                {
+                  op: 'addWidget',
+                  stepId: 'step-02',
+                  widget: {
+                    type: 'quiz',
+                    question: 'Is this offline?',
+                    options: [
+                      { id: 'o1', label: 'Yes' },
+                      { id: 'o2', label: 'No' },
+                    ],
+                    correctOptionId: 'o1',
+                  },
+                },
+              ],
+            },
+          },
+        },
+        tmpDir
+      );
+      assert.ok(!(editResp?.result as { isError?: boolean }).isError);
+
+      const compactResp = handleMcpRequest(
+        {
+          jsonrpc: '2.0',
+          id: 3,
+          method: 'tools/call',
+          params: {
+            name: 'stepguide_read',
+            arguments: { filePath: 'copilot-demo.stepguide', includeFull: false },
+          },
+        },
+        tmpDir
+      );
+      const compactDigest = JSON.parse(
+        (compactResp?.result as { content: Array<{ text: string }> }).content[0]!.text
+      ) as {
+        steps: Array<{ choiceCount?: number; widgetCount?: number; widgetTypes?: string[] }>;
+      };
+      assert.equal(compactDigest.steps[0]?.choiceCount, 1);
+      assert.equal(compactDigest.steps[0]?.widgetCount, 1);
+      assert.deepEqual(compactDigest.steps[1]?.widgetTypes, ['quiz']);
+
+      const fullResp = handleMcpRequest(
+        {
+          jsonrpc: '2.0',
+          id: 4,
+          method: 'tools/call',
+          params: {
+            name: 'stepguide_read',
+            arguments: { filePath: 'copilot-demo.stepguide', includeFull: true },
+          },
+        },
+        tmpDir
+      );
+      const fullDigest = JSON.parse(
+        (fullResp?.result as { content: Array<{ text: string }> }).content[0]!.text
+      ) as {
+        steps: Array<{
+          choices?: Array<{ targetStepId: string }>;
+          widgets?: Array<{ type: string; dataUrl?: string }>;
+        }>;
+      };
+      assert.equal(fullDigest.steps[0]?.choices?.[0]?.targetStepId, 'step-02');
+      assert.ok(fullDigest.steps[0]?.widgets?.[0]?.dataUrl?.startsWith('[inline-data-uri:'));
+
+      const docxResp = handleMcpRequest(
+        {
+          jsonrpc: '2.0',
+          id: 5,
+          method: 'tools/call',
+          params: {
+            name: 'stepguide_export',
+            arguments: {
+              filePath: 'copilot-demo.stepguide',
+              format: 'docx',
+              outputPath: 'copilot-demo.docx',
+            },
+          },
+        },
+        tmpDir
+      );
+      assert.ok(!(docxResp?.result as { isError?: boolean }).isError);
+      assert.ok(fs.existsSync(path.join(tmpDir, 'copilot-demo.docx')));
+
+      const pptxResp = handleMcpRequest(
+        {
+          jsonrpc: '2.0',
+          id: 6,
+          method: 'tools/call',
+          params: {
+            name: 'stepguide_export',
+            arguments: {
+              filePath: 'copilot-demo.stepguide',
+              format: 'pptx',
+              outputPath: 'copilot-demo.pptx',
+            },
+          },
+        },
+        tmpDir
+      );
+      assert.ok(!(pptxResp?.result as { isError?: boolean }).isError);
+      assert.ok(fs.existsSync(path.join(tmpDir, 'copilot-demo.pptx')));
+
+      // 3. Verify package.json contributes.languageModelTools schemas expose all v0.3.3 capabilities
+      const pkg = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf8')) as {
+        contributes?: {
+          languageModelTools?: Array<{
+            name: string;
+            inputSchema: Record<string, unknown>;
+          }>;
+        };
+      };
+      const lmTools = pkg.contributes?.languageModelTools ?? [];
+      const createTool = lmTools.find(t => t.name === 'stepguide_create');
+      const editTool = lmTools.find(t => t.name === 'stepguide_edit');
+      const exportTool = lmTools.find(t => t.name === 'stepguide_export');
+      assert.ok(createTool && editTool && exportTool);
+      const createStr = JSON.stringify(createTool.inputSchema);
+      const editStr = JSON.stringify(editTool.inputSchema);
+      const exportStr = JSON.stringify(exportTool.inputSchema);
+      assert.ok(createStr.includes('"widgets"') && createStr.includes('"choices"'));
+      assert.ok(editStr.includes('"addWidget"') && editStr.includes('"deleteWidget"'));
+      assert.ok(exportStr.includes('"docx"') && exportStr.includes('"pptx"'));
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

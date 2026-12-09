@@ -255,6 +255,7 @@ export function EditorApp({
   const [selectedStepId, setSelectedStepId] = useState<string | null>(
     initialGuide.steps[0]?.id ?? null
   );
+  const [newlyCreatedStepId, setNewlyCreatedStepId] = useState<string | null>(null);
   const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null);
   const [activeTool, setActiveTool] = useState<EditorTool>('select');
   const [activeColor, setActiveColor] = useState<AnnotationColor>('accent');
@@ -282,6 +283,7 @@ export function EditorApp({
   const [newKitName, setNewKitName] = useState<string>('');
   const [exportEncryptEnabled, setExportEncryptEnabled] = useState<boolean>(false);
   const [exportPassword, setExportPassword] = useState<string>('');
+  const [printGuide, setPrintGuide] = useState<StepGuideV1 | null>(null);
   const isPro = proLicense !== null;
 
   const guideRef = useRef<StepGuideV1>(initialGuide);
@@ -307,6 +309,57 @@ export function EditorApp({
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
+  const printSheetRef = useRef<HTMLDivElement | null>(null);
+  const stageWorkspaceRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!newlyCreatedStepId) return;
+    const timer = window.setTimeout(() => setNewlyCreatedStepId(null), 1600);
+    return () => window.clearTimeout(timer);
+  }, [newlyCreatedStepId]);
+
+  useEffect(() => {
+    if (!selectedStepId || workspaceMode !== 'edit') return;
+    stageWorkspaceRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [selectedStepId, workspaceMode]);
+
+  useEffect(() => {
+    if (!printGuide || typeof window === 'undefined') return;
+    let cancelled = false;
+    const cleanupPrint = () => setPrintGuide(null);
+    window.addEventListener('afterprint', cleanupPrint, { once: true });
+
+    const waitAndPrint = async () => {
+      await new Promise<void>(resolve =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      );
+      if (cancelled) return;
+      const imgs = Array.from(
+        printSheetRef.current?.querySelectorAll('img') ?? []
+      );
+      if (imgs.length > 0) {
+        await Promise.race([
+          Promise.all(
+            imgs.map(img =>
+              typeof img.decode === 'function'
+                ? img.decode().catch(() => undefined)
+                : Promise.resolve()
+            )
+          ),
+          new Promise<void>(resolve => window.setTimeout(resolve, 1500)),
+        ]);
+      }
+      if (!cancelled) {
+        window.print();
+      }
+    };
+
+    void waitAndPrint();
+    return () => {
+      cancelled = true;
+      window.removeEventListener('afterprint', cleanupPrint);
+    };
+  }, [printGuide]);
 
   const togglePreviewFullscreen = useCallback(() => {
     setPreviewFullscreen(prev => {
@@ -785,6 +838,7 @@ export function EditorApp({
       });
       if (newId) {
         setSelectedStepId(newId);
+        setNewlyCreatedStepId(newId);
         setSelectedAnnotationId(null);
       }
       setStatusMessage('Added new screenshot step.');
@@ -1068,6 +1122,7 @@ export function EditorApp({
     });
     if (createdId) {
       setSelectedStepId(createdId);
+      setNewlyCreatedStepId(createdId);
       setSelectedAnnotationId(null);
     }
     setStatusMessage(`Added ${kind} step.`);
@@ -1090,7 +1145,10 @@ export function EditorApp({
       nextSteps.splice(idx + 1, 0, copy);
       return { ...prev, steps: nextSteps };
     });
-    if (cloneId) setSelectedStepId(cloneId);
+    if (cloneId) {
+      setSelectedStepId(cloneId);
+      setNewlyCreatedStepId(cloneId);
+    }
     setStatusMessage('Duplicated step.');
   };
 
@@ -1487,6 +1545,29 @@ export function EditorApp({
     downloadTextOrBlob(filename, json, 'application/json;charset=utf-8');
     setStatusMessage(`Saved ${filename} locally.`);
     exportDialogRef.current?.close();
+  };
+
+  const handlePrintPdf = async () => {
+    if (!caps.canPrint) return;
+    setDialogError(null);
+    setBusyKind('export');
+    setBusyMessage('Baking privacy redactions for printable PDF view...');
+    try {
+      const bakedGuide = await prepareBakedGuideForExport(guideRef.current, {
+        maxWidth: exportMaxWidth,
+        quality: 0.9,
+      });
+      setPrintGuide(bakedGuide);
+      exportDialogRef.current?.close();
+      setStatusMessage('Opened print / Save as PDF dialog with privacy redactions baked.');
+    } catch (err) {
+      const msg = `Print / PDF failed: ${err instanceof Error ? err.message : String(err)}`;
+      setDialogError(msg);
+      setStatusMessage(msg);
+    } finally {
+      setBusyKind('none');
+      setBusyMessage(null);
+    }
   };
 
   const handleLoadDemo = async (demo: StepGuideV1) => {
@@ -2406,8 +2487,10 @@ export function EditorApp({
               <StepSidebar
                 steps={guide.steps}
                 selectedStepId={selectedStep?.id ?? null}
+                newlyCreatedStepId={newlyCreatedStepId}
                 onSelectStep={id => {
                   flushPendingHistory();
+                  setNewlyCreatedStepId(null);
                   setSelectedStepId(id);
                   setSelectedAnnotationId(null);
                 }}
@@ -2419,7 +2502,7 @@ export function EditorApp({
               />
             ) : null}
 
-            <main class="sg-canvas-workspace" id="sg-editor-stage">
+            <main ref={stageWorkspaceRef} class="sg-canvas-workspace" id="sg-editor-stage">
               {selectedStep ? (
                 <StageCanvas
                   step={selectedStep}
@@ -3298,6 +3381,16 @@ export function EditorApp({
             >
               <span>Export Markdown (.md)</span>
             </button>
+            {caps.canPrint ? (
+              <button
+                type="button"
+                class="sg-btn sg-export-btn-row"
+                disabled={busyKind === 'export'}
+                onClick={() => void handlePrintPdf()}
+              >
+                <span>Print / Save as PDF</span>
+              </button>
+            ) : null}
             {!caps.managesDocumentSync ? (
               <button
                 type="button"
@@ -3433,6 +3526,17 @@ export function EditorApp({
           setStatusMessage('Removed Pro license.');
         }}
       />
+      {printGuide ? (
+        <div ref={printSheetRef} class="sg-print-sheet" aria-hidden="true">
+          <ViewerApp
+            guide={printGuide}
+            initialMode="guide"
+            standalone={false}
+            canPrint={false}
+            printTitleHeader={true}
+          />
+        </div>
+      ) : null}
     </div>
   );
 }

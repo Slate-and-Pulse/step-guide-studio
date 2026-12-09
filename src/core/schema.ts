@@ -1,3 +1,6 @@
+import { isSafeHref } from './safeMarkdown.js';
+export { extractTemplatePlaceholders, formatBytes } from './widgetHelpers.js';
+
 export const SCHEMA_VERSION = 1 as const;
 export const COORD_MAX = 10000 as const;
 
@@ -139,6 +142,88 @@ export interface StepChoice {
   targetStepId: string;
 }
 
+export interface AttachmentWidget {
+  id: string;
+  type: 'attachment';
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  dataUrl: string;
+  description?: string;
+}
+
+export interface ChecklistWidgetItem {
+  id: string;
+  text: string;
+  checked?: boolean;
+}
+
+export interface ChecklistWidget {
+  id: string;
+  type: 'checklist';
+  heading?: string;
+  items: ChecklistWidgetItem[];
+}
+
+export interface TemplateTextWidget {
+  id: string;
+  type: 'templateText';
+  title: string;
+  body: string;
+  placeholders?: string[];
+}
+
+export interface QuizWidgetOption {
+  id: string;
+  label: string;
+}
+
+export interface QuizWidget {
+  id: string;
+  type: 'quiz';
+  question: string;
+  options: QuizWidgetOption[];
+  correctOptionId: string;
+  explanation?: string;
+}
+
+export interface AccordionWidgetItem {
+  id: string;
+  title: string;
+  bodyMarkdown: string;
+}
+
+export interface AccordionWidget {
+  id: string;
+  type: 'accordion';
+  items: AccordionWidgetItem[];
+}
+
+export interface LinksWidgetItem {
+  id: string;
+  label: string;
+  url: string;
+}
+
+export interface LinksWidget {
+  id: string;
+  type: 'links';
+  heading?: string;
+  items: LinksWidgetItem[];
+}
+
+export type StepWidget =
+  | AttachmentWidget
+  | ChecklistWidget
+  | TemplateTextWidget
+  | QuizWidget
+  | AccordionWidget
+  | LinksWidget;
+
+export type StepWidgetType = StepWidget['type'];
+
+export const ATTACHMENT_WARN_BYTES = 2 * 1024 * 1024;
+
 export interface StepItem {
   id: string;
   kind: StepKind;
@@ -150,6 +235,7 @@ export interface StepItem {
   diagramSvg?: string;
   annotations: StepAnnotation[];
   choices?: StepChoice[];
+  widgets?: StepWidget[];
   metadata?: StepMetadata;
 }
 
@@ -220,6 +306,30 @@ export function nextAnnotationId(
     index += 1;
   }
   return `${prefix}-${String(index).padStart(2, '0')}`;
+}
+
+export function nextWidgetId(
+  existing: readonly Pick<StepWidget, 'id'>[],
+  prefix = 'wdg'
+): string {
+  const used = new Set(existing.map(w => w.id));
+  let index = existing.length + 1;
+  while (used.has(`${prefix}-${String(index).padStart(2, '0')}`)) {
+    index += 1;
+  }
+  return `${prefix}-${String(index).padStart(2, '0')}`;
+}
+
+export function sanitizeAttachmentFilename(filename: string): string {
+  const cleaned = filename
+    .trim()
+    .replace(/[\u0000-\u001F\u007F]+/g, '')
+    .split(/[\\/]+/)
+    .pop() ?? '';
+  const base = cleaned
+    .replace(/\.{2,}/g, '.')
+    .replace(/^[.-]+|[.-]+$/g, '');
+  return base || 'attachment.bin';
 }
 
 export function createEmptyGuide(options?: {
@@ -368,6 +478,136 @@ export function canonicalizeAnnotation(ann: StepAnnotation): StepAnnotation {
   }
 }
 
+export function canonicalizeWidget(widget: StepWidget): StepWidget | null {
+  const id = widget.id.trim() || 'wdg-01';
+  switch (widget.type) {
+    case 'attachment': {
+      const dataUrl = widget.dataUrl.trim();
+      if (!dataUrl) return null;
+      const out: AttachmentWidget = {
+        id,
+        type: 'attachment',
+        filename: sanitizeAttachmentFilename(widget.filename),
+        mimeType: widget.mimeType.trim() || 'application/octet-stream',
+        sizeBytes:
+          typeof widget.sizeBytes === 'number' && Number.isFinite(widget.sizeBytes)
+            ? Math.max(0, Math.round(widget.sizeBytes))
+            : 0,
+        dataUrl,
+      };
+      if (widget.description?.trim()) {
+        out.description = widget.description.trim();
+      }
+      return out;
+    }
+    case 'checklist': {
+      const items = widget.items
+        .filter(item => item && item.text.trim() !== '')
+        .map((item, idx) => {
+          const clean: ChecklistWidgetItem = {
+            id: item.id.trim() || `chk-${String(idx + 1).padStart(2, '0')}`,
+            text: item.text.trim(),
+          };
+          if (item.checked) {
+            clean.checked = true;
+          }
+          return clean;
+        });
+      if (items.length === 0) return null;
+      const out: ChecklistWidget = {
+        id,
+        type: 'checklist',
+        items,
+      };
+      if (widget.heading?.trim()) {
+        out.heading = widget.heading.trim();
+      }
+      return out;
+    }
+    case 'templateText': {
+      const title = widget.title.trim() || 'Message Template';
+      const body = widget.body;
+      if (!body.trim()) return null;
+      const out: TemplateTextWidget = {
+        id,
+        type: 'templateText',
+        title,
+        body,
+      };
+      const rawPlaceholders = widget.placeholders ?? [];
+      const seen = new Set<string>();
+      const cleanPlaceholders: string[] = [];
+      for (const p of rawPlaceholders) {
+        const trimmed = p.trim();
+        if (trimmed && !seen.has(trimmed)) {
+          seen.add(trimmed);
+          cleanPlaceholders.push(trimmed);
+        }
+      }
+      if (cleanPlaceholders.length > 0) {
+        out.placeholders = cleanPlaceholders;
+      }
+      return out;
+    }
+    case 'quiz': {
+      const question = widget.question.trim();
+      const options = widget.options
+        .filter(opt => opt && opt.label.trim() !== '')
+        .map((opt, idx) => ({
+          id: opt.id.trim() || `opt-${String(idx + 1).padStart(2, '0')}`,
+          label: opt.label.trim(),
+        }));
+      if (!question || options.length === 0) return null;
+      const hasCorrect = options.some(o => o.id === widget.correctOptionId);
+      const out: QuizWidget = {
+        id,
+        type: 'quiz',
+        question,
+        options,
+        correctOptionId: hasCorrect ? widget.correctOptionId : options[0]!.id,
+      };
+      if (widget.explanation?.trim()) {
+        out.explanation = widget.explanation.trim();
+      }
+      return out;
+    }
+    case 'accordion': {
+      const items = widget.items
+        .filter(item => item && item.title.trim() !== '')
+        .map((item, idx) => ({
+          id: item.id.trim() || `acc-${String(idx + 1).padStart(2, '0')}`,
+          title: item.title.trim(),
+          bodyMarkdown: item.bodyMarkdown.trim(),
+        }));
+      if (items.length === 0) return null;
+      return {
+        id,
+        type: 'accordion',
+        items,
+      };
+    }
+    case 'links': {
+      const items = widget.items
+        .filter(item => item && item.label.trim() !== '' && isSafeHref(item.url))
+        .map((item, idx) => ({
+          id: item.id.trim() || `lnk-${String(idx + 1).padStart(2, '0')}`,
+          label: item.label.trim(),
+          url: item.url.trim(),
+        }));
+      if (items.length === 0) return null;
+      const out: LinksWidget = {
+        id,
+        type: 'links',
+        items,
+      };
+      if (widget.heading?.trim()) {
+        out.heading = widget.heading.trim();
+      }
+      return out;
+    }
+  }
+}
+
 export function canonicalizeStep(step: StepItem): StepItem {
   const sortedAnnotations = [...step.annotations]
     .map(canonicalizeAnnotation)
@@ -425,6 +665,14 @@ export function canonicalizeStep(step: StepItem): StepItem {
       }));
     if (cleanChoices.length > 0) {
       out.choices = cleanChoices;
+    }
+  }
+  if (step.widgets && step.widgets.length > 0) {
+    const cleanWidgets = step.widgets
+      .map(canonicalizeWidget)
+      .filter((w): w is StepWidget => w !== null);
+    if (cleanWidgets.length > 0) {
+      out.widgets = cleanWidgets;
     }
   }
   if (step.metadata) {

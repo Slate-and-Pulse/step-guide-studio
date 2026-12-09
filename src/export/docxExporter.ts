@@ -8,9 +8,16 @@
 
 import {
   type MdInlineNode,
+  isSafeHref,
   parseSafeMarkdown,
+  stripMarkdownToPlainText,
 } from '../core/safeMarkdown.js';
-import { type StepGuideV1, canonicalizeStepGuide } from '../core/schema.js';
+import {
+  type StepGuideV1,
+  type StepWidget,
+  canonicalizeStepGuide,
+  formatBytes,
+} from '../core/schema.js';
 import { UnbakedRedactionError, findUnbakedRedactionStepIds } from './htmlExporter.js';
 import {
   type ZipEntry,
@@ -128,6 +135,128 @@ function pXml(text: string, opts?: { bold?: boolean; italic?: boolean; sizeHalfP
 function imageParagraphXml(img: EmbeddedImage, docPrId: number, alt: string): string {
   const safeAlt = escapeXml(alt || img.filename);
   return `<w:p><w:pPr><w:spacing w:before="80" w:after="160"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="${img.widthEmu}" cy="${img.heightEmu}"/><wp:docPr id="${docPrId}" name="${safeAlt}" descr="${safeAlt}"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${docPrId}" name="${safeAlt}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${img.relId}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${img.widthEmu}" cy="${img.heightEmu}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
+}
+
+function appendWidgetDocx(widget: StepWidget, bodyParts: string[]): void {
+  switch (widget.type) {
+    case 'attachment': {
+      const desc = widget.description ? ` - ${widget.description}` : '';
+      bodyParts.push(
+        pXml(`Attachment: ${widget.filename} (${formatBytes(widget.sizeBytes)})${desc}`, {
+          bold: true,
+          sizeHalfPt: 20,
+          colorHex: '1e293b',
+          shadeHex: 'f1f5f9',
+          spacingAfter: 100,
+        })
+      );
+      break;
+    }
+    case 'checklist': {
+      if (widget.heading?.trim()) {
+        bodyParts.push(
+          pXml(widget.heading.trim(), { bold: true, sizeHalfPt: 21, colorHex: '0f172a', spacingAfter: 60 })
+        );
+      }
+      for (const item of widget.items) {
+        if (!item.text.trim()) continue;
+        bodyParts.push(
+          pXml(`${item.checked ? '[x]' : '[ ]'} ${item.text.trim()}`, {
+            sizeHalfPt: 20,
+            colorHex: '1e293b',
+            spacingAfter: 50,
+          })
+        );
+      }
+      break;
+    }
+    case 'templateText': {
+      bodyParts.push(
+        pXml(widget.title || 'Message Template', {
+          bold: true,
+          sizeHalfPt: 21,
+          colorHex: '0f172a',
+          spacingAfter: 50,
+        })
+      );
+      bodyParts.push(
+        pXml(widget.body, {
+          sizeHalfPt: 19,
+          colorHex: '1e293b',
+          shadeHex: 'f8fafc',
+          spacingAfter: 120,
+        })
+      );
+      break;
+    }
+    case 'quiz': {
+      bodyParts.push(
+        pXml(`Knowledge Check: ${widget.question}`, {
+          bold: true,
+          sizeHalfPt: 21,
+          colorHex: '0f172a',
+          spacingAfter: 60,
+        })
+      );
+      for (const opt of widget.options) {
+        if (!opt.label.trim()) continue;
+        bodyParts.push(
+          pXml(`- ${opt.label.trim()}`, { sizeHalfPt: 19, colorHex: '334155', spacingAfter: 40 })
+        );
+      }
+      const correct = widget.options.find(o => o.id === widget.correctOptionId);
+      if (correct) {
+        const expl = widget.explanation?.trim() ? ` - ${widget.explanation.trim()}` : '';
+        bodyParts.push(
+          pXml(`Answer: ${correct.label}${expl}`, {
+            bold: true,
+            sizeHalfPt: 19,
+            colorHex: '047857',
+            shadeHex: 'ecfdf5',
+            spacingAfter: 100,
+          })
+        );
+      }
+      break;
+    }
+    case 'accordion': {
+      for (const item of widget.items) {
+        if (!item.title.trim()) continue;
+        bodyParts.push(
+          pXml(item.title.trim(), { bold: true, sizeHalfPt: 20, colorHex: '0f172a', spacingAfter: 40 })
+        );
+        if (item.bodyMarkdown.trim()) {
+          bodyParts.push(
+            pXml(stripMarkdownToPlainText(item.bodyMarkdown), {
+              sizeHalfPt: 19,
+              colorHex: '334155',
+              spacingAfter: 80,
+            })
+          );
+        }
+      }
+      break;
+    }
+    case 'links': {
+      const safeLinks = widget.items.filter(it => it.label.trim() !== '' && isSafeHref(it.url));
+      if (safeLinks.length === 0) break;
+      if (widget.heading?.trim()) {
+        bodyParts.push(
+          pXml(widget.heading.trim(), { bold: true, sizeHalfPt: 21, colorHex: '0f172a', spacingAfter: 50 })
+        );
+      }
+      for (const item of safeLinks) {
+        bodyParts.push(
+          pXml(`${item.label.trim()}: ${item.url.trim()}`, {
+            sizeHalfPt: 19,
+            colorHex: '1d4ed8',
+            spacingAfter: 50,
+          })
+        );
+      }
+      break;
+    }
+  }
 }
 
 /**
@@ -314,6 +443,10 @@ export function exportGuideToDocxBytes(
           spacingAfter: 140,
         })
       );
+    }
+
+    for (const widget of step.widgets ?? []) {
+      appendWidgetDocx(widget, bodyParts);
     }
 
     bodyParts.push(pXml('', { spacingAfter: 120 }));

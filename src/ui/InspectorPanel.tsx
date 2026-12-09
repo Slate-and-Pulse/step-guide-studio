@@ -1,4 +1,5 @@
-import type { JSX } from 'preact';
+import type { ComponentChildren, JSX } from 'preact';
+import { useRef, useState } from 'preact/hooks';
 import type {
   AnnotationColor,
   CalloutTone,
@@ -11,6 +12,7 @@ import {
   ANNOTATION_COLOR_PRESETS,
   isHexColor,
 } from '../core/themes.js';
+import { readDiagramFile } from '../media/imageCodec.js';
 import {
   IconCode,
   IconDiagram,
@@ -20,6 +22,8 @@ import {
   IconRedact,
   IconSparkles,
 } from './Icons.js';
+import { MarkdownFieldEditor } from './MarkdownFieldEditor.js';
+import { StepWidgetsEditor } from './StepWidgetsEditor.js';
 
 export interface InspectorPanelProps {
   step: StepItem | null;
@@ -75,6 +79,62 @@ function describeAnnotation(ann: StepAnnotation): { tag: string; detail: string 
   }
 }
 
+function InspectorCard({
+  id,
+  title,
+  icon,
+  countChip,
+  headerActions,
+  cardClass,
+  headClass,
+  collapsed,
+  onToggle,
+  children,
+}: {
+  id: string;
+  title: string;
+  icon?: JSX.Element;
+  countChip?: string | number;
+  headerActions?: ComponentChildren;
+  cardClass?: string;
+  headClass?: string;
+  collapsed: boolean;
+  onToggle: () => void;
+  children: ComponentChildren;
+}): JSX.Element {
+  return (
+    <section class={cardClass ? `sg-inspector-card ${cardClass}` : 'sg-inspector-card'}>
+      <div class={headClass ? `sg-inspector-card-head ${headClass}` : 'sg-inspector-card-head'}>
+        <button
+          type="button"
+          class="sg-inspector-fold-btn"
+          aria-expanded={!collapsed}
+          aria-controls={`sg-insp-body-${id}`}
+          onClick={onToggle}
+        >
+          <span
+            class={collapsed ? 'sg-fold-chevron sg-fold-chevron-closed' : 'sg-fold-chevron'}
+            aria-hidden="true"
+          >
+            ▾
+          </span>
+          {icon}
+          <span class="sg-inspector-card-title-text">{title}</span>
+          {countChip !== undefined ? (
+            <span class="sg-inspector-count-chip">{countChip}</span>
+          ) : null}
+        </button>
+        {headerActions ? <div class="sg-inspector-head-actions">{headerActions}</div> : null}
+      </div>
+      {!collapsed ? (
+        <div id={`sg-insp-body-${id}`} class="sg-inspector-card-body">
+          {children}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 export function InspectorPanel({
   step,
   allSteps = [],
@@ -94,6 +154,14 @@ export function InspectorPanel({
   bakingRedactions,
 }: InspectorPanelProps): JSX.Element {
   const updateStepTyping = onUpdateStepDebounced ?? onUpdateStep;
+  const diagramInputRef = useRef<HTMLInputElement | null>(null);
+  const [diagramError, setDiagramError] = useState<string | null>(null);
+  const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
+
+  const isCollapsed = (sectionId: string) => Boolean(collapsedSections[sectionId]);
+  const toggleSection = (sectionId: string) => {
+    setCollapsedSections(prev => ({ ...prev, [sectionId]: !prev[sectionId] }));
+  };
 
   if (!step) {
     return (
@@ -133,13 +201,16 @@ export function InspectorPanel({
     <aside class="sg-inspector" aria-label="Step inspector">
       {/* Contextual Selected Annotation card at top so editing needs zero scrolling */}
       {selectedAnn ? (
-        <section class="sg-inspector-card sg-inspector-selected-card">
-          <div class="sg-inspector-card-head sg-inspector-card-head-selected">
-            <h3 class="sg-inspector-card-title">
-              <IconHotspot size={13} />
-              <span>Selected: {describeAnnotation(selectedAnn).tag}</span>
-            </h3>
-            <div class="sg-inline-row" style={{ gap: '4px' }}>
+        <InspectorCard
+          id="selected-ann"
+          title={`Selected: ${describeAnnotation(selectedAnn).tag}`}
+          icon={<IconHotspot size={13} />}
+          cardClass="sg-inspector-selected-card"
+          headClass="sg-inspector-card-head-selected"
+          collapsed={isCollapsed('selected-ann')}
+          onToggle={() => toggleSection('selected-ann')}
+          headerActions={
+            <>
               <button
                 type="button"
                 class="sg-btn sg-btn-ghost sg-btn-xs"
@@ -154,10 +225,9 @@ export function InspectorPanel({
               >
                 Delete
               </button>
-            </div>
-          </div>
-
-          <div class="sg-inspector-card-body">
+            </>
+          }
+        >
             {selectedAnn.type === 'hotspot' ? (
               <>
                 <label class="sg-field">
@@ -375,18 +445,18 @@ export function InspectorPanel({
                 </label>
               </>
             ) : null}
-          </div>
-        </section>
+        </InspectorCard>
       ) : null}
 
       {/* Step Details Card */}
-      <section class="sg-inspector-card">
-        <div class="sg-inspector-card-head">
-          <h2 class="sg-inspector-card-title">
-            <IconEdit size={13} />
-            <span>Step Details</span>
-          </h2>
-          {onPolishStepWithAi ? (
+      <InspectorCard
+        id="details"
+        title="Step Details"
+        icon={<IconEdit size={13} />}
+        collapsed={isCollapsed('details')}
+        onToggle={() => toggleSection('details')}
+        headerActions={
+          onPolishStepWithAi ? (
             <button
               type="button"
               class="sg-btn sg-btn-ghost sg-btn-xs sg-inspector-head-btn"
@@ -397,10 +467,9 @@ export function InspectorPanel({
               <IconSparkles size={12} />
               <span>{aiBusy ? 'Polishing...' : 'AI Polish'}</span>
             </button>
-          ) : null}
-        </div>
-
-        <div class="sg-inspector-card-body">
+          ) : null
+        }
+      >
           <label class="sg-field">
             <span class="sg-field-label">Step title</span>
             <input
@@ -441,19 +510,13 @@ export function InspectorPanel({
             </select>
           </label>
 
-          <label class="sg-field">
-            <span class="sg-field-label">Step instructions</span>
-            <textarea
-              class="sg-textarea"
-              rows={4}
-              value={step.bodyMarkdown ?? ''}
-              placeholder="Explain what to do. Supports **bold**, tables, and - [ ] checklists."
-              onInput={e => {
-                const bodyMarkdown = (e.currentTarget as HTMLTextAreaElement).value;
-                updateStepTyping(prev => ({ ...prev, bodyMarkdown }));
-              }}
-            />
-          </label>
+          <MarkdownFieldEditor
+            label="Step instructions"
+            value={step.bodyMarkdown ?? ''}
+            placeholder="Explain what to do. Supports **bold**, tables, and - [ ] checklists."
+            rows={6}
+            onChange={bodyMarkdown => updateStepTyping(prev => ({ ...prev, bodyMarkdown }))}
+          />
 
           <details class="sg-details" open={Boolean(step.callout)}>
             <summary class="sg-details-summary">
@@ -711,22 +774,18 @@ export function InspectorPanel({
               </button>
             </div>
           </details>
-        </div>
-      </section>
+      </InspectorCard>
 
       {/* Screenshot & Privacy Card */}
       {step.kind === 'image' && step.media ? (
-        <section class="sg-inspector-card">
-          <div class="sg-inspector-card-head">
-            <h3 class="sg-inspector-card-title">
-              <IconImage size={13} />
-              <span>Screenshot & Privacy</span>
-            </h3>
-            <span class="sg-inspector-count-chip">
-              {step.media.width}×{step.media.height}
-            </span>
-          </div>
-          <div class="sg-inspector-card-body">
+        <InspectorCard
+          id="media"
+          title="Screenshot & Privacy"
+          icon={<IconImage size={13} />}
+          countChip={`${step.media.width}×${step.media.height}`}
+          collapsed={isCollapsed('media')}
+          onToggle={() => toggleSection('media')}
+        >
             <p class="sg-meta-line">
               Format: <strong>{step.media.mimeType.replace('image/', '').toUpperCase()}</strong>
             </p>
@@ -761,18 +820,16 @@ export function InspectorPanel({
                 </button>
               ) : null}
             </div>
-          </div>
-        </section>
+        </InspectorCard>
       ) : totalUnbakedRedactions > 0 && onBakeAllRedactions ? (
-        <section class="sg-inspector-card">
-          <div class="sg-inspector-card-head">
-            <h3 class="sg-inspector-card-title">
-              <IconRedact size={13} />
-              <span>Guide Privacy</span>
-            </h3>
-            <span class="sg-inspector-count-chip">{totalUnbakedRedactions}</span>
-          </div>
-          <div class="sg-inspector-card-body">
+        <InspectorCard
+          id="privacy"
+          title="Guide Privacy"
+          icon={<IconRedact size={13} />}
+          countChip={totalUnbakedRedactions}
+          collapsed={isCollapsed('privacy')}
+          onToggle={() => toggleSection('privacy')}
+        >
             <button
               type="button"
               class="sg-btn sg-btn-warn sg-btn-sm sg-input-full"
@@ -783,20 +840,18 @@ export function InspectorPanel({
                 ? 'Hiding across all steps...'
                 : `Lock In All Hidden Areas (${totalUnbakedRedactions})`}
             </button>
-          </div>
-        </section>
+        </InspectorCard>
       ) : null}
 
       {/* Code Block Card */}
       {step.kind === 'code' ? (
-        <section class="sg-inspector-card">
-          <div class="sg-inspector-card-head">
-            <h3 class="sg-inspector-card-title">
-              <IconCode size={13} />
-              <span>Code Block</span>
-            </h3>
-          </div>
-          <div class="sg-inspector-card-body">
+        <InspectorCard
+          id="code"
+          title="Code Block"
+          icon={<IconCode size={13} />}
+          collapsed={isCollapsed('code')}
+          onToggle={() => toggleSection('code')}
+        >
             <label class="sg-field">
               <span class="sg-field-label">Language</span>
               <input
@@ -854,20 +909,69 @@ export function InspectorPanel({
                 }}
               />
             </label>
-          </div>
-        </section>
+        </InspectorCard>
       ) : null}
 
       {/* SVG Diagram Card */}
       {step.kind === 'diagram' ? (
-        <section class="sg-inspector-card">
-          <div class="sg-inspector-card-head">
-            <h3 class="sg-inspector-card-title">
-              <IconDiagram size={13} />
-              <span>Diagram Graphic</span>
-            </h3>
-          </div>
-          <div class="sg-inspector-card-body">
+        <>
+          <input
+            ref={diagramInputRef}
+            type="file"
+            accept=".svg,image/svg+xml,image/png,image/jpeg,image/webp"
+            class="visually-hidden"
+            aria-label="Upload SVG or image diagram file"
+            onChange={e => {
+              const input = e.currentTarget as HTMLInputElement;
+              const file = input.files?.[0];
+              input.value = '';
+              if (!file) return;
+              setDiagramError(null);
+              void readDiagramFile(file)
+                .then(res => {
+                  if (res.kind === 'svg') {
+                    onUpdateStep(prev => ({
+                      ...prev,
+                      kind: 'diagram',
+                      diagramSvg: res.diagramSvg,
+                    }));
+                  } else {
+                    onUpdateStep(prev => ({
+                      ...prev,
+                      kind: 'image',
+                      media: res.media,
+                      diagramSvg: undefined,
+                    }));
+                  }
+                })
+                .catch(err => {
+                  setDiagramError(
+                    err instanceof Error ? err.message : 'Failed to load diagram file.'
+                  );
+                });
+            }}
+          />
+          <InspectorCard
+            id="diagram"
+            title="Diagram Graphic"
+            icon={<IconDiagram size={13} />}
+            collapsed={isCollapsed('diagram')}
+            onToggle={() => toggleSection('diagram')}
+            headerActions={
+              <button
+                type="button"
+                class="sg-btn sg-btn-secondary sg-btn-xs"
+                onClick={() => diagramInputRef.current?.click()}
+              >
+                Upload SVG
+              </button>
+            }
+          >
+            {diagramError ? (
+              <p class="sg-widget-error" role="alert">
+                {diagramError}
+              </p>
+            ) : null}
             <label class="sg-field">
               <span class="sg-field-label">Diagram code (SVG)</span>
               <textarea
@@ -881,21 +985,28 @@ export function InspectorPanel({
                 }}
               />
             </label>
-          </div>
-        </section>
+          </InspectorCard>
+        </>
       ) : null}
+
+      <StepWidgetsEditor
+        step={step}
+        collapsed={isCollapsed('widgets')}
+        onToggleCollapse={() => toggleSection('widgets')}
+        onUpdateStep={onUpdateStep}
+        onUpdateStepTyping={updateStepTyping}
+      />
 
       {/* Annotations List Card */}
       {step.kind === 'image' || step.annotations.length > 0 ? (
-        <section class="sg-inspector-card">
-          <div class="sg-inspector-card-head">
-            <h3 class="sg-inspector-card-title">
-              <IconHotspot size={13} />
-              <span>Callouts &amp; Highlights</span>
-            </h3>
-            <span class="sg-inspector-count-chip">{step.annotations.length}</span>
-          </div>
-          <div class="sg-inspector-card-body">
+        <InspectorCard
+          id="annotations"
+          title="Callouts & Highlights"
+          icon={<IconHotspot size={13} />}
+          countChip={step.annotations.length}
+          collapsed={isCollapsed('annotations')}
+          onToggle={() => toggleSection('annotations')}
+        >
             {step.annotations.length === 0 ? (
               <p class="sg-muted-hint" style={{ margin: 0 }}>
                 Nothing marked up yet. Pick a tool above to add a click target, highlight, arrow, or privacy cover.
@@ -933,8 +1044,7 @@ export function InspectorPanel({
                 })}
               </ul>
             )}
-          </div>
-        </section>
+        </InspectorCard>
       ) : null}
     </aside>
   );

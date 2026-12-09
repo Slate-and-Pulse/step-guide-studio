@@ -4,14 +4,17 @@ import {
   type FrameStyle,
   type GuideThemeId,
   type StepAnnotation,
+  type StepChoice,
   type StepFileRef,
   type StepGuideV1,
   type StepItem,
   type StepKind,
   type StepMedia,
+  type StepWidget,
   type ViewMode,
   nextAnnotationId,
   nextStepId,
+  nextWidgetId,
 } from '../core/schema.js';
 import { validateStepGuide } from '../core/validate.js';
 import { readImageDimensionsFromBuffer } from '../media/imageDimensions.js';
@@ -25,10 +28,13 @@ export interface LmEditOp {
     | 'deleteStep'
     | 'reorderSteps'
     | 'addAnnotation'
-    | 'deleteAnnotation';
+    | 'deleteAnnotation'
+    | 'addWidget'
+    | 'deleteWidget';
   id?: string;
   stepId?: string;
   annotationId?: string;
+  widgetId?: string;
   title?: string;
   subtitle?: string | null;
   author?: string | null;
@@ -49,6 +55,9 @@ export interface LmEditOp {
   metadata?: StepItem['metadata'] | null;
   annotations?: StepAnnotation[];
   annotation?: Record<string, unknown>;
+  choices?: StepChoice[] | null;
+  widgets?: StepWidget[] | null;
+  widget?: Record<string, unknown>;
 }
 
 /**
@@ -138,6 +147,28 @@ export function normalizeRawAnnotations(
   return out;
 }
 
+export function normalizeRawWidgets(
+  rawWidgets: readonly Record<string, unknown>[],
+  existing: readonly Pick<StepWidget, 'id'>[] = []
+): StepWidget[] {
+  const out: StepWidget[] = [];
+  const used: Array<Pick<StepWidget, 'id'>> = [...existing];
+  for (const raw of rawWidgets) {
+    if (!raw || typeof raw !== 'object') continue;
+    const wid =
+      typeof raw.id === 'string' && raw.id.trim()
+        ? raw.id.trim()
+        : nextWidgetId(used, 'wdg');
+    const normalized = {
+      ...(raw as unknown as StepWidget),
+      id: wid,
+    };
+    out.push(normalized);
+    used.push({ id: wid });
+  }
+  return out;
+}
+
 /**
  * Pure batch edit engine shared by the VS Code Language Model Tool (`stepguide_edit`),
  * the stdio MCP server (`stepguide mcp`), and unit tests. Validates and normalizes the guide.
@@ -220,6 +251,16 @@ export function applyLmEditOps(
                 op.annotations as unknown as Record<string, unknown>[]
               )
             : [],
+          ...(Array.isArray(op.choices) && op.choices.length > 0
+            ? { choices: op.choices }
+            : {}),
+          ...(Array.isArray(op.widgets) && op.widgets.length > 0
+            ? {
+                widgets: normalizeRawWidgets(
+                  op.widgets as unknown as Record<string, unknown>[]
+                ),
+              }
+            : {}),
           metadata: nextMeta,
         };
         if (typeof op.index === 'number' && Number.isFinite(op.index)) {
@@ -266,6 +307,17 @@ export function applyLmEditOps(
           step.annotations = normalizeRawAnnotations(
             op.annotations as unknown as Record<string, unknown>[]
           );
+        }
+        if (op.choices === null) delete step.choices;
+        else if (Array.isArray(op.choices)) {
+          step.choices = op.choices.length > 0 ? op.choices : undefined;
+        }
+        if (op.widgets === null) delete step.widgets;
+        else if (Array.isArray(op.widgets)) {
+          const normalized = normalizeRawWidgets(
+            op.widgets as unknown as Record<string, unknown>[]
+          );
+          step.widgets = normalized.length > 0 ? normalized : undefined;
         }
         break;
       }
@@ -331,6 +383,27 @@ export function applyLmEditOps(
         const step = next.steps.find(s => s.id === targetId);
         if (!step || typeof op.annotationId !== 'string') break;
         step.annotations = step.annotations.filter(a => a.id !== op.annotationId);
+        break;
+      }
+
+      case 'addWidget': {
+        const targetId = op.stepId ?? op.id;
+        const step = next.steps.find(s => s.id === targetId);
+        if (!step || !op.widget || typeof op.widget !== 'object') break;
+        const existing = step.widgets ?? [];
+        const [added] = normalizeRawWidgets([op.widget], existing);
+        if (added) {
+          step.widgets = [...existing, added];
+        }
+        break;
+      }
+
+      case 'deleteWidget': {
+        const targetId = op.stepId ?? op.id;
+        const step = next.steps.find(s => s.id === targetId);
+        if (!step || typeof op.widgetId !== 'string') break;
+        const remaining = (step.widgets ?? []).filter(w => w.id !== op.widgetId);
+        step.widgets = remaining.length > 0 ? remaining : undefined;
         break;
       }
     }

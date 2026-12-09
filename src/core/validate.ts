@@ -1,11 +1,16 @@
 import {
+  ATTACHMENT_WARN_BYTES,
+  type AccordionWidgetItem,
   type AnnotationColor,
   type CalloutTone,
   COORD_MAX,
+  type ChecklistWidgetItem,
   type FrameStyle,
   type GuideBrand,
   type GuideThemeId,
+  type LinksWidgetItem,
   type MediaMimeType,
+  type QuizWidgetOption,
   type RedactionMode,
   SCHEMA_VERSION,
   type StepAnnotation,
@@ -17,10 +22,12 @@ import {
   type StepKind,
   type StepMedia,
   type StepMetadata,
+  type StepWidget,
   type ViewMode,
   canonicalizeStepGuide,
   clampCoord,
   clampDimension,
+  sanitizeAttachmentFilename,
   slugifyId,
 } from './schema.js';
 import { isSafeHref, stripMarkdownToPlainText } from './safeMarkdown.js';
@@ -59,6 +66,22 @@ const VALID_MIME_TYPES = new Set<MediaMimeType>([
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isSafeAttachmentSrc(rawSrc: string): boolean {
+  const trimmed = rawSrc.trim();
+  if (!trimmed || /[\u0000-\u001F\u007F]/.test(trimmed)) return false;
+  if (/^data:/i.test(trimmed)) {
+    return trimmed.includes(',');
+  }
+  if (/^(?:javascript:|vbscript:|file:|https?:|blob:)/i.test(trimmed)) {
+    return false;
+  }
+  const normalized = trimmed.replace(/\\/g, '/');
+  if (normalized.startsWith('/') || normalized.split('/').some(seg => seg === '..')) {
+    return false;
+  }
+  return true;
 }
 
 /**
@@ -674,6 +697,321 @@ export function validateStepGuide(
       }
     }
 
+    if (rawStep.widgets !== undefined) {
+      if (!Array.isArray(rawStep.widgets)) {
+        issues.push({
+          severity: fix ? 'warning' : 'error',
+          path: `${stepPath}.widgets`,
+          code: 'INVALID_WIDGETS',
+          message: 'widgets must be an array.',
+        });
+      } else if (rawStep.widgets.length > 0) {
+        const parsedWidgets: StepWidget[] = [];
+        const seenWidgetIds = new Set<string>();
+        rawStep.widgets.forEach((rawWidget, wIdx) => {
+          const wPath = `${stepPath}.widgets[${wIdx}]`;
+          if (!isRecord(rawWidget) || typeof rawWidget.type !== 'string') {
+            issues.push({
+              severity: fix ? 'warning' : 'error',
+              path: wPath,
+              code: 'INVALID_WIDGET',
+              message: 'Widget must be an object with a valid type.',
+            });
+            return;
+          }
+
+          let wid =
+            typeof rawWidget.id === 'string' && rawWidget.id.trim()
+              ? rawWidget.id.trim()
+              : `wdg-${String(wIdx + 1).padStart(2, '0')}`;
+          if (seenWidgetIds.has(wid)) {
+            issues.push({
+              severity: fix ? 'warning' : 'error',
+              path: `${wPath}.id`,
+              code: 'DUPLICATE_WIDGET_ID',
+              message: `Duplicate widget id "${wid}".`,
+            });
+            if (fix) {
+              let suffix = 2;
+              while (seenWidgetIds.has(`${wid}-${suffix}`)) suffix += 1;
+              wid = `${wid}-${suffix}`;
+            }
+          }
+          seenWidgetIds.add(wid);
+
+          switch (rawWidget.type) {
+            case 'attachment': {
+              const filename =
+                typeof rawWidget.filename === 'string' && rawWidget.filename.trim()
+                  ? sanitizeAttachmentFilename(rawWidget.filename)
+                  : '';
+              const dataUrl =
+                typeof rawWidget.dataUrl === 'string' ? rawWidget.dataUrl.trim() : '';
+              if (!filename) {
+                issues.push({
+                  severity: fix ? 'warning' : 'error',
+                  path: `${wPath}.filename`,
+                  code: 'MISSING_ATTACHMENT_FILENAME',
+                  message: 'Attachment widget requires a non-empty filename.',
+                });
+              }
+              if (!dataUrl || !isSafeAttachmentSrc(dataUrl)) {
+                issues.push({
+                  severity: fix ? 'warning' : 'error',
+                  path: `${wPath}.dataUrl`,
+                  code: 'UNSAFE_WIDGET_ATTACHMENT_SRC',
+                  message: 'Attachment dataUrl must be a data: URI or safe relative sidecar path.',
+                });
+                if (!dataUrl || !isSafeAttachmentSrc(dataUrl)) return;
+              }
+              const sizeBytes =
+                typeof rawWidget.sizeBytes === 'number' && Number.isFinite(rawWidget.sizeBytes)
+                  ? Math.max(0, Math.round(rawWidget.sizeBytes))
+                  : 0;
+              if (sizeBytes > ATTACHMENT_WARN_BYTES) {
+                issues.push({
+                  severity: 'warning',
+                  path: `${wPath}.sizeBytes`,
+                  code: 'LARGE_ATTACHMENT_WIDGET',
+                  message: `Attachment "${filename || wid}" exceeds 2 MB (${Math.round(sizeBytes / 1024)} KB) and may make exported HTML large.`,
+                });
+              }
+              parsedWidgets.push({
+                id: wid,
+                type: 'attachment',
+                filename: filename || 'attachment.bin',
+                mimeType:
+                  typeof rawWidget.mimeType === 'string' && rawWidget.mimeType.trim()
+                    ? rawWidget.mimeType.trim()
+                    : 'application/octet-stream',
+                sizeBytes,
+                dataUrl,
+                description:
+                  typeof rawWidget.description === 'string' && rawWidget.description.trim()
+                    ? rawWidget.description.trim()
+                    : undefined,
+              });
+              break;
+            }
+            case 'checklist': {
+              const rawItems = Array.isArray(rawWidget.items) ? rawWidget.items : [];
+              const items: ChecklistWidgetItem[] = [];
+              rawItems.forEach((rawItem, itemIdx) => {
+                if (!isRecord(rawItem)) return;
+                const text = typeof rawItem.text === 'string' ? rawItem.text.trim() : '';
+                if (!text) return;
+                items.push({
+                  id:
+                    typeof rawItem.id === 'string' && rawItem.id.trim()
+                      ? rawItem.id.trim()
+                      : `chk-${String(itemIdx + 1).padStart(2, '0')}`,
+                  text,
+                  ...(rawItem.checked ? { checked: true } : {}),
+                });
+              });
+              if (items.length === 0) {
+                issues.push({
+                  severity: fix ? 'warning' : 'error',
+                  path: `${wPath}.items`,
+                  code: 'EMPTY_CHECKLIST_WIDGET',
+                  message: 'Checklist widget requires at least one non-empty item.',
+                });
+                return;
+              }
+              parsedWidgets.push({
+                id: wid,
+                type: 'checklist',
+                heading:
+                  typeof rawWidget.heading === 'string' && rawWidget.heading.trim()
+                    ? rawWidget.heading.trim()
+                    : undefined,
+                items,
+              });
+              break;
+            }
+            case 'templateText': {
+              const body = typeof rawWidget.body === 'string' ? rawWidget.body : '';
+              if (!body.trim()) {
+                issues.push({
+                  severity: fix ? 'warning' : 'error',
+                  path: `${wPath}.body`,
+                  code: 'EMPTY_TEMPLATE_WIDGET',
+                  message: 'Message template widget requires non-empty body text.',
+                });
+                return;
+              }
+              const placeholders = Array.isArray(rawWidget.placeholders)
+                ? rawWidget.placeholders
+                    .filter((p): p is string => typeof p === 'string' && p.trim() !== '')
+                    .map(p => p.trim())
+                : undefined;
+              parsedWidgets.push({
+                id: wid,
+                type: 'templateText',
+                title:
+                  typeof rawWidget.title === 'string' && rawWidget.title.trim()
+                    ? rawWidget.title.trim()
+                    : 'Message Template',
+                body,
+                ...(placeholders && placeholders.length > 0 ? { placeholders } : {}),
+              });
+              break;
+            }
+            case 'quiz': {
+              const question =
+                typeof rawWidget.question === 'string' ? rawWidget.question.trim() : '';
+              const rawOpts = Array.isArray(rawWidget.options) ? rawWidget.options : [];
+              const options: QuizWidgetOption[] = [];
+              rawOpts.forEach((rawOpt, optIdx) => {
+                if (!isRecord(rawOpt)) return;
+                const label = typeof rawOpt.label === 'string' ? rawOpt.label.trim() : '';
+                if (!label) return;
+                options.push({
+                  id:
+                    typeof rawOpt.id === 'string' && rawOpt.id.trim()
+                      ? rawOpt.id.trim()
+                      : `opt-${String(optIdx + 1).padStart(2, '0')}`,
+                  label,
+                });
+              });
+              if (!question || options.length === 0) {
+                issues.push({
+                  severity: fix ? 'warning' : 'error',
+                  path: wPath,
+                  code: 'INVALID_QUIZ_WIDGET',
+                  message: 'Quiz widget requires a question and at least one option.',
+                });
+                return;
+              }
+              if (options.length < 2) {
+                issues.push({
+                  severity: 'warning',
+                  path: `${wPath}.options`,
+                  code: 'QUIZ_FEW_OPTIONS',
+                  message: 'Quiz widgets work best with 2 to 4 options.',
+                });
+              }
+              const rawCorrect =
+                typeof rawWidget.correctOptionId === 'string'
+                  ? rawWidget.correctOptionId.trim()
+                  : '';
+              const hasCorrect = options.some(o => o.id === rawCorrect);
+              if (!hasCorrect) {
+                issues.push({
+                  severity: fix ? 'warning' : 'error',
+                  path: `${wPath}.correctOptionId`,
+                  code: 'INVALID_QUIZ_CORRECT_OPTION',
+                  message: 'Quiz correctOptionId must match one of its option IDs.',
+                });
+              }
+              parsedWidgets.push({
+                id: wid,
+                type: 'quiz',
+                question,
+                options,
+                correctOptionId: hasCorrect ? rawCorrect : options[0]!.id,
+                explanation:
+                  typeof rawWidget.explanation === 'string' && rawWidget.explanation.trim()
+                    ? rawWidget.explanation.trim()
+                    : undefined,
+              });
+              break;
+            }
+            case 'accordion': {
+              const rawItems = Array.isArray(rawWidget.items) ? rawWidget.items : [];
+              const items: AccordionWidgetItem[] = [];
+              rawItems.forEach((rawItem, itemIdx) => {
+                if (!isRecord(rawItem)) return;
+                const itemTitle =
+                  typeof rawItem.title === 'string' ? rawItem.title.trim() : '';
+                if (!itemTitle) return;
+                items.push({
+                  id:
+                    typeof rawItem.id === 'string' && rawItem.id.trim()
+                      ? rawItem.id.trim()
+                      : `acc-${String(itemIdx + 1).padStart(2, '0')}`,
+                  title: itemTitle,
+                  bodyMarkdown:
+                    typeof rawItem.bodyMarkdown === 'string' ? rawItem.bodyMarkdown.trim() : '',
+                });
+              });
+              if (items.length === 0) {
+                issues.push({
+                  severity: fix ? 'warning' : 'error',
+                  path: `${wPath}.items`,
+                  code: 'EMPTY_ACCORDION_WIDGET',
+                  message: 'Accordion widget requires at least one titled item.',
+                });
+                return;
+              }
+              parsedWidgets.push({
+                id: wid,
+                type: 'accordion',
+                items,
+              });
+              break;
+            }
+            case 'links': {
+              const rawItems = Array.isArray(rawWidget.items) ? rawWidget.items : [];
+              const items: LinksWidgetItem[] = [];
+              rawItems.forEach((rawItem, itemIdx) => {
+                if (!isRecord(rawItem)) return;
+                const label = typeof rawItem.label === 'string' ? rawItem.label.trim() : '';
+                const url = typeof rawItem.url === 'string' ? rawItem.url.trim() : '';
+                if (!label || !url) return;
+                if (!isSafeHref(url)) {
+                  issues.push({
+                    severity: fix ? 'warning' : 'error',
+                    path: `${wPath}.items[${itemIdx}].url`,
+                    code: 'UNSAFE_WIDGET_URL',
+                    message: `Link "${label}" uses an unsafe URL protocol.`,
+                  });
+                  return;
+                }
+                items.push({
+                  id:
+                    typeof rawItem.id === 'string' && rawItem.id.trim()
+                      ? rawItem.id.trim()
+                      : `lnk-${String(itemIdx + 1).padStart(2, '0')}`,
+                  label,
+                  url,
+                });
+              });
+              if (items.length === 0) {
+                issues.push({
+                  severity: fix ? 'warning' : 'error',
+                  path: `${wPath}.items`,
+                  code: 'EMPTY_LINKS_WIDGET',
+                  message: 'Links widget requires at least one valid link.',
+                });
+                return;
+              }
+              parsedWidgets.push({
+                id: wid,
+                type: 'links',
+                heading:
+                  typeof rawWidget.heading === 'string' && rawWidget.heading.trim()
+                    ? rawWidget.heading.trim()
+                    : undefined,
+                items,
+              });
+              break;
+            }
+            default:
+              issues.push({
+                severity: fix ? 'warning' : 'error',
+                path: `${wPath}.type`,
+                code: 'UNKNOWN_WIDGET_TYPE',
+                message: `Unknown widget type "${String(rawWidget.type)}".`,
+              });
+          }
+        });
+        if (parsedWidgets.length > 0) {
+          step.widgets = parsedWidgets;
+        }
+      }
+    }
+
     // Warn when unbaked redactions exist on source image so callers remember to bake on export
     if (
       step.media &&
@@ -758,6 +1096,9 @@ export interface CompactStepDigest {
   hasDiagramSvg?: boolean;
   hotspotCount: number;
   redactionCount: number;
+  choiceCount?: number;
+  widgetCount?: number;
+  widgetTypes?: StepWidget['type'][];
   annotationSummary: string[];
   selector?: string;
 }
@@ -834,6 +1175,13 @@ export function createCompactDigest(guide: StepGuideV1): CompactGuideDigest {
       hasDiagramSvg: Boolean(step.diagramSvg),
       hotspotCount,
       redactionCount,
+      ...(step.choices && step.choices.length > 0 ? { choiceCount: step.choices.length } : {}),
+      ...(step.widgets && step.widgets.length > 0
+        ? {
+            widgetCount: step.widgets.length,
+            widgetTypes: step.widgets.map(w => w.type),
+          }
+        : {}),
       annotationSummary,
       selector: step.metadata?.selector,
     };
@@ -863,6 +1211,8 @@ export interface FullStepDigest {
   codeBlock?: StepCodeBlock;
   diagramSvg?: string;
   annotations: StepAnnotation[];
+  choices?: StepChoice[];
+  widgets?: StepWidget[];
   metadata?: StepMetadata;
 }
 
@@ -930,6 +1280,16 @@ export function createFullDigest(guide: StepGuideV1, stepId?: string): FullGuide
     }
     if (step.diagramSvg !== undefined) {
       digestStep.diagramSvg = step.diagramSvg;
+    }
+    if (step.choices && step.choices.length > 0) {
+      digestStep.choices = structuredClone(step.choices);
+    }
+    if (step.widgets && step.widgets.length > 0) {
+      digestStep.widgets = step.widgets.map(w =>
+        w.type === 'attachment'
+          ? { ...w, dataUrl: redactInlineDataUri(w.dataUrl) }
+          : structuredClone(w)
+      );
     }
     if (step.metadata) {
       digestStep.metadata = { ...step.metadata };

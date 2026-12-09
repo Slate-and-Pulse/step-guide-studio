@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import {
   type FrameStyle,
   type GuideThemeId,
+  type StepChoice,
   type StepFileRef,
   type StepGuideV1,
   type StepItem,
@@ -19,14 +20,17 @@ import {
   createFullDigest,
   validateStepGuide,
 } from '../core/validate.js';
+import { exportGuideToDocxBytes } from '../export/docxExporter.js';
 import { exportGuideToInteractiveHtml } from '../export/htmlExporter.js';
 import { exportGuideToMarkdown } from '../export/markdownExporter.js';
+import { exportGuideToPptxBytes } from '../export/pptxExporter.js';
 import { bakeStepGuideRedactionsInNode } from '../media/nodeRedactionBaker.js';
 import {
   type LmEditOp,
   applyLmEditOps,
   buildStepMediaFromPath,
   normalizeRawAnnotations,
+  normalizeRawWidgets,
   resolveWorkspaceFilePath,
 } from '../vscode/lmOps.js';
 import {
@@ -72,11 +76,20 @@ const ANNOTATION_SCHEMA_DESC =
   'redaction: {"type":"redaction","x":1500,"y":6000,"w":3000,"h":500,"mode":"pixelate","strength":6}; ' +
   'zoomLoupe: {"type":"zoomLoupe","x":4000,"y":3500,"w":1800,"h":1200,"zoomFactor":2}.';
 
+const WIDGET_SCHEMA_DESC =
+  'Optional offline interactive step widgets. Supported types: ' +
+  'attachment: {"type":"attachment","filename":"template.csv","mimeType":"text/csv","sizeBytes":244,"dataUrl":"./assets/template.csv","description":"Optional note"}; ' +
+  'checklist: {"type":"checklist","heading":"Before submit","items":[{"id":"c1","text":"Attach receipts","checked":false}]}; ' +
+  'templateText: {"type":"templateText","title":"Approval Note","body":"Hi {{Manager}}, ...","placeholders":["Manager"]}; ' +
+  'quiz: {"type":"quiz","question":"Which button?","options":[{"id":"a","label":"Save"},{"id":"b","label":"Cancel"}],"correctOptionId":"a","explanation":"Save keeps your changes."}; ' +
+  'accordion: {"type":"accordion","items":[{"id":"q1","title":"Need help?","bodyMarkdown":"Contact IT."}]}; ' +
+  'links: {"type":"links","heading":"Quick Links","items":[{"id":"l1","label":"Open Portal","url":"https://example.com"}]}.';
+
 export const MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: 'stepguide_read',
     description:
-      'Read and inspect a .stepguide file in the workspace. Returns metadata, step summaries, natural image dimensions, code links, and annotations (0..10000 permille coordinates) without large base64 blobs.',
+      'Read and inspect a .stepguide file in the workspace. Returns metadata, step summaries, natural image dimensions, code links, branching choices, offline step widgets, and annotations (0..10000 permille coordinates) without large base64 blobs.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -84,7 +97,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
         stepId: { type: 'string', description: 'Optional step ID to inspect in full.' },
         includeFull: {
           type: 'boolean',
-          description: 'Return full prose, code, and coordinates (still strips base64 data URIs).',
+          description: 'Return full prose, code, choices, widgets, and coordinates (still strips base64 data URIs).',
         },
       },
       required: ['filePath'],
@@ -93,7 +106,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: 'stepguide_create',
     description:
-      'Create a new deterministic .stepguide walkthrough in one pass with screenshots (actual PNG/WebP/JPEG/SVG dimensions auto-detected), annotations (0..10000 normalized permille scale), notes, code blocks, SVG diagrams, and clickable workspace fileRef links.',
+      'Create a new deterministic .stepguide walkthrough in one pass with screenshots (actual PNG/WebP/JPEG/SVG dimensions auto-detected), annotations (0..10000 normalized permille scale), notes, code blocks, SVG diagrams, branching choices, offline step widgets, and clickable workspace fileRef links.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -129,6 +142,17 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
                 description: ANNOTATION_SCHEMA_DESC,
                 items: { type: 'object' },
               },
+              choices: {
+                type: 'array',
+                description:
+                  'Optional branching buttons in Tour mode: [{"id":"ch-1","label":"Using macOS","targetStepId":"step-03"}].',
+                items: { type: 'object' },
+              },
+              widgets: {
+                type: 'array',
+                description: WIDGET_SCHEMA_DESC,
+                items: { type: 'object' },
+              },
               callout: {
                 type: 'object',
                 description: 'Step banner callout, e.g. {"tone":"tip","text":"Press Ctrl+S to save."}',
@@ -160,7 +184,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: 'stepguide_edit',
     description:
-      'Apply batch edit operations (updateMeta, addStep, updateStep, deleteStep, reorderSteps, addAnnotation, deleteAnnotation) to an existing .stepguide file. Passing imagePath in updateStep replaces the screenshot (auto-detecting new dimensions) while preserving all existing 0..10000 annotations.',
+      'Apply batch edit operations (updateMeta, addStep, updateStep, deleteStep, reorderSteps, addAnnotation, deleteAnnotation, addWidget, deleteWidget) to an existing .stepguide file. Passing imagePath in updateStep replaces the screenshot (auto-detecting new dimensions) while preserving all existing 0..10000 annotations.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -169,7 +193,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
           type: 'array',
           items: {
             type: 'object',
-            description: ANNOTATION_SCHEMA_DESC,
+            description: `${ANNOTATION_SCHEMA_DESC} ${WIDGET_SCHEMA_DESC}`,
           },
           description: 'Ordered list of edit operations.',
         },
@@ -180,12 +204,12 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: 'stepguide_export',
     description:
-      'Export a .stepguide file to a self-contained single-file interactive HTML walkthrough or Markdown. Supports autonomous headless PNG redaction baking (bakeRedactions: true).',
+      'Export a .stepguide file to a self-contained single-file interactive HTML walkthrough, Markdown, Word (.docx), or PowerPoint (.pptx). Supports autonomous headless PNG redaction baking (bakeRedactions: true).',
     inputSchema: {
       type: 'object',
       properties: {
         filePath: { type: 'string', description: 'Source .stepguide file path.' },
-        format: { type: 'string', enum: ['html', 'markdown'] },
+        format: { type: 'string', enum: ['html', 'markdown', 'docx', 'pptx'] },
         outputPath: { type: 'string' },
         viewMode: { type: 'string', enum: ['tour', 'guide'] },
         inlineImages: { type: 'boolean' },
@@ -320,6 +344,12 @@ export function executeMcpToolCall(
             ? { diagramSvg: rawStep.diagramSvg }
             : {}),
           annotations,
+          ...(Array.isArray(rawStep.choices) && rawStep.choices.length > 0
+            ? { choices: rawStep.choices as StepChoice[] }
+            : {}),
+          ...(Array.isArray(rawStep.widgets) && rawStep.widgets.length > 0
+            ? { widgets: normalizeRawWidgets(rawStep.widgets as Record<string, unknown>[]) }
+            : {}),
           metadata: {
             source: 'agent',
             ...(fileRef ? { fileRef } : {}),
@@ -364,7 +394,12 @@ export function executeMcpToolCall(
 
     case 'stepguide_export': {
       const rawPath = String(args.filePath ?? args.path ?? '');
-      const format = args.format === 'markdown' ? 'markdown' : 'html';
+      const format =
+        args.format === 'markdown' ||
+        args.format === 'docx' ||
+        args.format === 'pptx'
+          ? args.format
+          : 'html';
       const { absPath, rootDir: resolvedRoot } = resolveWorkspaceFilePath(rawPath, roots);
       const guide = readGuide(absPath);
       const hydrated = hydrateSidecarMedia(guide, path.dirname(absPath), {
@@ -379,13 +414,39 @@ export function executeMcpToolCall(
         bakedStepIds = baked.bakedStepIds;
       }
 
-      const defaultExt = format === 'html' ? '.html' : '.md';
+      const defaultExt =
+        format === 'html'
+          ? '.html'
+          : format === 'docx'
+            ? '.docx'
+            : format === 'pptx'
+              ? '.pptx'
+              : '.md';
       const targetOutRaw =
         typeof args.outputPath === 'string' && args.outputPath.trim()
           ? args.outputPath.trim()
           : rawPath.replace(/\.stepguide$/i, '') + defaultExt;
       const { absPath: outAbsPath } = resolveWorkspaceFilePath(targetOutRaw, roots);
       fs.mkdirSync(path.dirname(outAbsPath), { recursive: true });
+
+      if (format === 'docx' || format === 'pptx') {
+        const bytes =
+          format === 'docx'
+            ? exportGuideToDocxBytes(exportGuide, {
+                allowUnbakedRedactions: Boolean(args.allowUnbaked),
+              })
+            : exportGuideToPptxBytes(exportGuide, {
+                allowUnbakedRedactions: Boolean(args.allowUnbaked),
+              });
+        fs.writeFileSync(outAbsPath, bytes);
+        return {
+          exported: targetOutRaw,
+          format,
+          bytes: bytes.byteLength,
+          bakedStepIds,
+          missingAssets: hydrated.missingAssets,
+        };
+      }
 
       if (format === 'html') {
         const distDir = resolveDistRuntimeDir();
@@ -467,7 +528,7 @@ export function handleMcpRequest(
             },
             serverInfo: {
               name: 'step-guide-studio',
-              version: typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.2.1',
+              version: typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.3.3',
             },
           },
         };

@@ -331,6 +331,29 @@ function makeTwoStepSettingsSvg(): string {
 `);
 }
 
+function textToBase64DataUrl(text: string, mimeType: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]!);
+  }
+  const b64 =
+    typeof btoa === 'function'
+      ? btoa(binary)
+      : Buffer.from(bytes).toString('base64');
+  return `data:${mimeType};base64,${b64}`;
+}
+
+function makeExpenseTemplateAttachmentUrl(): string {
+  const csv = [
+    'Date,Merchant,Category,Tax Code,Amount,Notes',
+    '2026-11-12,Grand Harbor Hotel,Lodging,T2 - Lodging 100%,642.50,2 nights itemized folio',
+    '2026-11-12,Airport Taxi,Ground Transit,T1 - Transit 100%,58.00,Receipt attached',
+    '2026-11-13,Riverfront Bistro,Client Meals,M1 - Meals 50%,164.00,3 attendees listed',
+  ].join('\n');
+  return textToBase64DataUrl(csv, 'text/csv');
+}
+
 export const STARTER_DEMOS: readonly StepGuideV1[] = [
   {
     schemaVersion: SCHEMA_VERSION,
@@ -590,8 +613,26 @@ export const STARTER_DEMOS: readonly StepGuideV1[] = [
         ].join('\n'),
         callout: {
           tone: 'tip',
-          text: 'Switch to Scrollable Guide at the top to print this guide or save it as a PDF for your team.',
+          text: 'Click Export in the top bar to download an offline Interactive HTML guide, Word doc, or Print / PDF.',
         },
+        widgets: [
+          {
+            id: 'wdg-expense-msg',
+            type: 'templateText',
+            title: 'Manager Approval Message',
+            body: 'Hi {{Manager Name}},\n\nI submitted my travel expense report for {{Trip Dates}} with itemized receipts attached. Could you please review and approve when you have a moment?\n\nThanks!',
+            placeholders: ['Manager Name', 'Trip Dates'],
+          },
+          {
+            id: 'wdg-expense-csv',
+            type: 'attachment',
+            filename: 'travel-itemized-template.csv',
+            mimeType: 'text/csv',
+            sizeBytes: 244,
+            dataUrl: makeExpenseTemplateAttachmentUrl(),
+            description: 'Offline sample spreadsheet for multi-leg trips',
+          },
+        ],
         annotations: [],
       },
     ],
@@ -666,6 +707,43 @@ export const STARTER_DEMOS: readonly StepGuideV1[] = [
           tone: 'info',
           text: 'Tip: Export this handbook as a single offline HTML file or Word document to attach directly to new-hire welcome emails.',
         },
+        widgets: [
+          {
+            id: 'wdg-nh-faq',
+            type: 'accordion',
+            items: [
+              {
+                id: 'acc-benefits',
+                title: 'When do health benefits and commuter perks start?',
+                bodyMarkdown:
+                  'Coverage begins on your **first day of employment**. Enrollment instructions arrive in your work inbox by Day 2.',
+              },
+              {
+                id: 'acc-ergo',
+                title: 'What qualifies under the $400 workspace budget?',
+                bodyMarkdown:
+                  'Monitors, ergonomic chairs, keyboards, headsets, and desk lighting all qualify. Submit receipts under **Home Office Setup**.',
+              },
+            ],
+          },
+          {
+            id: 'wdg-nh-links',
+            type: 'links',
+            heading: 'Quick Links',
+            items: [
+              {
+                id: 'lnk-people',
+                label: 'Email People Ops',
+                url: 'mailto:people@northstar-co.example',
+              },
+              {
+                id: 'lnk-handbook',
+                label: 'Step Guide Studio',
+                url: 'https://stepguide.studio',
+              },
+            ],
+          },
+        ],
         annotations: [],
       },
     ],
@@ -805,6 +883,42 @@ export const STARTER_DEMOS: readonly StepGuideV1[] = [
           tone: 'info',
           text: 'Prefer a USB security key instead of a phone app? Request one anytime from IT Helpdesk.',
         },
+        widgets: [
+          {
+            id: 'wdg-sec-quiz',
+            type: 'quiz',
+            question: 'What should you do before wiping or trading in your old phone?',
+            options: [
+              {
+                id: 'opt-transfer',
+                label: 'Pair your new phone in Account Security first',
+              },
+              {
+                id: 'opt-wipe',
+                label: 'Factory reset the old phone immediately',
+              },
+              {
+                id: 'opt-share',
+                label: 'Email your backup code to a coworker',
+              },
+            ],
+            correctOptionId: 'opt-transfer',
+            explanation:
+              'Setting up the new authenticator while you still have your old device prevents a temporary account lockout.',
+          },
+          {
+            id: 'wdg-sec-faq',
+            type: 'accordion',
+            items: [
+              {
+                id: 'acc-sync',
+                title: 'Why is my 6-digit code rejected?',
+                bodyMarkdown:
+                  'Authenticator codes depend on accurate clock time. Enable **Automatic Date & Time** in your phone settings and try the next code.',
+              },
+            ],
+          },
+        ],
         annotations: [],
       },
     ],

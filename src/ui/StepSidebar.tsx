@@ -1,5 +1,5 @@
 import type { JSX } from 'preact';
-import { useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import type { StepItem, StepKind } from '../core/schema.js';
 import {
   IconCardsGrid,
@@ -14,6 +14,7 @@ import {
 export interface StepSidebarProps {
   steps: readonly StepItem[];
   selectedStepId: string | null;
+  newlyCreatedStepId?: string | null;
   onSelectStep: (id: string) => void;
   onAddStep: (kind: StepKind) => void;
   onDuplicateStep: (id: string) => void;
@@ -38,6 +39,7 @@ function kindMeta(kind: StepKind): { label: string; icon: JSX.Element; tone: str
 export function StepSidebar({
   steps,
   selectedStepId,
+  newlyCreatedStepId = null,
   onSelectStep,
   onAddStep,
   onDuplicateStep,
@@ -49,6 +51,39 @@ export function StepSidebar({
   const [overIndex, setOverIndex] = useState<number | null>(null);
   const [compactMode, setCompactMode] = useState<boolean>(false);
   const [filterQuery, setFilterQuery] = useState<string>('');
+  const stepListRef = useRef<HTMLOListElement | null>(null);
+
+  useEffect(() => {
+    if (!newlyCreatedStepId) return;
+    setFilterQuery('');
+  }, [newlyCreatedStepId]);
+
+  useEffect(() => {
+    if (!selectedStepId || !stepListRef.current) return;
+    const isNewlyCreated = newlyCreatedStepId === selectedStepId;
+    const raf = requestAnimationFrame(() => {
+      const listEl = stepListRef.current;
+      if (!listEl) return;
+      const items = listEl.querySelectorAll<HTMLLIElement>('li[data-step-id]');
+      let targetLi: HTMLLIElement | null = null;
+      for (const li of items) {
+        if (li.dataset.stepId === selectedStepId) {
+          targetLi = li;
+          break;
+        }
+      }
+      if (!targetLi) return;
+      targetLi.scrollIntoView({
+        block: isNewlyCreated ? 'center' : 'nearest',
+        behavior: 'smooth',
+      });
+      if (isNewlyCreated) {
+        const selectBtn = targetLi.querySelector<HTMLButtonElement>('.sg-step-select-btn');
+        selectBtn?.focus({ preventScroll: true });
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [selectedStepId, newlyCreatedStepId, steps.length]);
 
   const normalizedQuery = filterQuery.trim().toLowerCase();
   const visibleEntries = steps
@@ -142,9 +177,13 @@ export function StepSidebar({
         ) : null}
       </div>
 
-      <ol class={compactMode ? 'sg-step-list sg-step-list-compact' : 'sg-step-list'}>
+      <ol
+        ref={stepListRef}
+        class={compactMode ? 'sg-step-list sg-step-list-compact' : 'sg-step-list'}
+      >
         {visibleEntries.map(({ step, index }) => {
           const isSelected = step.id === selectedStepId;
+          const isNewlyCreated = step.id === newlyCreatedStepId;
           const isDropTarget = overIndex === index && dragIndex !== null && dragIndex !== index;
           const redactionCount = step.media?.redactionsBaked
             ? 0
@@ -156,10 +195,12 @@ export function StepSidebar({
           return (
             <li
               key={step.id}
+              data-step-id={step.id}
               class={[
                 'sg-step-item',
                 `sg-step-kind-${meta.tone}`,
                 isSelected ? 'sg-step-item-active' : '',
+                isNewlyCreated ? 'sg-step-item-new' : '',
                 isDropTarget ? 'sg-step-item-drop' : '',
                 compactMode ? 'sg-step-item-compact' : '',
               ]

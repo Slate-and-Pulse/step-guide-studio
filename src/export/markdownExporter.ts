@@ -1,6 +1,10 @@
+import { isSafeHref, stripMarkdownToPlainText } from '../core/safeMarkdown.js';
 import {
   type MediaMimeType,
   type StepGuideV1,
+  type StepWidget,
+  formatBytes,
+  sanitizeAttachmentFilename,
   slugifyId,
 } from '../core/schema.js';
 import { sanitizeSvgMarkup } from '../core/validate.js';
@@ -9,7 +13,7 @@ import { UnbakedRedactionError, findUnbakedRedactionStepIds } from './htmlExport
 export interface MarkdownExportAsset {
   filename: string;
   dataUrl: string;
-  mimeType: MediaMimeType;
+  mimeType: string;
 }
 
 export interface MarkdownExportOptions {
@@ -38,6 +42,87 @@ function extensionForMime(mimeType: MediaMimeType): string {
 
 function escapeMdAlt(text: string): string {
   return text.replace(/[\[\]\r\n]/g, ' ').trim();
+}
+
+function appendWidgetMarkdown(
+  widget: StepWidget,
+  stepId: string,
+  stepIdx: number,
+  assetMode: 'relative' | 'inline' | 'omit',
+  assetsDir: string,
+  assets: MarkdownExportAsset[],
+  lines: string[]
+): void {
+  switch (widget.type) {
+    case 'attachment': {
+      const safeName = sanitizeAttachmentFilename(widget.filename);
+      const sizeStr = formatBytes(widget.sizeBytes);
+      const desc = widget.description ? ` - ${widget.description}` : '';
+      if (assetMode === 'relative' && widget.dataUrl.startsWith('data:')) {
+        const assetFilename = `${slugifyId(stepId, `step-${stepIdx + 1}`)}-${safeName}`;
+        assets.push({
+          filename: assetFilename,
+          dataUrl: widget.dataUrl,
+          mimeType: widget.mimeType || 'application/octet-stream',
+        });
+        lines.push('', `**Attachment:** [${safeName} (${sizeStr})](${assetsDir}/${assetFilename})${desc}`);
+      } else {
+        lines.push('', `**Attachment:** \`${safeName}\` (${sizeStr})${desc}`);
+      }
+      break;
+    }
+    case 'checklist': {
+      if (widget.heading?.trim()) {
+        lines.push('', `**${widget.heading.trim()}**`);
+      }
+      const items = widget.items
+        .filter(it => it.text.trim() !== '')
+        .map(it => `- [${it.checked ? 'x' : ' '}] ${it.text.trim()}`);
+      if (items.length > 0) {
+        lines.push('', ...items);
+      }
+      break;
+    }
+    case 'templateText': {
+      lines.push('', `**${widget.title || 'Message Template'}**`, '', '```text', widget.body, '```');
+      break;
+    }
+    case 'quiz': {
+      lines.push('', `**Knowledge Check:** ${widget.question}`);
+      const opts = widget.options.filter(o => o.label.trim() !== '');
+      for (const opt of opts) {
+        lines.push(`- ${opt.label}`);
+      }
+      const correct = opts.find(o => o.id === widget.correctOptionId);
+      if (correct) {
+        const expl = widget.explanation?.trim() ? ` - ${widget.explanation.trim()}` : '';
+        lines.push('', `> **Answer:** ${correct.label}${expl}`);
+      }
+      break;
+    }
+    case 'accordion': {
+      for (const item of widget.items) {
+        if (!item.title.trim()) continue;
+        lines.push('', `**${item.title.trim()}**`);
+        if (item.bodyMarkdown.trim()) {
+          lines.push('', stripMarkdownToPlainText(item.bodyMarkdown));
+        }
+      }
+      break;
+    }
+    case 'links': {
+      const safeLinks = widget.items.filter(it => it.label.trim() !== '' && isSafeHref(it.url));
+      if (safeLinks.length === 0) break;
+      if (widget.heading?.trim()) {
+        lines.push('', `**${widget.heading.trim()}**`);
+      }
+      lines.push(
+        '',
+        ...safeLinks.map(it => `- [${it.label.trim()}](${it.url.trim()})`)
+      );
+      break;
+    }
+  }
 }
 
 export function exportGuideToMarkdown(
@@ -139,6 +224,10 @@ export function exportGuideToMarkdown(
         });
         lines.push('', `![${escapeMdAlt(step.title)}](${assetsDir}/${filename})`);
       }
+    }
+
+    for (const widget of step.widgets ?? []) {
+      appendWidgetMarkdown(widget, step.id, idx, assetMode, assetsDir, assets, lines);
     }
   }
 

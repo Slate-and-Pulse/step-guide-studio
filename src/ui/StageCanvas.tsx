@@ -21,6 +21,8 @@ import {
   resolveAnnotationColor,
 } from '../core/themes.js';
 import { sanitizeSvgMarkup } from '../core/validate.js';
+import { readDiagramFile } from '../media/imageCodec.js';
+import { StepWidgetsView } from '../viewer/StepWidgetsView.js';
 import { HighlightedCode } from './HighlightedCode.js';
 import { SafeMarkdownView } from './SafeMarkdownView.js';
 
@@ -265,12 +267,15 @@ export function StageCanvas({
   const stageRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<ActiveDrag | null>(null);
   const inlineInputRef = useRef<HTMLInputElement | null>(null);
+  const diagramInputRef = useRef<HTMLInputElement | null>(null);
   const [dragDraft, setDragDraft] = useState<DragDraft | null>(null);
   const [stageZoom, setStageZoom] = useState<StageZoomLevel>('fit');
   const [inlineEdit, setInlineEdit] = useState<{ id: string; value: string } | null>(null);
+  const [diagramUploadError, setDiagramUploadError] = useState<string | null>(null);
 
   useEffect(() => {
     setInlineEdit(null);
+    setDiagramUploadError(null);
   }, [step.id]);
 
   useEffect(() => {
@@ -340,6 +345,7 @@ export function StageCanvas({
       <div class="sg-stage-card-wrap">
         <article class="sg-tour-card sg-editor-preview-card">
           {renderStepHeaderAndProse(step, stepNumber)}
+          <StepWidgetsView step={step} interactive={true} />
         </article>
       </div>
     );
@@ -364,6 +370,7 @@ export function StageCanvas({
               />
             </pre>
           </div>
+          <StepWidgetsView step={step} interactive={true} />
         </article>
       </div>
     );
@@ -374,19 +381,95 @@ export function StageCanvas({
     const svgUri = safeSvg
       ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(safeSvg)}`
       : '';
+    const handleDiagramUpload = async (file: File | undefined) => {
+      if (!file) return;
+      setDiagramUploadError(null);
+      try {
+        const res = await readDiagramFile(file);
+        if (res.kind === 'svg') {
+          onUpdateStep(prev => ({
+            ...prev,
+            kind: 'diagram',
+            diagramSvg: res.diagramSvg,
+          }));
+        } else {
+          onUpdateStep(prev => ({
+            ...prev,
+            kind: 'image',
+            media: res.media,
+            diagramSvg: undefined,
+          }));
+        }
+      } catch (err) {
+        setDiagramUploadError(
+          err instanceof Error ? err.message : 'Failed to load diagram file.'
+        );
+      }
+    };
     return (
       <div class="sg-stage-card-wrap">
         <article class="sg-tour-card sg-editor-preview-card">
-          {renderStepHeaderAndProse(step, stepNumber)}
+          <input
+            ref={diagramInputRef}
+            type="file"
+            accept=".svg,image/svg+xml,image/png,image/jpeg,image/webp"
+            class="visually-hidden"
+            aria-label="Choose SVG diagram file"
+            onChange={e => {
+              const input = e.currentTarget as HTMLInputElement;
+              const file = input.files?.[0];
+              input.value = '';
+              void handleDiagramUpload(file);
+            }}
+          />
+          {renderStepHeaderAndProse(
+            step,
+            stepNumber,
+            svgUri ? (
+              <button
+                type="button"
+                class="sg-btn sg-btn-secondary sg-btn-xs"
+                onClick={() => diagramInputRef.current?.click()}
+              >
+                Upload SVG File
+              </button>
+            ) : null
+          )}
+          {diagramUploadError ? (
+            <p class="sg-widget-error" role="alert">
+              {diagramUploadError}
+            </p>
+          ) : null}
           {svgUri ? (
             <div class={`sg-diagram-body sg-frame sg-frame-${frameStyle}`}>
               <img src={svgUri} alt={step.title} class="sg-diagram-img" />
             </div>
           ) : (
-            <div class="sg-dropzone-empty">
-              <p>Paste a diagram graphic (SVG) in the Details panel on the right to display a flowchart or visual here.</p>
+            <div
+              class="sg-dropzone-empty"
+              onDragOver={e => e.preventDefault()}
+              onDrop={e => {
+                e.preventDefault();
+                e.stopPropagation();
+                void handleDiagramUpload(e.dataTransfer?.files?.[0]);
+              }}
+            >
+              <h3>Add a diagram graphic</h3>
+              <p>
+                Upload an SVG or image file below, drag and drop it here, or paste SVG code in the Details panel on the right.
+              </p>
+              <div class="sg-dropzone-actions">
+                <button
+                  type="button"
+                  class="sg-btn sg-btn-primary"
+                  onClick={() => diagramInputRef.current?.click()}
+                >
+                  Upload SVG File
+                </button>
+              </div>
             </div>
           )}
+          <StepWidgetsView step={step} interactive={true} />
         </article>
       </div>
     );
@@ -413,6 +496,7 @@ export function StageCanvas({
               ) : null}
             </div>
           </div>
+          <StepWidgetsView step={step} interactive={true} />
         </article>
       </div>
     );
@@ -1270,6 +1354,7 @@ export function StageCanvas({
             </div>
           </div>
         </div>
+        <StepWidgetsView step={step} interactive={true} />
       </article>
     </div>
   );

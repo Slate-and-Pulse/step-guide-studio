@@ -4,6 +4,7 @@ import * as vscode from 'vscode';
 import {
   type FrameStyle,
   type GuideThemeId,
+  type StepChoice,
   type StepFileRef,
   type StepGuideV1,
   type StepItem,
@@ -18,14 +19,17 @@ import {
   createFullDigest,
   validateStepGuide,
 } from '../core/validate.js';
+import { exportGuideToDocxBytes } from '../export/docxExporter.js';
 import { exportGuideToInteractiveHtml } from '../export/htmlExporter.js';
 import { exportGuideToMarkdown } from '../export/markdownExporter.js';
+import { exportGuideToPptxBytes } from '../export/pptxExporter.js';
 import { bakeStepGuideRedactionsInNode } from '../media/nodeRedactionBaker.js';
 import {
   type LmEditOp,
   applyLmEditOps,
   buildStepMediaFromPath,
   normalizeRawAnnotations,
+  normalizeRawWidgets,
   resolveWorkspaceFilePath,
 } from './lmOps.js';
 import {
@@ -93,6 +97,8 @@ interface CreateToolInput {
     diagramSvg?: string;
     fileRef?: StepFileRef;
     annotations?: Array<Record<string, unknown>>;
+    choices?: StepChoice[];
+    widgets?: Array<Record<string, unknown>>;
   }>;
   overwrite?: boolean;
   openInEditor?: boolean;
@@ -108,7 +114,7 @@ interface EditToolInput {
 interface ExportToolInput {
   filePath?: string;
   path?: string;
-  format: 'html' | 'markdown';
+  format: 'html' | 'markdown' | 'docx' | 'pptx';
   outputPath?: string;
   viewMode?: ViewMode;
   defaultMode?: ViewMode;
@@ -199,6 +205,12 @@ export function registerStepGuideLmTools(
               annotations: Array.isArray(rawStep.annotations)
                 ? normalizeRawAnnotations(rawStep.annotations)
                 : [],
+              ...(Array.isArray(rawStep.choices) && rawStep.choices.length > 0
+                ? { choices: rawStep.choices }
+                : {}),
+              ...(Array.isArray(rawStep.widgets) && rawStep.widgets.length > 0
+                ? { widgets: normalizeRawWidgets(rawStep.widgets) }
+                : {}),
               metadata: {
                 source: 'agent',
                 ...(rawStep.fileRef ? { fileRef: rawStep.fileRef } : {}),
@@ -283,11 +295,38 @@ export function registerStepGuideLmTools(
           bakedStepIds = baked.bakedStepIds;
         }
 
-        const defaultExt = options.input.format === 'html' ? '.html' : '.md';
+        const defaultExt =
+          options.input.format === 'html'
+            ? '.html'
+            : options.input.format === 'docx'
+              ? '.docx'
+              : options.input.format === 'pptx'
+                ? '.pptx'
+                : '.md';
         const targetOutRaw =
           options.input.outputPath ||
           rawPath.replace(/\.stepguide$/i, '') + defaultExt;
         const { absPath: outAbsPath } = resolveWorkspaceFilePath(targetOutRaw, roots);
+
+        if (options.input.format === 'docx' || options.input.format === 'pptx') {
+          const bytes =
+            options.input.format === 'docx'
+              ? exportGuideToDocxBytes(exportGuide, {
+                  allowUnbakedRedactions: Boolean(options.input.allowUnbaked),
+                })
+              : exportGuideToPptxBytes(exportGuide, {
+                  allowUnbakedRedactions: Boolean(options.input.allowUnbaked),
+                });
+          await vscode.workspace.fs.createDirectory(vscode.Uri.file(path.dirname(outAbsPath)));
+          await vscode.workspace.fs.writeFile(vscode.Uri.file(outAbsPath), bytes);
+          return textResult({
+            exported: targetOutRaw,
+            format: options.input.format,
+            bytes: bytes.byteLength,
+            bakedStepIds,
+            missingAssets: hydrated.missingAssets,
+          });
+        }
 
         if (options.input.format === 'html') {
           const [viewerJs, viewerCss] = await Promise.all([

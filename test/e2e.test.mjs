@@ -111,10 +111,20 @@ describe('Playwright E2E - Web Editor & Exported Standalone HTML Viewer', () => 
     await page.getByRole('button', { name: 'Preview', exact: true }).click();
     await page.waitForSelector('.sg-tour-card');
     assert.ok((await page.locator('.sg-progress-text').textContent()).includes('Step 1 of 8'));
+    assert.equal(
+      await page.getByRole('button', { name: 'Print / PDF', exact: true }).count(),
+      0,
+      'Embedded preview should not show duplicate Print / PDF button'
+    );
     await page.getByRole('button', { name: 'Edit', exact: true }).click();
 
-    // Open native Export <dialog> and download single-file Interactive HTML
+    // Open native Export <dialog>, verify Print / Save as PDF is unified there, and download single-file Interactive HTML
     await page.getByRole('button', { name: 'Export', exact: true }).click();
+    assert.equal(
+      await page.getByRole('button', { name: 'Print / Save as PDF', exact: true }).count(),
+      1,
+      'Export dialog must include Print / Save as PDF'
+    );
     const downloadPromise = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Export Single-File Interactive HTML' }).click();
     const download = await downloadPromise;
@@ -450,6 +460,149 @@ describe('Playwright E2E - Web Editor & Exported Standalone HTML Viewer', () => 
     assert.deepEqual(externalRequests, [], 'Encrypted offline HTML must make 0 outbound requests');
 
     assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join('; ')}`);
+    await context.close();
+  });
+
+  it('verifies v0.3.3 Step Widgets authoring, Diagram SVG file upload, and offline interactive widgets in exported HTML', async () => {
+    const context = await browser.newContext({
+      viewport: { width: 1360, height: 860 },
+      acceptDownloads: true,
+    });
+    const page = await context.newPage();
+    const pageErrors = [];
+    page.on('pageerror', err => pageErrors.push(err.message));
+
+    await page.goto(baseUrl, { waitUntil: 'networkidle' });
+    await page.waitForSelector('[data-testid="welcome-screen"]');
+    await page.getByRole('button', { name: /Explore Interactive Demo/i }).click();
+    await page.waitForSelector('.sg-step-item');
+
+    // 1. Add a Diagram step and upload a real .svg file directly
+    const svgPath = path.join(tmpDir, 'flow.svg');
+    fs.writeFileSync(
+      svgPath,
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 80"><rect width="240" height="80" rx="12" fill="#e0f2fe"/><text x="120" y="45" text-anchor="middle" font-size="16">Uploaded SVG</text></svg>',
+      'utf8'
+    );
+    await page.getByRole('button', { name: '+ Diagram', exact: true }).click();
+    await page.waitForSelector('.sg-dropzone-empty');
+
+    // Verify newly created Step 9 is selected, focused in the sidebar, and scrolled into view
+    const step9Btn = page.locator('li[data-step-id="step-09"] .sg-step-select-btn');
+    assert.equal(await step9Btn.getAttribute('aria-current'), 'step');
+    await page.waitForFunction(
+      () => document.activeElement?.closest('li')?.getAttribute('data-step-id') === 'step-09'
+    );
+    const step9Visible = await step9Btn.evaluate(el => {
+      const list = el.closest('.sg-step-list');
+      if (!list) return true;
+      const lr = list.getBoundingClientRect();
+      const er = el.getBoundingClientRect();
+      return er.bottom >= lr.top && er.top <= lr.bottom;
+    });
+    assert.equal(step9Visible, true, 'Newly added step should scroll into sidebar view');
+
+    // Verify right Inspector sections fold and unfold cleanly
+    const detailsFoldBtn = page.locator('button.sg-inspector-fold-btn[aria-controls="sg-insp-body-details"]');
+    assert.equal(await detailsFoldBtn.getAttribute('aria-expanded'), 'true');
+    await detailsFoldBtn.click();
+    assert.equal(await detailsFoldBtn.getAttribute('aria-expanded'), 'false');
+    assert.equal(await page.locator('#sg-insp-body-details').count(), 0);
+    await detailsFoldBtn.click();
+    assert.equal(await detailsFoldBtn.getAttribute('aria-expanded'), 'true');
+    assert.equal(await page.locator('#sg-insp-body-details').count(), 1);
+
+    // Verify upgraded Markdown editor toolbar + expanded Split Write/Preview modal
+    await page.locator('.sg-md-editor-box .sg-md-tb-btn[aria-label="Bold"]').click();
+    const mdVal = await page.locator('.sg-md-editor-box .sg-md-textarea').inputValue();
+    assert.ok(mdVal.includes('**bold text**'), `Expected bold formatting in Markdown field, got: ${mdVal}`);
+
+    await page.getByRole('button', { name: 'Open expanded Markdown editor' }).click();
+    await page.waitForSelector('dialog.sg-md-modal[open]');
+    const previewBold = await page.locator('.sg-md-modal-preview strong').textContent();
+    assert.equal(previewBold, 'bold text');
+    await page.locator('dialog.sg-md-modal').getByRole('button', { name: 'Done', exact: true }).click();
+    assert.equal(await page.locator('dialog.sg-md-modal[open]').count(), 0);
+
+    const svgInput = page.locator('input[aria-label="Choose SVG diagram file"]');
+    await svgInput.setInputFiles(svgPath);
+    await page.waitForSelector('.sg-diagram-img');
+
+    // 2. Add a Quiz widget and a Checklist widget in InspectorPanel and verify live Stage preview
+    await page.getByRole('button', { name: '+ Add Widget', exact: true }).click();
+    await page.getByRole('button', { name: '+ Quiz', exact: true }).click();
+    await page.waitForSelector('.sg-wdg-quiz');
+
+    await page.getByRole('button', { name: '+ Add Widget', exact: true }).click();
+    await page.getByRole('button', { name: '+ Checklist', exact: true }).click();
+    await page.waitForSelector('.sg-wdg-checklist');
+    const checklistAligned = await page.locator('.sg-wdg-checklist').evaluate(card => {
+      const box = card.querySelector('.sg-check-box');
+      if (!box) return false;
+      return box.getBoundingClientRect().left >= card.getBoundingClientRect().left + 10;
+    });
+    assert.equal(checklistAligned, true, 'Checklist checkboxes must stay inside the widget card border');
+
+    // 3. Export standalone HTML and verify offline interactive widgets + Print / PDF preserved in standalone HTML
+    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    const downloadPromise = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Export Single-File Interactive HTML' }).click();
+    const download = await downloadPromise;
+    const widgetsHtmlPath = path.join(tmpDir, 'widgets-guide.html');
+    await download.saveAs(widgetsHtmlPath);
+
+    const viewerContext = await browser.newContext({ acceptDownloads: true });
+    const viewerPage = await viewerContext.newPage();
+    const externalRequests = [];
+    viewerPage.on('pageerror', err => pageErrors.push(err.message));
+    await viewerPage.route('**/*', route => {
+      const url = route.request().url();
+      if (!url.startsWith('file://') && !url.startsWith('data:') && !url.startsWith('blob:')) {
+        externalRequests.push(url);
+        return route.abort();
+      }
+      return route.continue();
+    });
+
+    await viewerPage.goto(`file://${widgetsHtmlPath}`, { waitUntil: 'load' });
+    await viewerPage.waitForSelector('.sg-tour-card');
+
+    // Standalone exported HTML still keeps Print / PDF button
+    assert.equal(
+      await viewerPage.getByRole('button', { name: 'Print / PDF', exact: true }).count(),
+      1
+    );
+
+    // Jump to Step 8 (Expense Report final step with TemplateText + Attachment)
+    await viewerPage.getByRole('button', { name: /Go to step 8/i }).click();
+    await viewerPage.waitForSelector('.sg-wdg-template');
+    await viewerPage.fill('input[placeholder="Manager Name"]', 'Jordan Lee');
+    const tplBody = await viewerPage.locator('.sg-wdg-tpl-body').textContent();
+    assert.ok(tplBody?.includes('Hi Jordan Lee,'), 'Template placeholder should live-update');
+
+    // Attachment download works completely offline
+    const attDownloadPromise = viewerPage.waitForEvent('download');
+    await viewerPage.locator('.sg-wdg-att-dl').click();
+    const attDownload = await attDownloadPromise;
+    assert.equal(attDownload.suggestedFilename(), 'travel-itemized-template.csv');
+
+    // Jump to Step 9 (our newly added Diagram + Quiz + Checklist step)
+    await viewerPage.getByRole('button', { name: /Go to step 9/i }).click();
+    await viewerPage.waitForSelector('.sg-wdg-quiz');
+    await viewerPage.locator('.sg-wdg-quiz-opt input[type="radio"]').first().check();
+    await viewerPage.waitForSelector('.sg-wdg-quiz-feedback-ok');
+    assert.ok(
+      (await viewerPage.locator('.sg-wdg-quiz-feedback-ok').textContent())?.includes('Correct!')
+    );
+
+    // Toggle widget checklist item and verify header task counter updates
+    const firstWdgCheckbox = viewerPage.locator('.sg-wdg-checklist .sg-check-input').first();
+    await firstWdgCheckbox.check();
+    assert.equal(await firstWdgCheckbox.isChecked(), true);
+
+    assert.deepEqual(externalRequests, [], `Unexpected external requests: ${externalRequests.join(', ')}`);
+    assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join('; ')}`);
+    await viewerContext.close();
     await context.close();
   });
 });

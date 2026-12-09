@@ -80,7 +80,7 @@
         "toolReferenceName": "stepguideRead",
         "canBeReferencedInPrompt": true,
         "displayName": "Read Step Guide",
-        "modelDescription": "Read and inspect a .stepguide file in the workspace. Returns guide metadata, step summaries, annotations, and validation status while omitting large base64 image payloads by default.",
+        "modelDescription": "Read and inspect a .stepguide file in the workspace. Returns guide metadata, step summaries, annotations, branching choices, offline step widgets, and validation status while omitting large base64 image and attachment payloads by default.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -94,7 +94,7 @@
             },
             "includeFull": {
               "type": "boolean",
-              "description": "When true, include full step details and annotation coordinates (still omits raw base64 media data URLs)."
+              "description": "When true, include full step details, branching choices, offline widgets, and annotation coordinates (still omits raw base64 media and attachment data URLs)."
             }
           },
           "required": [
@@ -107,7 +107,7 @@
         "toolReferenceName": "stepguideCreate",
         "canBeReferencedInPrompt": true,
         "displayName": "Create Step Guide",
-        "modelDescription": "Create a new deterministic .stepguide file in one pass with screenshots (actual PNG/WebP/JPEG/SVG dimensions auto-detected), annotations (using normalized integer permille coordinates 0..10000 where 0=left/top, 5000=center, 10000=right/bottom), notes, code blocks, SVG diagrams, and clickable workspace fileRef links. Pass openInEditor: true to open immediately in Preview mode.",
+        "modelDescription": "Create a new deterministic .stepguide file in one pass with screenshots (actual PNG/WebP/JPEG/SVG dimensions auto-detected), annotations (using normalized integer permille coordinates 0..10000 where 0=left/top, 5000=center, 10000=right/bottom), notes, code blocks, SVG diagrams, branching choices, offline step widgets (attachment, checklist, templateText, quiz, accordion, links), and clickable workspace fileRef links. Pass openInEditor: true to open immediately in Preview mode.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -190,6 +190,20 @@
                       "type": "object"
                     }
                   },
+                  "choices": {
+                    "type": "array",
+                    "description": "Optional branching decision buttons in Tour mode: [{\"id\":\"ch-1\",\"label\":\"Using macOS\",\"targetStepId\":\"step-03\"}].",
+                    "items": {
+                      "type": "object"
+                    }
+                  },
+                  "widgets": {
+                    "type": "array",
+                    "description": "Optional offline interactive step widgets. Examples: attachment={\"type\":\"attachment\",\"filename\":\"template.csv\",\"mimeType\":\"text/csv\",\"sizeBytes\":244,\"dataUrl\":\"./assets/template.csv\",\"description\":\"Offline template\"}; checklist={\"type\":\"checklist\",\"heading\":\"Before submit\",\"items\":[{\"id\":\"c1\",\"text\":\"Verify fields\",\"checked\":false}]}; templateText={\"type\":\"templateText\",\"title\":\"Approval Note\",\"body\":\"Hi {{Manager}}, ...\",\"placeholders\":[\"Manager\"]}; quiz={\"type\":\"quiz\",\"question\":\"Which option?\",\"options\":[{\"id\":\"a\",\"label\":\"Option A\"},{\"id\":\"b\",\"label\":\"Option B\"}],\"correctOptionId\":\"a\",\"explanation\":\"Why A is right.\"}; accordion={\"type\":\"accordion\",\"items\":[{\"id\":\"q1\",\"title\":\"Need help?\",\"bodyMarkdown\":\"Contact IT.\"}]}; links={\"type\":\"links\",\"heading\":\"Quick Links\",\"items\":[{\"id\":\"l1\",\"label\":\"Open Portal\",\"url\":\"https://example.com\"}]}.",
+                    "items": {
+                      "type": "object"
+                    }
+                  },
                   "callout": {
                     "type": "object",
                     "description": "Optional banner callout: {\"tone\":\"info|tip|warning\",\"text\":\"...\"}."
@@ -249,7 +263,7 @@
         "toolReferenceName": "stepguideEdit",
         "canBeReferencedInPrompt": true,
         "displayName": "Edit Step Guide",
-        "modelDescription": "Apply structured edit operations (updateMeta, addStep, updateStep, deleteStep, reorderSteps, addAnnotation, deleteAnnotation) to an existing .stepguide file and validate the result. Passing imagePath in updateStep replaces a step's screenshot (auto-detecting actual pixel dimensions) while preserving all existing 0..10000 normalized annotations.",
+        "modelDescription": "Apply structured edit operations (updateMeta, addStep, updateStep, deleteStep, reorderSteps, addAnnotation, deleteAnnotation, addWidget, deleteWidget) to an existing .stepguide file and validate the result. Passing imagePath in updateStep replaces a step's screenshot (auto-detecting actual pixel dimensions) while preserving all existing 0..10000 normalized annotations.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -272,7 +286,9 @@
                       "deleteStep",
                       "reorderSteps",
                       "addAnnotation",
-                      "deleteAnnotation"
+                      "deleteAnnotation",
+                      "addWidget",
+                      "deleteWidget"
                     ],
                     "description": "Operation type."
                   },
@@ -282,11 +298,15 @@
                   },
                   "stepId": {
                     "type": "string",
-                    "description": "Target step ID for addAnnotation or deleteAnnotation."
+                    "description": "Target step ID for addAnnotation, deleteAnnotation, addWidget, or deleteWidget."
                   },
                   "annotationId": {
                     "type": "string",
                     "description": "Annotation ID for deleteAnnotation."
+                  },
+                  "widgetId": {
+                    "type": "string",
+                    "description": "Widget ID for deleteWidget."
                   },
                   "title": {
                     "type": "string"
@@ -370,6 +390,24 @@
                   "annotation": {
                     "type": "object",
                     "description": "Single annotation for addAnnotation using integer permille coordinates 0..10000 (0=left/top, 5000=center, 10000=right/bottom). Examples: hotspot={\"type\":\"hotspot\",\"x\":5000,\"y\":4200,\"label\":\"Click Install\",\"advanceOnClick\":true}; highlight={\"type\":\"highlight\",\"x\":2000,\"y\":3000,\"w\":2400,\"h\":800,\"color\":\"amber\"}; arrow={\"type\":\"arrow\",\"x1\":2000,\"y1\":2000,\"x2\":4800,\"y2\":4100,\"color\":\"accent\"}; callout={\"type\":\"callout\",\"x\":6200,\"y\":2800,\"text\":\"Note text\"}; redaction={\"type\":\"redaction\",\"x\":1500,\"y\":6000,\"w\":3000,\"h\":500,\"mode\":\"pixelate\",\"strength\":6}; zoomLoupe={\"type\":\"zoomLoupe\",\"x\":4000,\"y\":3500,\"w\":1800,\"h\":1200,\"zoomFactor\":2}."
+                  },
+                  "choices": {
+                    "type": "array",
+                    "description": "Optional branching decision buttons for addStep or updateStep: [{\"id\":\"ch-1\",\"label\":\"Option A\",\"targetStepId\":\"step-03\"}].",
+                    "items": {
+                      "type": "object"
+                    }
+                  },
+                  "widgets": {
+                    "type": "array",
+                    "description": "Full replacement list of offline step widgets for addStep or updateStep (attachment, checklist, templateText, quiz, accordion, links).",
+                    "items": {
+                      "type": "object"
+                    }
+                  },
+                  "widget": {
+                    "type": "object",
+                    "description": "Single offline widget for addWidget. Examples: checklist={\"type\":\"checklist\",\"heading\":\"Checks\",\"items\":[{\"id\":\"c1\",\"text\":\"Done\",\"checked\":false}]}; templateText={\"type\":\"templateText\",\"title\":\"Approval Note\",\"body\":\"Hi {{Name}}\",\"placeholders\":[\"Name\"]}; quiz={\"type\":\"quiz\",\"question\":\"Which?\",\"options\":[{\"id\":\"a\",\"label\":\"A\"},{\"id\":\"b\",\"label\":\"B\"}],\"correctOptionId\":\"a\",\"explanation\":\"Because A.\"}; accordion={\"type\":\"accordion\",\"items\":[{\"id\":\"q1\",\"title\":\"FAQ\",\"bodyMarkdown\":\"Answer\"}]}; links={\"type\":\"links\",\"items\":[{\"id\":\"l1\",\"label\":\"Docs\",\"url\":\"https://example.com\"}]}; attachment={\"type\":\"attachment\",\"filename\":\"form.csv\",\"mimeType\":\"text/csv\",\"sizeBytes\":120,\"dataUrl\":\"./assets/form.csv\"}."
                   }
                 },
                 "required": [
@@ -389,7 +427,7 @@
         "toolReferenceName": "stepguideExport",
         "canBeReferencedInPrompt": true,
         "displayName": "Export Step Guide",
-        "modelDescription": "Export a .stepguide file to a self-contained single-file interactive HTML walkthrough or Markdown document.",
+        "modelDescription": "Export a .stepguide file to a self-contained single-file interactive HTML walkthrough, Markdown document, Word (.docx), or PowerPoint (.pptx).",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -401,13 +439,15 @@
               "type": "string",
               "enum": [
                 "html",
-                "markdown"
+                "markdown",
+                "docx",
+                "pptx"
               ],
               "description": "Target export format."
             },
             "outputPath": {
               "type": "string",
-              "description": "Optional output file path. Defaults to the source path with .html or .md extension."
+              "description": "Optional output file path. Defaults to the source path with .html, .md, .docx, or .pptx extension."
             },
             "viewMode": {
               "type": "string",

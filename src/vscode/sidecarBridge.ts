@@ -11,6 +11,7 @@ export interface SidecarMediaEntry {
 export interface SidecarMediaMap {
   byStepId: Map<string, SidecarMediaEntry>;
   byDataUrl: Map<string, string>;
+  attachmentsByKey?: Map<string, SidecarMediaEntry>;
   brandLogo?: SidecarMediaEntry;
 }
 
@@ -37,6 +38,7 @@ export function createEmptySidecarMap(): SidecarMediaMap {
   return {
     byStepId: new Map<string, SidecarMediaEntry>(),
     byDataUrl: new Map<string, string>(),
+    attachmentsByKey: new Map<string, SidecarMediaEntry>(),
   };
 }
 
@@ -111,6 +113,40 @@ function readSidecarFileAsDataUrl(
   return { dataUrl, mimeType };
 }
 
+function readSidecarAttachmentAsDataUrl(
+  originalSrc: string,
+  guideDir: string,
+  declaredMimeType: string | undefined,
+  options?: HydrateSidecarOptions
+): { dataUrl: string; mimeType: string; sizeBytes: number } | { error: string } {
+  const absPath = path.resolve(guideDir, originalSrc);
+
+  if (options?.allowedRootDir && !isPathInsideRoot(options.allowedRootDir, absPath)) {
+    return { error: `Sidecar attachment path escapes workspace root: ${originalSrc}` };
+  }
+
+  if (!fs.existsSync(absPath)) {
+    return { error: `Referenced attachment file not found: ${originalSrc}` };
+  }
+
+  if (options?.allowedRootDir) {
+    try {
+      const realRoot = fs.realpathSync(options.allowedRootDir);
+      const realTarget = fs.realpathSync(absPath);
+      if (!isPathInsideRoot(realRoot, realTarget)) {
+        return { error: `Sidecar attachment symlink escapes workspace root: ${originalSrc}` };
+      }
+    } catch {
+      return { error: `Unable to resolve sidecar attachment path: ${originalSrc}` };
+    }
+  }
+
+  const buf = fs.readFileSync(absPath);
+  const mimeType = declaredMimeType?.trim() || 'application/octet-stream';
+  const dataUrl = `data:${mimeType};base64,${buf.toString('base64')}`;
+  return { dataUrl, mimeType, sizeBytes: buf.byteLength };
+}
+
 /**
  * Resolves relative sidecar asset paths (e.g. "./assets/step-01.png") to
  * inline data: URIs so the browser-based webview editor can render and bake
@@ -125,40 +161,81 @@ export function hydrateSidecarMedia(
   const missingAssets: string[] = [];
 
   const hydratedSteps: StepItem[] = guide.steps.map(step => {
-    if (!step.media || !isRelativeSidecarPath(step.media.src)) {
-      return step;
-    }
-    const originalSrc = step.media.src;
-    const loaded = readSidecarFileAsDataUrl(
-      originalSrc,
-      guideDir,
-      step.media.mimeType,
-      options
-    );
-    if ('error' in loaded) {
-      if (options?.strict) {
-        throw new Error(loaded.error);
+    let nextStep = step;
+
+    if (step.media && isRelativeSidecarPath(step.media.src)) {
+      const originalSrc = step.media.src;
+      const loaded = readSidecarFileAsDataUrl(
+        originalSrc,
+        guideDir,
+        step.media.mimeType,
+        options
+      );
+      if ('error' in loaded) {
+        if (options?.strict) {
+          throw new Error(loaded.error);
+        }
+        missingAssets.push(originalSrc);
+      } else {
+        sidecarMap.byStepId.set(step.id, {
+          originalSrc,
+          dataUrl: loaded.dataUrl,
+        });
+        if (!sidecarMap.byDataUrl.has(loaded.dataUrl)) {
+          sidecarMap.byDataUrl.set(loaded.dataUrl, originalSrc);
+        }
+        nextStep = {
+          ...nextStep,
+          media: {
+            ...step.media,
+            src: loaded.dataUrl,
+            mimeType: loaded.mimeType,
+          },
+        };
       }
-      missingAssets.push(originalSrc);
-      return step;
     }
 
-    sidecarMap.byStepId.set(step.id, {
-      originalSrc,
-      dataUrl: loaded.dataUrl,
-    });
-    if (!sidecarMap.byDataUrl.has(loaded.dataUrl)) {
-      sidecarMap.byDataUrl.set(loaded.dataUrl, originalSrc);
+    if (step.widgets && step.widgets.length > 0) {
+      let widgetsChanged = false;
+      const nextWidgets = step.widgets.map(widget => {
+        if (widget.type !== 'attachment' || !isRelativeSidecarPath(widget.dataUrl)) {
+          return widget;
+        }
+        const originalSrc = widget.dataUrl;
+        const loaded = readSidecarAttachmentAsDataUrl(
+          originalSrc,
+          guideDir,
+          widget.mimeType,
+          options
+        );
+        if ('error' in loaded) {
+          if (options?.strict) {
+            throw new Error(loaded.error);
+          }
+          missingAssets.push(originalSrc);
+          return widget;
+        }
+        widgetsChanged = true;
+        sidecarMap.attachmentsByKey?.set(`${step.id}:${widget.id}`, {
+          originalSrc,
+          dataUrl: loaded.dataUrl,
+        });
+        if (!sidecarMap.byDataUrl.has(loaded.dataUrl)) {
+          sidecarMap.byDataUrl.set(loaded.dataUrl, originalSrc);
+        }
+        return {
+          ...widget,
+          dataUrl: loaded.dataUrl,
+          mimeType: loaded.mimeType,
+          sizeBytes: widget.sizeBytes > 0 ? widget.sizeBytes : loaded.sizeBytes,
+        };
+      });
+      if (widgetsChanged) {
+        nextStep = { ...nextStep, widgets: nextWidgets };
+      }
     }
 
-    return {
-      ...step,
-      media: {
-        ...step.media,
-        src: loaded.dataUrl,
-        mimeType: loaded.mimeType,
-      },
-    };
+    return nextStep;
   });
 
   let nextBrand = guide.brand;
@@ -206,30 +283,54 @@ export function restoreSidecarMedia(
   sidecarMap: SidecarMediaMap
 ): StepGuideV1 {
   const restoredSteps: StepItem[] = guide.steps.map(step => {
-    if (!step.media) {
-      return step;
+    let nextStep = step;
+
+    if (step.media) {
+      const byStep = sidecarMap.byStepId.get(step.id);
+      if (byStep && byStep.dataUrl === step.media.src) {
+        nextStep = {
+          ...nextStep,
+          media: {
+            ...step.media,
+            src: byStep.originalSrc,
+          },
+        };
+      } else {
+        const byUrl = sidecarMap.byDataUrl.get(step.media.src);
+        if (byUrl) {
+          nextStep = {
+            ...nextStep,
+            media: {
+              ...step.media,
+              src: byUrl,
+            },
+          };
+        }
+      }
     }
-    const byStep = sidecarMap.byStepId.get(step.id);
-    if (byStep && byStep.dataUrl === step.media.src) {
-      return {
-        ...step,
-        media: {
-          ...step.media,
-          src: byStep.originalSrc,
-        },
-      };
+
+    if (step.widgets && step.widgets.length > 0) {
+      let widgetsChanged = false;
+      const nextWidgets = step.widgets.map(widget => {
+        if (widget.type !== 'attachment') return widget;
+        const byKey = sidecarMap.attachmentsByKey?.get(`${step.id}:${widget.id}`);
+        if (byKey && byKey.dataUrl === widget.dataUrl) {
+          widgetsChanged = true;
+          return { ...widget, dataUrl: byKey.originalSrc };
+        }
+        const byUrl = sidecarMap.byDataUrl.get(widget.dataUrl);
+        if (byUrl) {
+          widgetsChanged = true;
+          return { ...widget, dataUrl: byUrl };
+        }
+        return widget;
+      });
+      if (widgetsChanged) {
+        nextStep = { ...nextStep, widgets: nextWidgets };
+      }
     }
-    const byUrl = sidecarMap.byDataUrl.get(step.media.src);
-    if (byUrl) {
-      return {
-        ...step,
-        media: {
-          ...step.media,
-          src: byUrl,
-        },
-      };
-    }
-    return step;
+
+    return nextStep;
   });
 
   let nextBrand = guide.brand;

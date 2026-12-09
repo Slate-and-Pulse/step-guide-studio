@@ -12,15 +12,18 @@ import {
   type RedactionMode,
   type StepAnnotation,
   type StepCallout,
+  type StepChoice,
   type StepCodeBlock,
   type StepGuideV1,
   type StepItem,
   type StepKind,
   type StepMetadata,
+  type StepWidget,
   type ViewMode,
   createEmptyGuide,
   nextAnnotationId,
   nextStepId,
+  nextWidgetId,
   serializeStepGuide,
 } from '../core/schema.js';
 import {
@@ -330,6 +333,20 @@ function applyBatchOps(
             ? (op.codeBlock as StepCodeBlock)
             : undefined,
         diagramSvg: typeof op.diagramSvg === 'string' ? op.diagramSvg : undefined,
+        choices: Array.isArray(op.choices)
+          ? (op.choices as StepChoice[])
+          : undefined,
+        widgets: Array.isArray(op.widgets)
+          ? (op.widgets as Record<string, unknown>[]).reduce<StepWidget[]>((acc, raw) => {
+              if (!raw || typeof raw !== 'object') return acc;
+              const wid =
+                typeof raw.id === 'string' && raw.id.trim()
+                  ? raw.id.trim()
+                  : nextWidgetId(acc, 'wdg');
+              acc.push({ ...(raw as unknown as StepWidget), id: wid });
+              return acc;
+            }, [])
+          : undefined,
         metadata:
           op.metadata && typeof op.metadata === 'object' && !Array.isArray(op.metadata)
             ? (op.metadata as StepMetadata)
@@ -390,6 +407,27 @@ function applyBatchOps(
         if (Array.isArray(op.annotations)) {
           target.annotations = op.annotations as StepAnnotation[];
         }
+        if (op.choices === null) {
+          delete target.choices;
+        } else if (Array.isArray(op.choices)) {
+          target.choices = op.choices as StepChoice[];
+        }
+        if (op.widgets === null) {
+          delete target.widgets;
+        } else if (Array.isArray(op.widgets)) {
+          target.widgets = (op.widgets as Record<string, unknown>[]).reduce<StepWidget[]>(
+            (acc, raw) => {
+              if (!raw || typeof raw !== 'object') return acc;
+              const wid =
+                typeof raw.id === 'string' && raw.id.trim()
+                  ? raw.id.trim()
+                  : nextWidgetId(acc, 'wdg');
+              acc.push({ ...(raw as unknown as StepWidget), id: wid });
+              return acc;
+            },
+            []
+          );
+        }
       }
     } else if (type === 'deleteStep' && typeof op.id === 'string') {
       next.steps = next.steps.filter(s => s.id !== op.id);
@@ -424,6 +462,31 @@ function applyBatchOps(
       const target = next.steps.find(s => s.id === op.stepId);
       if (target) {
         target.annotations = target.annotations.filter(a => a.id !== op.annotationId);
+      }
+    } else if (type === 'addWidget' && typeof op.stepId === 'string' && op.widget) {
+      const target = next.steps.find(s => s.id === op.stepId);
+      if (target && typeof op.widget === 'object' && !Array.isArray(op.widget)) {
+        const existing = target.widgets ?? [];
+        const raw = op.widget as Record<string, unknown>;
+        const wid =
+          typeof raw.id === 'string' && raw.id.trim()
+            ? raw.id.trim()
+            : nextWidgetId(existing, 'wdg');
+        target.widgets = [...existing, { ...(raw as unknown as StepWidget), id: wid }];
+      }
+    } else if (
+      type === 'deleteWidget' &&
+      typeof op.stepId === 'string' &&
+      typeof op.widgetId === 'string'
+    ) {
+      const target = next.steps.find(s => s.id === op.stepId);
+      if (target && Array.isArray(target.widgets)) {
+        const remaining = target.widgets.filter(w => w.id !== op.widgetId);
+        if (remaining.length > 0) {
+          target.widgets = remaining;
+        } else {
+          delete target.widgets;
+        }
       }
     }
   }
