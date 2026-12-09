@@ -1,7 +1,7 @@
 {
   "name": "step-guide-studio",
   "displayName": "Step Guide Studio",
-  "version": "0.3.4",
+  "version": "0.4.0",
   "description": "Local-first, offline step-by-step guide and single-file interactive HTML walkthrough studio bridging humans and AI agents.",
   "publisher": "micstn",
   "license": "SEE LICENSE IN LICENSE",
@@ -15,12 +15,21 @@
     "url": "https://github.com/Slate-and-Pulse/step-guide-studio.git"
   },
   "homepage": "https://stepguide.studio",
-  "private": true,
   "type": "module",
   "main": "./dist/extension.cjs",
   "bin": {
+    "step-guide-studio": "./dist/cli.js",
     "stepguide": "./dist/cli.js"
   },
+  "files": [
+    "dist/cli.js",
+    "dist/viewer.js",
+    "dist/viewer.css",
+    "skills/step-guide-studio/SKILL.md",
+    "server.json",
+    "README.md",
+    "LICENSE"
+  ],
   "engines": {
     "vscode": "^1.95.0"
   },
@@ -80,7 +89,7 @@
         "toolReferenceName": "stepguideRead",
         "canBeReferencedInPrompt": true,
         "displayName": "Read Step Guide",
-        "modelDescription": "Read and inspect a .stepguide file in the workspace. Returns guide metadata, step summaries, annotations, branching choices, offline step widgets, and validation status while omitting large base64 image and attachment payloads by default.",
+        "modelDescription": "Use when inspecting an existing .stepguide file in the workspace without blowing up context with raw base64 images. Returns metadata, step summaries, annotations, branching choices, offline step widgets, and validation status.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -107,7 +116,7 @@
         "toolReferenceName": "stepguideCreate",
         "canBeReferencedInPrompt": true,
         "displayName": "Create Step Guide",
-        "modelDescription": "Create a new deterministic .stepguide file in one pass with screenshots (actual PNG/WebP/JPEG/SVG dimensions auto-detected), annotations (using normalized integer permille coordinates 0..10000 where 0=left/top, 5000=center, 10000=right/bottom), notes, code blocks, SVG diagrams, branching choices, offline step widgets (attachment, checklist, templateText, quiz, accordion, links), and clickable workspace fileRef links. Pass openInEditor: true to open immediately in Preview mode.",
+        "modelDescription": "Use when explaining a multi-step setup, onboarding flow, codebase/PR walkthrough, bug reproduction, or UI SOP to a human so they receive a clickable offline HTML guide instead of a long wall of text. Screenshots are optional: build rich visual guides directly from note, code, inline SVG diagram steps, offline step widgets (attachment, checklist, templateText, quiz, accordion, links), branching choices, and clickable workspace fileRef links. Pass exportHtmlPath to export a standalone single-file .html walkthrough in the same call, and openInEditor: true to open in Preview mode.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -250,11 +259,95 @@
             "openInEditor": {
               "type": "boolean",
               "description": "When true, immediately open the created .stepguide file in the Step Guide Studio visual viewer."
+            },
+            "exportHtmlPath": {
+              "type": "string",
+              "description": "Optional output path to immediately export a single-file offline interactive HTML walkthrough in the same call."
+            },
+            "exportViewMode": {
+              "type": "string",
+              "enum": [
+                "tour",
+                "guide"
+              ],
+              "description": "Optional presentation mode for the one-shot HTML export."
+            },
+            "bakeRedactions": {
+              "type": "boolean",
+              "description": "When true with exportHtmlPath, destructively bake PNG redactions into pixels before export."
+            },
+            "allowUnbaked": {
+              "type": "boolean",
+              "description": "Allow one-shot HTML export even when redactions are not baked."
             }
           },
           "required": [
             "filePath",
             "title"
+          ]
+        }
+      },
+      {
+        "name": "stepguide_import_images",
+        "toolReferenceName": "stepguideImportImages",
+        "canBeReferencedInPrompt": true,
+        "displayName": "Import Images or ZIP into Step Guide",
+        "modelDescription": "Use when turning a directory or .zip bundle of screenshots, Canva slides, or Figma PNG/SVG exports into ordered steps inside a new or existing .stepguide file (natural numeric order, auto-detected dimensions, SVGs imported as diagram steps). Optionally pass exportHtmlPath for a one-shot offline HTML walkthrough.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "sourcePath": {
+              "type": "string",
+              "description": "Workspace-relative or absolute path to an image directory or .zip archive."
+            },
+            "filePath": {
+              "type": "string",
+              "description": "Destination .stepguide file path."
+            },
+            "create": {
+              "type": "boolean",
+              "description": "When true, create a new .stepguide file instead of appending to an existing one."
+            },
+            "title": {
+              "type": "string",
+              "description": "Optional guide title when creating a new guide."
+            },
+            "theme": {
+              "type": "string",
+              "enum": [
+                "paper-light",
+                "midnight-slate",
+                "warm-editorial",
+                "high-contrast"
+              ]
+            },
+            "inline": {
+              "type": "boolean",
+              "description": "Embed directory images as inline data URIs instead of relative sidecar paths."
+            },
+            "svgAsImage": {
+              "type": "boolean",
+              "description": "Import .svg files as image steps instead of diagram steps."
+            },
+            "exportHtmlPath": {
+              "type": "string",
+              "description": "Optional path to export a single-file interactive HTML walkthrough right away."
+            },
+            "exportViewMode": {
+              "type": "string",
+              "enum": [
+                "tour",
+                "guide"
+              ]
+            },
+            "openInEditor": {
+              "type": "boolean",
+              "description": "When true, open the updated .stepguide file in Step Guide Studio."
+            }
+          },
+          "required": [
+            "sourcePath",
+            "filePath"
           ]
         }
       },

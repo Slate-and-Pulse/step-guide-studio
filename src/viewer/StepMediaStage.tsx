@@ -211,8 +211,22 @@ export function StepMediaStage({
     ])
   );
 
+  const displayScale =
+    !inLightbox &&
+    typeof step.media.displayScale === 'number' &&
+    step.media.displayScale >= 25 &&
+    step.media.displayScale < 100
+      ? Math.round(step.media.displayScale)
+      : undefined;
+  const frameScaleStyle: JSX.CSSProperties | undefined = displayScale
+    ? { width: `${displayScale}%`, maxWidth: `${displayScale}%`, marginInline: 'auto' }
+    : undefined;
+
   return (
-    <figure class={`sg-frame sg-frame-${frameStyle}`}>
+    <figure
+      class={`sg-frame sg-frame-${frameStyle}${displayScale ? ' sg-frame-scaled' : ''}`}
+      style={frameScaleStyle}
+    >
       {renderFrameChrome(frameStyle, step.title, step.metadata?.url, hasChrome ? zoomActionButton : null)}
       <div
         class={`sg-media-stage${multiHotspotClass}`}

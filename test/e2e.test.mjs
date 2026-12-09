@@ -513,7 +513,38 @@ describe('Playwright E2E - Web Editor & Exported Standalone HTML Viewer', () => 
     assert.equal(await detailsFoldBtn.getAttribute('aria-expanded'), 'true');
     assert.equal(await page.locator('#sg-insp-body-details').count(), 1);
 
-    // Verify upgraded Markdown editor toolbar + expanded Split Write/Preview modal
+    // Verify right Inspector uses unified .sg-details cards for Branching Choices + VS Code File Link
+    const detailsCards = page.locator('#sg-insp-body-details > details.sg-details');
+    assert.equal(await detailsCards.count(), 3);
+
+    // Verify image display size control works in Edit mode (stage + Inspector) and persists into Preview
+    await page.locator('.sg-step-list .sg-step-select-btn').first().click();
+    await page.waitForSelector('select.sg-stage-size-select');
+    const fullWidthBox = await page.locator('.sg-editor-frame-resizable').boundingBox();
+    assert.ok(fullWidthBox && fullWidthBox.width > 400);
+    await page.locator('select.sg-stage-size-select').selectOption('60');
+    const scaledBox = await page.locator('.sg-editor-frame-resizable').boundingBox();
+    assert.ok(
+      scaledBox && scaledBox.width < fullWidthBox.width * 0.72,
+      `Expected 60% displayScale to shrink frame width (${scaledBox?.width} vs ${fullWidthBox.width})`
+    );
+    await page.getByRole('button', { name: 'Preview', exact: true }).click();
+    await page.waitForSelector('.sg-frame-scaled');
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.locator('select.sg-stage-size-select').selectOption('100');
+    await page.locator('.sg-step-list .sg-step-select-btn').nth(8).click();
+
+    // Verify upgraded Markdown editor toolbar + expanded Split Write/Preview modal directly on Stage
+    await page.getByRole('button', { name: 'Edit step instructions' }).click();
+    const expandMetrics = await page.locator('.sg-md-expand-btn').evaluate(el => {
+      const cs = getComputedStyle(el);
+      return { display: cs.display, gap: parseFloat(cs.columnGap || cs.gap || '0') };
+    });
+    assert.ok(
+      expandMetrics.display === 'flex' || expandMetrics.display === 'inline-flex',
+      `Expand button must use flex layout, got ${expandMetrics.display}`
+    );
+    assert.ok(expandMetrics.gap >= 4, `Expand button must have icon/label gap >= 4px, got ${expandMetrics.gap}`);
     await page.locator('.sg-md-editor-box .sg-md-tb-btn[aria-label="Bold"]').click();
     const mdVal = await page.locator('.sg-md-editor-box .sg-md-textarea').inputValue();
     assert.ok(mdVal.includes('**bold text**'), `Expected bold formatting in Markdown field, got: ${mdVal}`);
@@ -524,12 +555,13 @@ describe('Playwright E2E - Web Editor & Exported Standalone HTML Viewer', () => 
     assert.equal(previewBold, 'bold text');
     await page.locator('dialog.sg-md-modal').getByRole('button', { name: 'Done', exact: true }).click();
     assert.equal(await page.locator('dialog.sg-md-modal[open]').count(), 0);
+    await page.locator('.sg-stage-md-wrap').getByRole('button', { name: 'Done', exact: true }).click();
 
     const svgInput = page.locator('input[aria-label="Choose SVG diagram file"]');
     await svgInput.setInputFiles(svgPath);
     await page.waitForSelector('.sg-diagram-img');
 
-    // 2. Add a Quiz widget and a Checklist widget in InspectorPanel and verify live Stage preview
+    // 2. Add a Quiz widget and a Checklist widget directly on the Center Stage
     await page.getByRole('button', { name: '+ Add Widget', exact: true }).click();
     await page.getByRole('button', { name: '+ Quiz', exact: true }).click();
     await page.waitForSelector('.sg-wdg-quiz');
@@ -538,7 +570,7 @@ describe('Playwright E2E - Web Editor & Exported Standalone HTML Viewer', () => 
     await page.getByRole('button', { name: '+ Checklist', exact: true }).click();
     await page.waitForSelector('.sg-wdg-checklist');
     const checklistAligned = await page.locator('.sg-wdg-checklist').evaluate(card => {
-      const box = card.querySelector('.sg-check-box');
+      const box = card.querySelector('input.sg-check-input');
       if (!box) return false;
       return box.getBoundingClientRect().left >= card.getBoundingClientRect().left + 10;
     });
@@ -865,6 +897,134 @@ describe('Playwright E2E - Web Editor & Exported Standalone HTML Viewer', () => 
     await page.locator('[data-testid="export-brand-kit-btn"]').click();
     const kitDownload = await kitDownloadPromise;
     assert.ok(kitDownload.suggestedFilename().endsWith('.stepguide-kit.json'));
+
+    assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join('; ')}`);
+    await context.close();
+  });
+
+  it('verifies v0.4.0 reorganized top header menu, direct on-stage editing, inline widgets, shortcut isolation, and clean Preview mode', async () => {
+    const context = await browser.newContext({
+      viewport: { width: 1360, height: 860 },
+      acceptDownloads: true,
+    });
+    const page = await context.newPage();
+    const pageErrors = [];
+    page.on('pageerror', err => pageErrors.push(err.message));
+
+    await page.goto(baseUrl, { waitUntil: 'networkidle' });
+    await page.waitForSelector('[data-testid="welcome-screen"]');
+    await page.getByRole('button', { name: /New Blank Guide/i }).click();
+    await page.waitForSelector('.sg-editor-header');
+
+    // 1. Verify top header menu logical grouping: Guide actions together, Guides & Info together
+    const guideActionLabels = await page
+      .locator('[data-testid="header-guide-actions"] button')
+      .evaluateAll(btns => btns.map(b => b.getAttribute('aria-label')));
+    assert.deepEqual(guideActionLabels, [
+      'New Guide',
+      'My Guides & Files',
+      'Save Guide',
+      'AI Assist',
+      'Export',
+    ]);
+
+    await page.waitForFunction(() =>
+      (document.querySelector('[data-testid="save-status-pill"]')?.textContent || '').includes(
+        'Saved locally'
+      )
+    );
+
+    // Verify clicking Save button downloads a .stepguide file cleanly when native file picker is unavailable
+    await page.evaluate(() => {
+      delete window.showSaveFilePicker;
+    });
+    const saveDownloadPromise = page.waitForEvent('download');
+    await page.locator('[data-testid="header-save-btn"]').click();
+    const saveDownload = await saveDownloadPromise;
+    assert.ok(saveDownload.suggestedFilename().endsWith('.stepguide'));
+
+    const guidesInfoLabels = await page
+      .locator('[data-testid="header-guides-info"] button')
+      .evaluateAll(btns => btns.map(b => b.getAttribute('aria-label')));
+    assert.deepEqual(guidesInfoLabels, [
+      'Templates & Examples',
+      'App Guides & Help',
+      'More options and settings',
+    ]);
+
+    // 2. Add a Text step, collapse Right Inspector, and verify full direct on-stage authoring works cleanly
+    await page.locator('.sg-dropzone-empty').getByRole('button', { name: '+ Text', exact: true }).click();
+    await page.waitForSelector('input.sg-stage-title-input');
+
+    await page.getByRole('button', { name: 'Toggle step inspector' }).click();
+    assert.equal(await page.locator('.sg-inspector').count(), 0);
+
+    // Inline step title editing + global shortcut isolation (typing ']' or 'v' does not reopen inspector)
+    const titleInput = page.locator('input.sg-stage-title-input');
+    await titleInput.fill('Configure v1 [prod]');
+    assert.equal(await titleInput.inputValue(), 'Configure v1 [prod]');
+    assert.equal(
+      await page.locator('.sg-inspector').count(),
+      0,
+      'Typing ] inside stage title must not trigger global inspector shortcut'
+    );
+
+    // Inline Markdown editing on stage -> Done -> renders SafeMarkdownView
+    await page.getByRole('button', { name: 'Edit step instructions' }).click();
+    await page.locator('.sg-stage-md-wrap .sg-md-textarea').fill('Run **preflight** checks first.');
+    await page.locator('.sg-stage-md-wrap').getByRole('button', { name: 'Done', exact: true }).click();
+    assert.equal(await page.locator('.sg-stage-prose-view strong').textContent(), 'preflight');
+
+    // Inline Callout add, tone change, edit, and preserve
+    await page.getByRole('button', { name: '+ Add Callout', exact: true }).click();
+    await page.waitForSelector('[data-testid="stage-callout-editor"]');
+    await page.locator('[data-testid="stage-callout-editor"] select[aria-label="Callout tone"]').selectOption('warning');
+    await page.locator('[data-testid="stage-callout-editor"] textarea[aria-label="Callout text"]').fill('Double-check prod keys.');
+
+    // Inline Checklist widget: Enter adds a new row, Backspace on empty row deletes it
+    await page.getByRole('button', { name: '+ Add Widget', exact: true }).click();
+    await page.getByRole('button', { name: '+ Checklist', exact: true }).click();
+    await page.waitForSelector('.sg-wdg-checklist');
+
+    const firstChk = page.locator('.sg-wdg-checklist input[aria-label="Checklist item 1"]');
+    await firstChk.click();
+    await firstChk.press('Enter');
+    await page.waitForFunction(
+      () => document.querySelectorAll('.sg-wdg-checklist input[aria-label^="Checklist item"]').length === 3
+    );
+    // Newly created row 2 is empty & focused; type text then add another empty row and delete via Backspace
+    await page.keyboard.type('Verify TLS cert');
+    assert.equal(
+      await page.locator('.sg-wdg-checklist input[aria-label="Checklist item 2"]').inputValue(),
+      'Verify TLS cert'
+    );
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(
+      () => document.querySelectorAll('.sg-wdg-checklist input[aria-label^="Checklist item"]').length === 4
+    );
+    await page.keyboard.press('Backspace');
+    await page.waitForFunction(
+      () => document.querySelectorAll('.sg-wdg-checklist input[aria-label^="Checklist item"]').length === 3
+    );
+
+    // Add a Code step and edit language + snippet directly on the stage
+    await page.getByRole('button', { name: '+ Code', exact: true }).click();
+    const langInput = page.locator('input.sg-code-lang-input');
+    const codeArea = page.locator('textarea.sg-code-stage-textarea');
+    await langInput.fill('bash');
+    await codeArea.fill('npx -y step-guide-studio validate guide.stepguide --fix');
+
+    // Switch to Preview mode and verify zero edit chrome leaks and authored content renders cleanly
+    await page.getByRole('button', { name: 'Preview', exact: true }).click();
+    await page.waitForSelector('.sg-tour-card');
+    assert.equal(await page.locator('.sg-stage-title-input').count(), 0);
+    assert.equal(await page.locator('[data-testid="stage-widgets-editor"]').count(), 0);
+
+    // Go to Step 1 in Preview and verify title, bold prose, warning callout, and checklist item
+    await page.getByRole('button', { name: /Go to step 1/i }).click();
+    assert.equal(await page.locator('.sg-step-title').textContent(), 'Configure v1 [prod]');
+    assert.ok((await page.locator('.sg-callout-warning').textContent())?.includes('Double-check prod keys.'));
+    assert.ok((await page.locator('.sg-wdg-checklist').textContent())?.includes('Verify TLS cert'));
 
     assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join('; ')}`);
     await context.close();

@@ -1,8 +1,6 @@
 import type { ComponentChildren, JSX } from 'preact';
 import { useRef, useState } from 'preact/hooks';
 import type {
-  AnnotationColor,
-  CalloutTone,
   RedactionMode,
   StepAnnotation,
   StepItem,
@@ -14,16 +12,13 @@ import {
 } from '../core/themes.js';
 import { readDiagramFile } from '../media/imageCodec.js';
 import {
-  IconCode,
   IconDiagram,
-  IconEdit,
   IconHotspot,
   IconImage,
   IconRedact,
+  IconSettings,
   IconSparkles,
 } from './Icons.js';
-import { MarkdownFieldEditor } from './MarkdownFieldEditor.js';
-import { StepWidgetsEditor } from './StepWidgetsEditor.js';
 
 export interface InspectorPanelProps {
   step: StepItem | null;
@@ -448,334 +443,6 @@ export function InspectorPanel({
         </InspectorCard>
       ) : null}
 
-      {/* Step Details Card */}
-      <InspectorCard
-        id="details"
-        title="Step Details"
-        icon={<IconEdit size={13} />}
-        collapsed={isCollapsed('details')}
-        onToggle={() => toggleSection('details')}
-        headerActions={
-          onPolishStepWithAi ? (
-            <button
-              type="button"
-              class="sg-btn sg-btn-ghost sg-btn-xs sg-inspector-head-btn"
-              disabled={aiBusy}
-              title="Polish step title and notes with optional AI Assist"
-              onClick={onPolishStepWithAi}
-            >
-              <IconSparkles size={12} />
-              <span>{aiBusy ? 'Polishing...' : 'AI Polish'}</span>
-            </button>
-          ) : null
-        }
-      >
-          <label class="sg-field">
-            <span class="sg-field-label">Step title</span>
-            <input
-              type="text"
-              class="sg-input"
-              value={step.title}
-              onInput={e => {
-                const title = (e.currentTarget as HTMLInputElement).value;
-                updateStepTyping(prev => ({ ...prev, title }));
-              }}
-              onKeyDown={e => {
-                if (e.isComposing || e.keyCode === 229) return;
-              }}
-            />
-          </label>
-
-          <label class="sg-field">
-            <span class="sg-field-label">Step type</span>
-            <select
-              class="sg-select sg-input-full"
-              value={step.kind}
-              onChange={e => {
-                const kind = (e.currentTarget as HTMLSelectElement).value as StepKind;
-                onUpdateStep(prev => ({
-                  ...prev,
-                  kind,
-                  codeBlock:
-                    kind === 'code' && !prev.codeBlock
-                      ? { language: 'bash', code: 'echo "Verify step"' }
-                      : prev.codeBlock,
-                }));
-              }}
-            >
-              <option value="image">Screenshot &amp; Callouts</option>
-              <option value="note">Text &amp; Checklist</option>
-              <option value="code">Code or Command</option>
-              <option value="diagram">Diagram</option>
-            </select>
-          </label>
-
-          <MarkdownFieldEditor
-            label="Step instructions"
-            value={step.bodyMarkdown ?? ''}
-            placeholder="Explain what to do. Supports **bold**, tables, and - [ ] checklists."
-            rows={6}
-            onChange={bodyMarkdown => updateStepTyping(prev => ({ ...prev, bodyMarkdown }))}
-          />
-
-          <details class="sg-details" open={Boolean(step.callout)}>
-            <summary class="sg-details-summary">
-              Callout banner {step.callout ? `(${step.callout.tone})` : ''}
-            </summary>
-            <div class="sg-details-body">
-              <div class="sg-inline-row" style={{ marginBottom: step.callout ? '8px' : '0' }}>
-                <select
-                  class="sg-select sg-input-full"
-                  aria-label="Callout tone"
-                  value={step.callout?.tone ?? 'none'}
-                  onChange={e => {
-                    const val = (e.currentTarget as HTMLSelectElement).value;
-                    if (val === 'none') {
-                      onUpdateStep(prev => ({ ...prev, callout: undefined }));
-                    } else {
-                      onUpdateStep(prev => ({
-                        ...prev,
-                        callout: {
-                          tone: val as CalloutTone,
-                          text: prev.callout?.text || 'Important detail for this step.',
-                        },
-                      }));
-                    }
-                  }}
-                >
-                  <option value="none">None</option>
-                  <option value="info">Info</option>
-                  <option value="tip">Tip</option>
-                  <option value="warning">Warning</option>
-                </select>
-              </div>
-              {step.callout ? (
-                <input
-                  type="text"
-                  class="sg-input"
-                  aria-label="Callout text"
-                  value={step.callout.text}
-                  onInput={e => {
-                    const text = (e.currentTarget as HTMLInputElement).value;
-                    updateStepTyping(prev =>
-                      prev.callout ? { ...prev, callout: { ...prev.callout, text } } : prev
-                    );
-                  }}
-                />
-              ) : null}
-            </div>
-          </details>
-
-          <details class="sg-details" open={Boolean(step.metadata?.fileRef)}>
-            <summary class="sg-details-summary">
-              Code link {step.metadata?.fileRef ? `(${step.metadata.fileRef.path})` : ''}
-            </summary>
-            <div class="sg-details-body">
-              <label class="sg-field">
-                <span class="sg-field-label">Workspace file path</span>
-                <input
-                  type="text"
-                  class="sg-input sg-mono"
-                  value={step.metadata?.fileRef?.path ?? ''}
-                  placeholder="src/auth/login.ts"
-                  onInput={e => {
-                    const raw = (e.currentTarget as HTMLInputElement).value;
-                    updateStepTyping(prev => {
-                      const trimmed = raw.trim();
-                      const nextMeta = { ...prev.metadata };
-                      if (!trimmed) {
-                        delete nextMeta.fileRef;
-                      } else {
-                        nextMeta.fileRef = {
-                          ...prev.metadata?.fileRef,
-                          path: trimmed,
-                        };
-                      }
-                      return {
-                        ...prev,
-                        metadata: Object.keys(nextMeta).length > 0 ? nextMeta : undefined,
-                      };
-                    });
-                  }}
-                />
-              </label>
-              {step.metadata?.fileRef?.path ? (
-                <>
-                  <div class="sg-inline-row">
-                    <label class="sg-field" style={{ flex: 1 }}>
-                      <span class="sg-field-label">Start line</span>
-                      <input
-                        type="number"
-                        min={1}
-                        class="sg-input"
-                        value={step.metadata.fileRef.startLine ?? ''}
-                        placeholder="1"
-                        onInput={e => {
-                          const num = Number((e.currentTarget as HTMLInputElement).value);
-                          updateStepTyping(prev => {
-                            if (!prev.metadata?.fileRef) return prev;
-                            const nextRef = { ...prev.metadata.fileRef };
-                            if (Number.isFinite(num) && num >= 1) nextRef.startLine = Math.round(num);
-                            else delete nextRef.startLine;
-                            return {
-                              ...prev,
-                              metadata: { ...prev.metadata, fileRef: nextRef },
-                            };
-                          });
-                        }}
-                      />
-                    </label>
-                    <label class="sg-field" style={{ flex: 1 }}>
-                      <span class="sg-field-label">End line</span>
-                      <input
-                        type="number"
-                        min={1}
-                        class="sg-input"
-                        value={step.metadata.fileRef.endLine ?? ''}
-                        placeholder="40"
-                        onInput={e => {
-                          const num = Number((e.currentTarget as HTMLInputElement).value);
-                          updateStepTyping(prev => {
-                            if (!prev.metadata?.fileRef) return prev;
-                            const nextRef = { ...prev.metadata.fileRef };
-                            if (Number.isFinite(num) && num >= 1) nextRef.endLine = Math.round(num);
-                            else delete nextRef.endLine;
-                            return {
-                              ...prev,
-                              metadata: { ...prev.metadata, fileRef: nextRef },
-                            };
-                          });
-                        }}
-                      />
-                    </label>
-                  </div>
-                  <label class="sg-field">
-                    <span class="sg-field-label">Symbol (optional)</span>
-                    <input
-                      type="text"
-                      class="sg-input sg-mono"
-                      value={step.metadata.fileRef.symbol ?? ''}
-                      placeholder="e.g. handleLogin"
-                      onInput={e => {
-                        const raw = (e.currentTarget as HTMLInputElement).value;
-                        updateStepTyping(prev => {
-                          if (!prev.metadata?.fileRef) return prev;
-                          const nextRef = { ...prev.metadata.fileRef };
-                          if (raw.trim()) nextRef.symbol = raw.trim();
-                          else delete nextRef.symbol;
-                          return {
-                            ...prev,
-                            metadata: { ...prev.metadata, fileRef: nextRef },
-                          };
-                        });
-                      }}
-                    />
-                  </label>
-                </>
-              ) : null}
-            </div>
-          </details>
-
-          <details class="sg-inspector-subdetails" open={Boolean(step.choices?.length)}>
-            <summary class="sg-inspector-subsummary">
-              <span>Branching Choices</span>
-              {step.choices && step.choices.length > 0 ? (
-                <span class="sg-meta-chip">{step.choices.length}</span>
-              ) : !isPro ? (
-                <span class="sg-pro-pill">PRO</span>
-              ) : null}
-            </summary>
-            <div class="sg-inspector-subbody">
-              <p class="sg-muted-hint" style={{ margin: 0 }}>
-                Add decision buttons in Tour mode that jump readers straight to another step (for example, Domestic vs. International or Mac vs. Windows).
-              </p>
-              {(step.choices ?? []).map((ch, idx) => (
-                <div key={ch.id} class="sg-choice-edit-row">
-                  <input
-                    type="text"
-                    class="sg-input"
-                    aria-label={`Choice ${idx + 1} label`}
-                    value={ch.label}
-                    placeholder="e.g. Using macOS"
-                    onInput={e => {
-                      const label = (e.currentTarget as HTMLInputElement).value;
-                      updateStepTyping(prev => ({
-                        ...prev,
-                        choices: (prev.choices ?? []).map(c =>
-                          c.id === ch.id ? { ...c, label } : c
-                        ),
-                      }));
-                    }}
-                  />
-                  <div class="sg-inline-row">
-                    <select
-                      class="sg-select sg-input-full"
-                      aria-label={`Choice ${idx + 1} target step`}
-                      value={ch.targetStepId}
-                      onChange={e => {
-                        const targetStepId = (e.currentTarget as HTMLSelectElement).value;
-                        onUpdateStep(prev => ({
-                          ...prev,
-                          choices: (prev.choices ?? []).map(c =>
-                            c.id === ch.id ? { ...c, targetStepId } : c
-                          ),
-                        }));
-                      }}
-                    >
-                      {allSteps.map((s, sIdx) => (
-                        <option key={s.id} value={s.id}>
-                          Step {sIdx + 1}: {s.title}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      class="sg-btn sg-btn-ghost sg-btn-xs"
-                      aria-label={`Remove choice ${ch.label || idx + 1}`}
-                      onClick={() => {
-                        onUpdateStep(prev => {
-                          const next = (prev.choices ?? []).filter(c => c.id !== ch.id);
-                          return { ...prev, choices: next.length > 0 ? next : undefined };
-                        });
-                      }}
-                    >
-                      ×
-                    </button>
-                  </div>
-                </div>
-              ))}
-              <button
-                type="button"
-                class="sg-btn sg-btn-secondary sg-btn-xs"
-                disabled={allSteps.length < 2}
-                onClick={() => {
-                  if (!isPro) {
-                    onRequestPro?.('Interactive Branching Choices');
-                    return;
-                  }
-                  const curIdx = allSteps.findIndex(s => s.id === step.id);
-                  const fallbackTarget =
-                    allSteps[(curIdx + 1) % allSteps.length]?.id ?? step.id;
-                  const nextNum = (step.choices?.length ?? 0) + 1;
-                  onUpdateStep(prev => ({
-                    ...prev,
-                    choices: [
-                      ...(prev.choices ?? []),
-                      {
-                        id: `ch-${Date.now().toString(36)}-${nextNum}`,
-                        label: `Option ${nextNum}`,
-                        targetStepId: fallbackTarget,
-                      },
-                    ],
-                  }));
-                }}
-              >
-                + Add Choice
-              </button>
-            </div>
-          </details>
-      </InspectorCard>
-
       {/* Screenshot & Privacy Card */}
       {step.kind === 'image' && step.media ? (
         <InspectorCard
@@ -786,40 +453,124 @@ export function InspectorPanel({
           collapsed={isCollapsed('media')}
           onToggle={() => toggleSection('media')}
         >
-            <p class="sg-meta-line">
-              Format: <strong>{step.media.mimeType.replace('image/', '').toUpperCase()}</strong>
-            </p>
-            <div class="sg-stack-actions">
-              <button type="button" class="sg-btn sg-btn-sm" onClick={onReplaceScreenshot}>
-                Replace Screenshot (Keep Callouts)
-              </button>
-              {unbakedRedactionCount > 0 ? (
+          <p class="sg-meta-line">
+            Format: <strong>{step.media.mimeType.replace('image/', '').toUpperCase()}</strong>
+          </p>
+          <div class="sg-field">
+            <div class="sg-field-head-row">
+              <span class="sg-field-label">
+                Display size ({step.media.displayScale ?? 100}%)
+              </span>
+              {step.media.displayScale !== undefined && step.media.displayScale < 100 ? (
                 <button
                   type="button"
-                  class="sg-btn sg-btn-warn sg-btn-sm"
-                  disabled={bakingRedactions}
-                  onClick={onBakeStepRedactions}
+                  class="sg-btn sg-btn-ghost sg-btn-xs"
+                  onClick={() =>
+                    onUpdateStep(prev => {
+                      if (!prev.media) return prev;
+                      const nextMedia = { ...prev.media };
+                      delete nextMedia.displayScale;
+                      return { ...prev, media: nextMedia };
+                    })
+                  }
                 >
-                  {bakingRedactions
-                    ? 'Hiding permanently...'
-                    : `Lock In ${unbakedRedactionCount} Hidden Area${unbakedRedactionCount > 1 ? 's' : ''} Permanently`}
-                </button>
-              ) : step.media.redactionsBaked ? (
-                <span class="sg-baked-badge">✓ Hidden areas locked into image</span>
-              ) : null}
-              {totalUnbakedRedactions > unbakedRedactionCount && onBakeAllRedactions ? (
-                <button
-                  type="button"
-                  class="sg-btn sg-btn-warn sg-btn-sm"
-                  disabled={bakingRedactions}
-                  onClick={onBakeAllRedactions}
-                >
-                  {bakingRedactions
-                    ? 'Hiding across all steps...'
-                    : `Lock In All Hidden Areas (${totalUnbakedRedactions})`}
+                  Reset
                 </button>
               ) : null}
             </div>
+            <div class="sg-size-preset-row" role="group" aria-label="Image size presets">
+              {[40, 60, 80, 100].map(preset => {
+                const currentScale = step.media?.displayScale ?? 100;
+                const isActive = currentScale === preset;
+                return (
+                  <button
+                    key={preset}
+                    type="button"
+                    class={isActive ? 'sg-size-chip sg-size-chip-active' : 'sg-size-chip'}
+                    aria-pressed={isActive}
+                    onClick={() =>
+                      onUpdateStep(prev => {
+                        if (!prev.media) return prev;
+                        const nextMedia = { ...prev.media };
+                        if (preset >= 100) delete nextMedia.displayScale;
+                        else nextMedia.displayScale = preset;
+                        return { ...prev, media: nextMedia };
+                      })
+                    }
+                  >
+                    {preset === 100 ? 'Full' : `${preset}%`}
+                  </button>
+                );
+              })}
+            </div>
+            <input
+              type="range"
+              aria-label="Image display size percent"
+              min={25}
+              max={100}
+              step={5}
+              value={step.media.displayScale ?? 100}
+              onInput={e => {
+                const val = Math.max(
+                  25,
+                  Math.min(100, Math.round(Number((e.currentTarget as HTMLInputElement).value)))
+                );
+                updateStepTyping(prev => {
+                  if (!prev.media) return prev;
+                  const nextMedia = { ...prev.media };
+                  if (val >= 100) delete nextMedia.displayScale;
+                  else nextMedia.displayScale = val;
+                  return { ...prev, media: nextMedia };
+                });
+              }}
+            />
+          </div>
+          <label class="sg-field">
+            <span class="sg-field-label">Alt text</span>
+            <input
+              type="text"
+              class="sg-input"
+              value={step.media.alt}
+              placeholder="Describe what the screenshot shows"
+              onInput={e => {
+                const alt = (e.currentTarget as HTMLInputElement).value;
+                updateStepTyping(prev =>
+                  prev.media ? { ...prev, media: { ...prev.media, alt } } : prev
+                );
+              }}
+            />
+          </label>
+          <div class="sg-stack-actions">
+            <button type="button" class="sg-btn sg-btn-sm" onClick={onReplaceScreenshot}>
+              Replace Screenshot (Keep Callouts)
+            </button>
+            {unbakedRedactionCount > 0 ? (
+              <button
+                type="button"
+                class="sg-btn sg-btn-warn sg-btn-sm"
+                disabled={bakingRedactions}
+                onClick={onBakeStepRedactions}
+              >
+                {bakingRedactions
+                  ? 'Hiding permanently...'
+                  : `Lock In ${unbakedRedactionCount} Hidden Area${unbakedRedactionCount > 1 ? 's' : ''} Permanently`}
+              </button>
+            ) : step.media.redactionsBaked ? (
+              <span class="sg-baked-badge">✓ Hidden areas locked into image</span>
+            ) : null}
+            {totalUnbakedRedactions > unbakedRedactionCount && onBakeAllRedactions ? (
+              <button
+                type="button"
+                class="sg-btn sg-btn-warn sg-btn-sm"
+                disabled={bakingRedactions}
+                onClick={onBakeAllRedactions}
+              >
+                {bakingRedactions
+                  ? 'Hiding across all steps...'
+                  : `Lock In All Hidden Areas (${totalUnbakedRedactions})`}
+              </button>
+            ) : null}
+          </div>
         </InspectorCard>
       ) : totalUnbakedRedactions > 0 && onBakeAllRedactions ? (
         <InspectorCard
@@ -830,89 +581,20 @@ export function InspectorPanel({
           collapsed={isCollapsed('privacy')}
           onToggle={() => toggleSection('privacy')}
         >
-            <button
-              type="button"
-              class="sg-btn sg-btn-warn sg-btn-sm sg-input-full"
-              disabled={bakingRedactions}
-              onClick={onBakeAllRedactions}
-            >
-              {bakingRedactions
-                ? 'Hiding across all steps...'
-                : `Lock In All Hidden Areas (${totalUnbakedRedactions})`}
-            </button>
+          <button
+            type="button"
+            class="sg-btn sg-btn-warn sg-btn-sm sg-input-full"
+            disabled={bakingRedactions}
+            onClick={onBakeAllRedactions}
+          >
+            {bakingRedactions
+              ? 'Hiding across all steps...'
+              : `Lock In All Hidden Areas (${totalUnbakedRedactions})`}
+          </button>
         </InspectorCard>
       ) : null}
 
-      {/* Code Block Card */}
-      {step.kind === 'code' ? (
-        <InspectorCard
-          id="code"
-          title="Code Block"
-          icon={<IconCode size={13} />}
-          collapsed={isCollapsed('code')}
-          onToggle={() => toggleSection('code')}
-        >
-            <label class="sg-field">
-              <span class="sg-field-label">Language</span>
-              <input
-                type="text"
-                class="sg-input"
-                value={step.codeBlock?.language ?? 'bash'}
-                onInput={e => {
-                  const language = (e.currentTarget as HTMLInputElement).value;
-                  updateStepTyping(prev => ({
-                    ...prev,
-                    codeBlock: {
-                      language,
-                      code: prev.codeBlock?.code ?? '',
-                      caption: prev.codeBlock?.caption,
-                    },
-                  }));
-                }}
-              />
-            </label>
-            <label class="sg-field">
-              <span class="sg-field-label">Caption</span>
-              <input
-                type="text"
-                class="sg-input"
-                value={step.codeBlock?.caption ?? ''}
-                onInput={e => {
-                  const caption = (e.currentTarget as HTMLInputElement).value;
-                  updateStepTyping(prev => ({
-                    ...prev,
-                    codeBlock: {
-                      language: prev.codeBlock?.language ?? 'bash',
-                      code: prev.codeBlock?.code ?? '',
-                      caption,
-                    },
-                  }));
-                }}
-              />
-            </label>
-            <label class="sg-field">
-              <span class="sg-field-label">Code</span>
-              <textarea
-                class="sg-textarea sg-mono"
-                rows={6}
-                value={step.codeBlock?.code ?? ''}
-                onInput={e => {
-                  const code = (e.currentTarget as HTMLTextAreaElement).value;
-                  updateStepTyping(prev => ({
-                    ...prev,
-                    codeBlock: {
-                      language: prev.codeBlock?.language ?? 'bash',
-                      code,
-                      caption: prev.codeBlock?.caption,
-                    },
-                  }));
-                }}
-              />
-            </label>
-        </InspectorCard>
-      ) : null}
-
-      {/* SVG Diagram Card */}
+      {/* SVG Diagram Source Card */}
       {step.kind === 'diagram' ? (
         <>
           <input
@@ -953,7 +635,7 @@ export function InspectorPanel({
           />
           <InspectorCard
             id="diagram"
-            title="Diagram Graphic"
+            title="Diagram SVG Source"
             icon={<IconDiagram size={13} />}
             collapsed={isCollapsed('diagram')}
             onToggle={() => toggleSection('diagram')}
@@ -973,7 +655,7 @@ export function InspectorPanel({
               </p>
             ) : null}
             <label class="sg-field">
-              <span class="sg-field-label">Diagram code (SVG)</span>
+              <span class="sg-field-label">Raw SVG markup</span>
               <textarea
                 class="sg-textarea sg-mono"
                 rows={7}
@@ -989,13 +671,318 @@ export function InspectorPanel({
         </>
       ) : null}
 
-      <StepWidgetsEditor
-        step={step}
-        collapsed={isCollapsed('widgets')}
-        onToggleCollapse={() => toggleSection('widgets')}
-        onUpdateStep={onUpdateStep}
-        onUpdateStepTyping={updateStepTyping}
-      />
+      {/* Step Settings & Routing Card (calm property panel - content is authored on the stage) */}
+      <InspectorCard
+        id="details"
+        title="Step Settings"
+        icon={<IconSettings size={13} />}
+        collapsed={isCollapsed('details')}
+        onToggle={() => toggleSection('details')}
+        headerActions={
+          onPolishStepWithAi ? (
+            <button
+              type="button"
+              class="sg-btn sg-btn-ghost sg-btn-xs sg-inspector-head-btn"
+              disabled={aiBusy}
+              title="Polish step title and notes with optional AI Assist"
+              onClick={onPolishStepWithAi}
+            >
+              <IconSparkles size={12} />
+              <span>{aiBusy ? 'Polishing...' : 'AI Polish'}</span>
+            </button>
+          ) : null
+        }
+      >
+        <p class="sg-muted-hint sg-inspector-stage-note">
+          Edit title, instructions, callouts, code, and widgets directly on the stage.
+        </p>
+
+        <label class="sg-field">
+          <span class="sg-field-label">Step type</span>
+          <select
+            class="sg-select sg-input-full"
+            value={step.kind}
+            onChange={e => {
+              const kind = (e.currentTarget as HTMLSelectElement).value as StepKind;
+              onUpdateStep(prev => ({
+                ...prev,
+                kind,
+                codeBlock:
+                  kind === 'code' && !prev.codeBlock
+                    ? { language: 'bash', code: 'echo "Verify step"' }
+                    : prev.codeBlock,
+              }));
+            }}
+          >
+            <option value="image">Screenshot &amp; Callouts</option>
+            <option value="note">Text &amp; Checklist</option>
+            <option value="code">Code or Command</option>
+            <option value="diagram">Diagram</option>
+          </select>
+        </label>
+
+        <details class="sg-details" open={Boolean(step.choices?.length)}>
+          <summary class="sg-details-summary">
+            <span class="sg-details-summary-main">
+              <span>Branching Choices</span>
+              {step.choices && step.choices.length > 0 ? (
+                <span class="sg-meta-chip">{step.choices.length}</span>
+              ) : !isPro ? (
+                <span class="sg-pro-pill">PRO</span>
+              ) : null}
+            </span>
+          </summary>
+          <div class="sg-details-body sg-inspector-subbody">
+            <p class="sg-muted-hint" style={{ margin: 0 }}>
+              Add decision buttons in Tour mode that jump readers straight to another step (for example, Domestic vs. International or Mac vs. Windows).
+            </p>
+            {(step.choices ?? []).map((ch, idx) => (
+              <div key={ch.id} class="sg-choice-edit-row">
+                <input
+                  type="text"
+                  class="sg-input"
+                  aria-label={`Choice ${idx + 1} label`}
+                  value={ch.label}
+                  placeholder="e.g. Using macOS"
+                  onInput={e => {
+                    const label = (e.currentTarget as HTMLInputElement).value;
+                    updateStepTyping(prev => ({
+                      ...prev,
+                      choices: (prev.choices ?? []).map(c =>
+                        c.id === ch.id ? { ...c, label } : c
+                      ),
+                    }));
+                  }}
+                />
+                <div class="sg-inline-row">
+                  <select
+                    class="sg-select sg-input-full"
+                    aria-label={`Choice ${idx + 1} target step`}
+                    value={ch.targetStepId}
+                    onChange={e => {
+                      const targetStepId = (e.currentTarget as HTMLSelectElement).value;
+                      onUpdateStep(prev => ({
+                        ...prev,
+                        choices: (prev.choices ?? []).map(c =>
+                          c.id === ch.id ? { ...c, targetStepId } : c
+                        ),
+                      }));
+                    }}
+                  >
+                    {allSteps.map((s, sIdx) => (
+                      <option key={s.id} value={s.id}>
+                        Step {sIdx + 1}: {s.title}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    class="sg-btn sg-btn-ghost sg-btn-xs"
+                    aria-label={`Remove choice ${ch.label || idx + 1}`}
+                    onClick={() => {
+                      onUpdateStep(prev => {
+                        const next = (prev.choices ?? []).filter(c => c.id !== ch.id);
+                        return { ...prev, choices: next.length > 0 ? next : undefined };
+                      });
+                    }}
+                  >
+                    ×
+                  </button>
+                </div>
+              </div>
+            ))}
+            <button
+              type="button"
+              class="sg-btn sg-btn-secondary sg-btn-xs"
+              disabled={allSteps.length < 2}
+              onClick={() => {
+                if (!isPro) {
+                  onRequestPro?.('Interactive Branching Choices');
+                  return;
+                }
+                const curIdx = allSteps.findIndex(s => s.id === step.id);
+                const fallbackTarget =
+                  allSteps[(curIdx + 1) % allSteps.length]?.id ?? step.id;
+                const nextNum = (step.choices?.length ?? 0) + 1;
+                onUpdateStep(prev => ({
+                  ...prev,
+                  choices: [
+                    ...(prev.choices ?? []),
+                    {
+                      id: `ch-${Date.now().toString(36)}-${nextNum}`,
+                      label: `Option ${nextNum}`,
+                      targetStepId: fallbackTarget,
+                    },
+                  ],
+                }));
+              }}
+            >
+              + Add Choice
+            </button>
+          </div>
+        </details>
+
+        <details class="sg-details" open={Boolean(step.metadata?.fileRef)}>
+          <summary class="sg-details-summary">
+            VS Code File Link {step.metadata?.fileRef ? `(${step.metadata.fileRef.path})` : ''}
+          </summary>
+          <div class="sg-details-body">
+            <label class="sg-field">
+              <span class="sg-field-label">Workspace file path</span>
+              <input
+                type="text"
+                class="sg-input sg-mono"
+                value={step.metadata?.fileRef?.path ?? ''}
+                placeholder="src/auth/login.ts"
+                onInput={e => {
+                  const raw = (e.currentTarget as HTMLInputElement).value;
+                  updateStepTyping(prev => {
+                    const trimmed = raw.trim();
+                    const nextMeta = { ...prev.metadata };
+                    if (!trimmed) {
+                      delete nextMeta.fileRef;
+                    } else {
+                      nextMeta.fileRef = {
+                        ...prev.metadata?.fileRef,
+                        path: trimmed,
+                      };
+                    }
+                    return {
+                      ...prev,
+                      metadata: Object.keys(nextMeta).length > 0 ? nextMeta : undefined,
+                    };
+                  });
+                }}
+              />
+            </label>
+            {step.metadata?.fileRef?.path ? (
+              <>
+                <div class="sg-inline-row">
+                  <label class="sg-field" style={{ flex: 1 }}>
+                    <span class="sg-field-label">Start line</span>
+                    <input
+                      type="number"
+                      min={1}
+                      class="sg-input"
+                      value={step.metadata.fileRef.startLine ?? ''}
+                      placeholder="1"
+                      onInput={e => {
+                        const num = Number((e.currentTarget as HTMLInputElement).value);
+                        updateStepTyping(prev => {
+                          if (!prev.metadata?.fileRef) return prev;
+                          const nextRef = { ...prev.metadata.fileRef };
+                          if (Number.isFinite(num) && num >= 1) nextRef.startLine = Math.round(num);
+                          else delete nextRef.startLine;
+                          return {
+                            ...prev,
+                            metadata: { ...prev.metadata, fileRef: nextRef },
+                          };
+                        });
+                      }}
+                    />
+                  </label>
+                  <label class="sg-field" style={{ flex: 1 }}>
+                    <span class="sg-field-label">End line</span>
+                    <input
+                      type="number"
+                      min={1}
+                      class="sg-input"
+                      value={step.metadata.fileRef.endLine ?? ''}
+                      placeholder="40"
+                      onInput={e => {
+                        const num = Number((e.currentTarget as HTMLInputElement).value);
+                        updateStepTyping(prev => {
+                          if (!prev.metadata?.fileRef) return prev;
+                          const nextRef = { ...prev.metadata.fileRef };
+                          if (Number.isFinite(num) && num >= 1) nextRef.endLine = Math.round(num);
+                          else delete nextRef.endLine;
+                          return {
+                            ...prev,
+                            metadata: { ...prev.metadata, fileRef: nextRef },
+                          };
+                        });
+                      }}
+                    />
+                  </label>
+                </div>
+                <label class="sg-field">
+                  <span class="sg-field-label">Symbol (optional)</span>
+                  <input
+                    type="text"
+                    class="sg-input sg-mono"
+                    value={step.metadata.fileRef.symbol ?? ''}
+                    placeholder="e.g. handleLogin"
+                    onInput={e => {
+                      const raw = (e.currentTarget as HTMLInputElement).value;
+                      updateStepTyping(prev => {
+                        if (!prev.metadata?.fileRef) return prev;
+                        const nextRef = { ...prev.metadata.fileRef };
+                        if (raw.trim()) nextRef.symbol = raw.trim();
+                        else delete nextRef.symbol;
+                        return {
+                          ...prev,
+                          metadata: { ...prev.metadata, fileRef: nextRef },
+                        };
+                      });
+                    }}
+                  />
+                </label>
+              </>
+            ) : null}
+          </div>
+        </details>
+
+        <details
+          class="sg-details"
+          open={Boolean(step.metadata?.url || step.metadata?.selector)}
+        >
+          <summary class="sg-details-summary">Automation Metadata</summary>
+          <div class="sg-details-body">
+            <label class="sg-field">
+              <span class="sg-field-label">Frame URL (optional)</span>
+              <input
+                type="text"
+                class="sg-input sg-mono"
+                value={step.metadata?.url ?? ''}
+                placeholder="https://app.example.com/settings"
+                onInput={e => {
+                  const raw = (e.currentTarget as HTMLInputElement).value;
+                  updateStepTyping(prev => {
+                    const nextMeta = { ...prev.metadata };
+                    if (raw.trim()) nextMeta.url = raw.trim();
+                    else delete nextMeta.url;
+                    return {
+                      ...prev,
+                      metadata: Object.keys(nextMeta).length > 0 ? nextMeta : undefined,
+                    };
+                  });
+                }}
+              />
+            </label>
+            <label class="sg-field" style={{ marginBottom: 0 }}>
+              <span class="sg-field-label">DOM selector (optional)</span>
+              <input
+                type="text"
+                class="sg-input sg-mono"
+                value={step.metadata?.selector ?? ''}
+                placeholder="[data-testid='save-btn']"
+                onInput={e => {
+                  const raw = (e.currentTarget as HTMLInputElement).value;
+                  updateStepTyping(prev => {
+                    const nextMeta = { ...prev.metadata };
+                    if (raw.trim()) nextMeta.selector = raw.trim();
+                    else delete nextMeta.selector;
+                    return {
+                      ...prev,
+                      metadata: Object.keys(nextMeta).length > 0 ? nextMeta : undefined,
+                    };
+                  });
+                }}
+              />
+            </label>
+          </div>
+        </details>
+      </InspectorCard>
 
       {/* Annotations List Card */}
       {step.kind === 'image' || step.annotations.length > 0 ? (
@@ -1007,43 +994,43 @@ export function InspectorPanel({
           collapsed={isCollapsed('annotations')}
           onToggle={() => toggleSection('annotations')}
         >
-            {step.annotations.length === 0 ? (
-              <p class="sg-muted-hint" style={{ margin: 0 }}>
-                Nothing marked up yet. Pick a tool above to add a click target, highlight, arrow, or privacy cover.
-              </p>
-            ) : (
-              <ul class="sg-ann-list">
-                {step.annotations.map(ann => {
-                  const { tag, detail } = describeAnnotation(ann);
-                  const isSelected = ann.id === selectedAnnotationId;
-                  return (
-                    <li
-                      key={ann.id}
-                      class={isSelected ? 'sg-ann-item sg-ann-item-active' : 'sg-ann-item'}
+          {step.annotations.length === 0 ? (
+            <p class="sg-muted-hint" style={{ margin: 0 }}>
+              Nothing marked up yet. Pick a tool above to add a click target, highlight, arrow, or privacy cover.
+            </p>
+          ) : (
+            <ul class="sg-ann-list">
+              {step.annotations.map(ann => {
+                const { tag, detail } = describeAnnotation(ann);
+                const isSelected = ann.id === selectedAnnotationId;
+                return (
+                  <li
+                    key={ann.id}
+                    class={isSelected ? 'sg-ann-item sg-ann-item-active' : 'sg-ann-item'}
+                  >
+                    <button
+                      type="button"
+                      class="sg-ann-select-btn"
+                      aria-pressed={isSelected}
+                      onClick={() => onSelectAnnotation(ann.id)}
                     >
-                      <button
-                        type="button"
-                        class="sg-ann-select-btn"
-                        aria-pressed={isSelected}
-                        onClick={() => onSelectAnnotation(ann.id)}
-                      >
-                        <span class="sg-ann-tag">{tag}</span>
-                        <span class="sg-ann-detail">{detail}</span>
-                      </button>
-                      <button
-                        type="button"
-                        class="sg-icon-btn sg-icon-btn-danger"
-                        aria-label={`Delete ${ann.type} annotation`}
-                        title="Delete annotation"
-                        onClick={() => onDeleteAnnotation(ann.id)}
-                      >
-                        ×
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
+                      <span class="sg-ann-tag">{tag}</span>
+                      <span class="sg-ann-detail">{detail}</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="sg-icon-btn sg-icon-btn-danger"
+                      aria-label={`Delete ${ann.type} annotation`}
+                      title="Delete annotation"
+                      onClick={() => onDeleteAnnotation(ann.id)}
+                    >
+                      ×
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </InspectorCard>
       ) : null}
     </aside>

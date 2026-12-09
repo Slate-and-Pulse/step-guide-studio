@@ -43,11 +43,11 @@ Explaining a multi-step software workflow usually forces a bad compromise: hand-
 ## Key Capabilities
 
 ### Visual Editor & Authoring
-- **Fast Capture & Import:** Paste screenshots directly (`Ctrl/Cmd+V`), drag-and-drop PNG/JPG/WebP/SVG images, pick files, or capture a browser tab (`getDisplayMedia` on [stepguide.studio](https://stepguide.studio)).
-- **Clear 3-Pane Workspace:** Visually separated left **Steps** sidebar (color-coded rails for Screen, Note, Code, and SVG steps, framed thumbnails, Cards/Compact toggle, and step filter), zoomable center canvas (`Fit` / `100%` / `150%`), and elevated right **Inspector** cards with collapsible Left (`[`) and Right (`]`) focus toggles.
-- **Complete Annotation Suite:** Direct-manipulation drag and corner/endpoint resize handles for **Hotspot** (`1`), **Highlight** (`2`), **Arrow** (`3`), **Callout** (`4`), **Zoom Loupe** (`5` with `1.25x-4x` magnification), and **Redact PII** (`6`), plus double-click inline canvas text editing and **Bake All Guide Redactions**.
-- **Mixed-Media Steps & Safe Markdown:** Combine screenshots with **Notes** (interactive `- [ ]` checklists, GFM pipe tables, callout banners), **Code** steps (1-click copy + VS Code clickable `fileRef` file/line links), and sanitized inline **SVG Diagrams**.
-- **Workflow Templates & Starter Demos:** Launch directly from 4 structured templates (*PR / Feature Walkthrough*, *Bug Reproduction Report*, *IT / Ops SOP Runbook*, *Onboarding Checklist*) or 3 interactive starter demos, plus multi-guide browser IndexedDB library and `?src=<url>` read-only sharing.
+- **Fast Capture & Import:** Paste screenshots directly (`Ctrl/Cmd+V`), drag-and-drop PNG/JPG/WebP/SVG images, import a `.zip` bundle of screenshots/Canva/Figma slides, pick files, or capture a browser tab (`getDisplayMedia` on [stepguide.studio](https://stepguide.studio)).
+- **Direct On-Stage Editing & Calm Inspector:** Click directly on the full-width center stage to edit step titles, rich Markdown instructions (with formatting toolbar + Split Preview modal), callout banners, code blocks, and all 6 offline Step Widgets (`File Download`, `Checklist`, `Copyable Message`, `Knowledge Check`, `FAQ / Details`, `Quick Links`). Collapse the left Steps (`[`) or right Inspector (`]`) pane anytime for distraction-free writing.
+- **Uploaded Image Size Control & Complete Annotation Suite:** Resize uploaded screenshots from `25%` to `100%` (via stage width selector, right-edge drag handle, or Inspector presets/slider) with pixel-locked `0..10000` overlays for **Hotspot** (`1`), **Highlight** (`2`), **Arrow** (`3`), **Callout** (`4`), **Zoom Loupe** (`5` with `1.25x-4x` magnification), and **Hide Info / Redact PII** (`6`), plus **Bake All Guide Redactions**.
+- **Explicit Save + Live Local Auto-Save:** Every edit auto-saves privately in IndexedDB (`Saved locally`), and clicking **Save** (`Ctrl/Cmd+S`) saves your editable `.stepguide` file directly to disk (in-place via File System Access API on Chromium, or direct download fallback).
+- **Workflow Templates, Starter Demos & Built-in App Guides:** Launch from 4 structured templates, 3 interactive starter demos, or 4 built-in interactive App Guides, plus `?src=<url>` read-only sharing and Brand Kit / Design Token import.
 - **Optional Zero-Backend AI Assist:** Core authoring works 100% offline with zero AI setup. Optionally connect offline **Demo Mode**, BYOK (**Google Gemini**, **OpenAI**, **Anthropic**, **OpenRouter**), or local **Ollama** to polish step copy, rewrite for an audience, or draft steps from an outline. API keys stay strictly on your device.
 
 ### Using in VS Code, Cursor, Windsurf & Antigravity
@@ -58,32 +58,36 @@ Explaining a multi-step software workflow usually forces a bad compromise: hand-
 ### AI Agent Integration (VS Code LM Tools, MCP Server & CLI)
 
 #### Native VS Code Language Model Tools
-When installed in VS Code, Step Guide Studio registers four tools discoverable in Chat / Agent Mode:
+When installed in VS Code, Step Guide Studio registers five tools discoverable in Chat / Agent Mode:
 
 | Tool | Reference | Purpose |
 | :--- | :--- | :--- |
-| `stepguide_read` | `#stepguideRead` | Inspect `.stepguide` metadata, steps, natural dimensions, `fileRef` links, and annotations without base64 image bloat |
-| `stepguide_create` | `#stepguideCreate` | Create a deterministic `.stepguide` file in one pass with auto-detected image dimensions, `0..10000` annotations, and `openInEditor: true` |
-| `stepguide_edit` | `#stepguideEdit` | Apply structured batch edits (`updateMeta`, `addStep`, `updateStep`, `deleteStep`, `reorderSteps`, `addAnnotation`, `deleteAnnotation`) with live visual sync |
-| `stepguide_export` | `#stepguideExport` | Export to self-contained offline `.html` or Markdown (with `bakeRedactions: true` for autonomous pure-Node PNG pixel baking) |
+| `stepguide_read` | `#stepguideRead` | Inspect `.stepguide` metadata, steps, natural dimensions, `fileRef` links, widgets, and annotations without base64 image bloat |
+| `stepguide_create` | `#stepguideCreate` | Create a deterministic `.stepguide` file (with or without screenshots), optional one-shot `exportHtmlPath`, and `openInEditor: true` |
+| `stepguide_edit` | `#stepguideEdit` | Apply structured batch edits (`updateMeta`, `addStep`, `updateStep`, `deleteStep`, `reorderSteps`, `addAnnotation`, `deleteAnnotation`, `addWidget`, `deleteWidget`) with live visual sync |
+| `stepguide_import_images` | `#stepguideImportImages` | Turn a folder or `.zip` bundle of screenshots / Canva / Figma slides into ordered steps (with optional one-shot `exportHtmlPath`) |
+| `stepguide_export` | `#stepguideExport` | Export to self-contained offline `.html`, Markdown, Word (`.docx`), or PowerPoint (`.pptx`) with `bakeRedactions: true` |
 
 #### Zero-Dependency Stdio MCP Server & CLI
-Connect Antigravity, Claude Code, Cursor, Windsurf, or Codex over stdio JSON-RPC using the bundled zero-dependency MCP server:
+Connect Antigravity, Claude Code, Cursor, Windsurf, or Codex over stdio JSON-RPC (exposes tools, `explain_as_walkthrough` prompt, and `stepguide://schema` + `stepguide://quickstart` resources):
 
 ```bash
+npx -y step-guide-studio mcp --root /path/to/workspace
+# Or inside a local checkout:
 node dist/cli.js mcp
 ```
 
 Or drive workflows directly from scripts and CI:
 
 ```bash
-node dist/cli.js create guide.stepguide --title "Deploy Checklist"
-node dist/cli.js add-step guide.stepguide --kind image --title "Open Settings" --image ./shot.png --file-ref src/settings.ts:12-40
-node dist/cli.js bake guide.stepguide
-node dist/cli.js export-html guide.stepguide --out guide.html --bake
+npx -y step-guide-studio create guide.stepguide --title "Deploy Checklist"
+npx -y step-guide-studio import-images ./screens.zip --guide guide.stepguide --create
+npx -y step-guide-studio add-step guide.stepguide --kind image --title "Open Settings" --image ./shot.png --file-ref src/settings.ts:12-40
+npx -y step-guide-studio bake guide.stepguide
+npx -y step-guide-studio export-html guide.stepguide --out guide.html --bake
 ```
 
-See [skills/step-guide-studio/SKILL.md](skills/step-guide-studio/SKILL.md) for the complete agent skill and Playwright recorder reference.
+See [skills/step-guide-studio/SKILL.md](skills/step-guide-studio/SKILL.md) and [`https://stepguide.studio/llms.txt`](https://stepguide.studio/llms.txt) for the complete agent skill, JSON schema, and Playwright recorder reference.
 
 ---
 
@@ -105,6 +109,7 @@ See [skills/step-guide-studio/SKILL.md](skills/step-guide-studio/SKILL.md) for t
 | `V` | Select / move / resize tool |
 | `1` - `6` | Hotspot (`1`), Highlight (`2`), Arrow (`3`), Callout (`4`), Zoom Loupe (`5`), Redact PII (`6`) |
 | `Double-click` | Edit hotspot or callout text inline on the canvas |
+| `Ctrl/Cmd + S` | Save editable `.stepguide` file to disk (also auto-saved in browser) |
 | `Ctrl/Cmd + V` | Paste screenshot from clipboard |
 | `Ctrl/Cmd + Z` / `Shift + Z` | Undo / Redo (40-step history) |
 | `Arrow Keys` (+ `Shift`) | Nudge selected annotation (hold `Shift` for coarse steps) |
@@ -128,7 +133,7 @@ See [skills/step-guide-studio/SKILL.md](skills/step-guide-studio/SKILL.md) for t
 npm install
 npm run build        # Build web PWA, standalone viewer, CLI/MCP, and VS Code extension
 npm run typecheck    # Strict TypeScript check (tsc --noEmit)
-npm run test:all     # Build + typecheck + 32 unit tests + Playwright E2E suite
+npm run test:all     # Build + typecheck + 54 unit tests + 7 Playwright E2E suites
 npm run package      # Build distributable step-guide-studio-*.vsix
 ```
 

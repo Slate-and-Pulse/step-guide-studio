@@ -568,6 +568,12 @@ body {
   margin: 0 auto;
 }
 
+.sg-frame-scaled .sg-media-stage {
+  width: 100%;
+  max-width: 100%;
+  max-height: none;
+}
+
 .sg-tour-card .sg-stage-img {
   width: 100%;
   height: 100%;

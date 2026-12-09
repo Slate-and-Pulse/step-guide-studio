@@ -254,19 +254,16 @@ async function inflateRawWithWebStream(
   return out;
 }
 
-/**
- * Parses a ZIP archive (Stored method 0 and Deflate method 8) with zip-slip and zip-bomb guards.
- * Entries are returned in natural numeric path order.
- */
-export async function readZipArchive(
+function parseCentralDirectoryRecords(
   bytes: Uint8Array,
-  options?: ZipReadOptions
-): Promise<ZipReadResult> {
+  options?: Pick<ZipReadOptions, 'maxFiles' | 'filterPath'>
+): {
+  view: DataView;
+  records: CentralDirRecord[];
+  skippedCount: number;
+  warnings: string[];
+} {
   const maxFiles = options?.maxFiles ?? DEFAULT_ZIP_MAX_FILES;
-  const maxFileBytes = options?.maxFileBytes ?? DEFAULT_ZIP_MAX_FILE_BYTES;
-  const maxTotalBytes = options?.maxTotalBytes ?? DEFAULT_ZIP_MAX_TOTAL_BYTES;
-  const verifyCrc = options?.verifyCrc ?? true;
-
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const eocdOffset = findEocdOffset(bytes, view);
   if (eocdOffset < 0) {
@@ -347,7 +344,6 @@ export async function readZipArchive(
     });
   }
 
-  // Sort in natural numeric order BEFORE extracting so output and limits are deterministic
   records.sort((a, b) => compareNaturalPaths(a.safePath, b.safePath));
 
   if (records.length > maxFiles) {
@@ -356,13 +352,32 @@ export async function readZipArchive(
     );
   }
 
+  return { view, records, skippedCount, warnings };
+}
+
+/**
+ * Parses a ZIP archive (Stored method 0 and Deflate method 8) with zip-slip and zip-bomb guards.
+ * Entries are returned in natural numeric path order.
+ */
+export async function readZipArchive(
+  bytes: Uint8Array,
+  options?: ZipReadOptions
+): Promise<ZipReadResult> {
+  const maxFileBytes = options?.maxFileBytes ?? DEFAULT_ZIP_MAX_FILE_BYTES;
+  const maxTotalBytes = options?.maxTotalBytes ?? DEFAULT_ZIP_MAX_TOTAL_BYTES;
+  const verifyCrc = options?.verifyCrc ?? true;
+
+  const parsed = parseCentralDirectoryRecords(bytes, options);
+  let skippedCount = parsed.skippedCount;
+  const parsedWarnings = parsed.warnings;
+
   const entries: ParsedZipEntry[] = [];
   let runningTotalBytes = 0;
 
-  for (const rec of records) {
+  for (const rec of parsed.records) {
     if ((rec.flags & 0x0001) !== 0) {
       skippedCount += 1;
-      warnings.push(`Skipped password-protected entry "${rec.safePath}".`);
+      parsedWarnings.push(`Skipped password-protected entry "${rec.safePath}".`);
       continue;
     }
 
@@ -375,12 +390,12 @@ export async function readZipArchive(
     if (rec.localHeaderOffset + 30 > bytes.byteLength) {
       throw new Error(`Invalid ZIP archive: local header out of range for "${rec.safePath}".`);
     }
-    if (view.getUint32(rec.localHeaderOffset, true) !== LOCAL_HEADER_SIGNATURE) {
+    if (parsed.view.getUint32(rec.localHeaderOffset, true) !== LOCAL_HEADER_SIGNATURE) {
       throw new Error(`Invalid ZIP archive: bad local header signature for "${rec.safePath}".`);
     }
 
-    const localNameLen = view.getUint16(rec.localHeaderOffset + 26, true);
-    const localExtraLen = view.getUint16(rec.localHeaderOffset + 28, true);
+    const localNameLen = parsed.view.getUint16(rec.localHeaderOffset + 26, true);
+    const localExtraLen = parsed.view.getUint16(rec.localHeaderOffset + 28, true);
     const dataStart = rec.localHeaderOffset + 30 + localNameLen + localExtraLen;
     const dataEnd = dataStart + rec.compressedSize;
     if (dataEnd > bytes.byteLength) {
@@ -412,7 +427,7 @@ export async function readZipArchive(
       }
     } else {
       skippedCount += 1;
-      warnings.push(
+      parsedWarnings.push(
         `Skipped "${rec.safePath}" (unsupported ZIP compression method ${rec.method}).`
       );
       continue;
@@ -445,7 +460,111 @@ export async function readZipArchive(
     });
   }
 
-  return { entries, skippedCount, warnings };
+  return { entries, skippedCount, warnings: parsedWarnings };
+}
+
+export function readImageBundleFromZipSync(
+  bytes: Uint8Array,
+  options: Omit<ZipReadOptions, 'filterPath' | 'inflateRaw'> & {
+    inflateRawSync: (compressed: Uint8Array, maxBytes: number) => Uint8Array;
+    svgAsImage?: boolean;
+  }
+): ZipImageBundleResult {
+  const maxFileBytes = options.maxFileBytes ?? DEFAULT_ZIP_MAX_FILE_BYTES;
+  const maxTotalBytes = options.maxTotalBytes ?? DEFAULT_ZIP_MAX_TOTAL_BYTES;
+  const verifyCrc = options.verifyCrc ?? true;
+
+  const parsed = parseCentralDirectoryRecords(bytes, {
+    maxFiles: options.maxFiles,
+    filterPath: safePath => detectBundleAssetMime(safePath) !== null,
+  });
+
+  let skippedCount = parsed.skippedCount;
+  const warnings = parsed.warnings;
+  const assets: ZipBundleAsset[] = [];
+  let runningTotalBytes = 0;
+
+  for (const rec of parsed.records) {
+    if ((rec.flags & 0x0001) !== 0) {
+      skippedCount += 1;
+      warnings.push(`Skipped password-protected entry "${rec.safePath}".`);
+      continue;
+    }
+    if (rec.uncompressedSize > maxFileBytes) {
+      throw new Error(
+        `ZIP entry "${rec.safePath}" exceeds single-file size limit (${Math.round(maxFileBytes / (1024 * 1024))} MB).`
+      );
+    }
+    if (rec.localHeaderOffset + 30 > bytes.byteLength) {
+      throw new Error(`Invalid ZIP archive: local header out of range for "${rec.safePath}".`);
+    }
+    if (parsed.view.getUint32(rec.localHeaderOffset, true) !== LOCAL_HEADER_SIGNATURE) {
+      throw new Error(`Invalid ZIP archive: bad local header signature for "${rec.safePath}".`);
+    }
+
+    const localNameLen = parsed.view.getUint16(rec.localHeaderOffset + 26, true);
+    const localExtraLen = parsed.view.getUint16(rec.localHeaderOffset + 28, true);
+    const dataStart = rec.localHeaderOffset + 30 + localNameLen + localExtraLen;
+    const dataEnd = dataStart + rec.compressedSize;
+    if (dataEnd > bytes.byteLength) {
+      throw new Error(`Invalid ZIP archive: compressed data truncated for "${rec.safePath}".`);
+    }
+
+    const compressedSlice = bytes.subarray(dataStart, dataEnd);
+    const remainingBudget = maxTotalBytes - runningTotalBytes;
+    const entryBudget = Math.min(maxFileBytes, remainingBudget);
+
+    let data: Uint8Array;
+    if (rec.method === METHOD_STORED) {
+      if (compressedSlice.byteLength > entryBudget) {
+        throw new Error(
+          `ZIP archive exceeds uncompressed size limit (${Math.round(maxTotalBytes / (1024 * 1024))} MB total).`
+        );
+      }
+      data = compressedSlice.slice();
+    } else if (rec.method === METHOD_DEFLATE) {
+      data = options.inflateRawSync(compressedSlice, entryBudget);
+      if (data.byteLength > entryBudget) {
+        throw new Error(
+          `ZIP entry "${rec.safePath}" exceeds uncompressed size limit (${Math.round(entryBudget / (1024 * 1024))} MB).`
+        );
+      }
+    } else {
+      skippedCount += 1;
+      warnings.push(
+        `Skipped "${rec.safePath}" (unsupported ZIP compression method ${rec.method}).`
+      );
+      continue;
+    }
+
+    runningTotalBytes += data.byteLength;
+    if (runningTotalBytes > maxTotalBytes) {
+      throw new Error(
+        `ZIP archive exceeds total uncompressed size limit (${Math.round(maxTotalBytes / (1024 * 1024))} MB).`
+      );
+    }
+    if (verifyCrc) {
+      const actualCrc = crc32(data);
+      if (actualCrc !== rec.crc) {
+        throw new Error(
+          `Corrupt ZIP entry "${rec.safePath}": CRC-32 mismatch (expected 0x${rec.crc.toString(16)}, got 0x${actualCrc.toString(16)}).`
+        );
+      }
+    }
+
+    const mimeType = detectBundleAssetMime(rec.safePath) ?? 'image/png';
+    const isSvg = mimeType === 'image/svg+xml';
+    assets.push({
+      path: rec.safePath,
+      filename: rec.filename,
+      title: filenameToStepTitle(rec.filename, assets.length + 1),
+      mimeType,
+      kind: isSvg && !options.svgAsImage ? 'diagram' : 'image',
+      data,
+    });
+  }
+
+  return { assets, skippedCount, warnings };
 }
 
 /**

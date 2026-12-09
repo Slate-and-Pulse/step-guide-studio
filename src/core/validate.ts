@@ -544,6 +544,11 @@ export function validateStepGuide(
           message: 'media.src must be a non-empty string.',
         });
       } else {
+        const cleanScale =
+          typeof rawStep.media.displayScale === 'number' &&
+          Number.isFinite(rawStep.media.displayScale)
+            ? Math.max(25, Math.min(100, Math.round(rawStep.media.displayScale)))
+            : undefined;
         step.media = {
           src,
           mimeType,
@@ -558,6 +563,7 @@ export function validateStepGuide(
               ? rawStep.media.alt.trim()
               : stepTitle,
           redactionsBaked: Boolean(rawStep.media.redactionsBaked),
+          ...(cleanScale !== undefined && cleanScale < 100 ? { displayScale: cleanScale } : {}),
         };
       }
     } else if (kind === 'image') {

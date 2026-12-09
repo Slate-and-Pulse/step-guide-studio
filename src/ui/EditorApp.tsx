@@ -116,6 +116,7 @@ import {
   IconPlay,
   IconRedact,
   IconRedo,
+  IconSave,
   IconSelect,
   IconSettings,
   IconSparkles,
@@ -331,9 +332,18 @@ export function EditorApp({
   const [exportEncryptEnabled, setExportEncryptEnabled] = useState<boolean>(false);
   const [exportPassword, setExportPassword] = useState<string>('');
   const [printGuide, setPrintGuide] = useState<StepGuideV1 | null>(null);
+  const [saveState, setSaveState] = useState<'saved' | 'saving'>('saved');
+  const [savedFileName, setSavedFileName] = useState<string | null>(null);
   const isPro = proLicense !== null;
 
   const guideRef = useRef<StepGuideV1>(initialGuide);
+  const fileHandleRef = useRef<{
+    name?: string;
+    createWritable: () => Promise<{
+      write: (data: string) => Promise<void>;
+      close: () => Promise<void>;
+    }>;
+  } | null>(null);
   const historyPastRef = useRef<StepGuideV1[]>([]);
   const historyFutureRef = useRef<StepGuideV1[]>([]);
   const pendingDebounceRef = useRef<{ snapshot: StepGuideV1; timer: number } | null>(null);
@@ -617,14 +627,22 @@ export function EditorApp({
     }
     const saveFn = host?.saveGuide;
     const delayMs = saveFn ? 250 : 350;
+    setSaveState('saving');
+    let cancelled = false;
     const timer = window.setTimeout(() => {
+      const done = () => {
+        if (!cancelled) setSaveState('saved');
+      };
       if (saveFn) {
-        void saveFn(guide);
+        void Promise.resolve(saveFn(guide)).finally(done);
       } else {
-        void saveActiveGuideLocally(guide);
+        void saveActiveGuideLocally(guide).finally(done);
       }
     }, delayMs);
-    return () => window.clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [guide, readOnlySource, showWelcome, host]);
 
   // Roving tabindex fallback for toolbar when native focusgroup is unsupported
@@ -710,6 +728,9 @@ export function EditorApp({
         setHasPendingEdit(false);
       }
       interactionSnapshotRef.current = null;
+      fileHandleRef.current = null;
+      setSavedFileName(null);
+      setSaveState('saved');
       guideRef.current = nextGuide;
       setGuide(nextGuide);
       setPastSync([]);
@@ -830,6 +851,85 @@ export function EditorApp({
     setStatusMessage('Redid change.');
   }, [flushPendingHistory, setPastSync, setFutureSync]);
 
+  const handleSaveGuide = useCallback(async () => {
+    flushPendingHistory();
+    const current = guideRef.current;
+    setSaveState('saving');
+    try {
+      if (host?.saveGuide) {
+        await host.saveGuide(current);
+        setSaveState('saved');
+        setStatusMessage('Saved .stepguide file.');
+        return;
+      }
+
+      if (!readOnlySource) {
+        await saveActiveGuideLocally(current);
+        if (caps.canUseLibrary) {
+          void refreshSavedGuides();
+        }
+      }
+
+      const json = serializeStepGuide(current);
+      const suggestedName = `${slugifyId(current.title)}.stepguide`;
+      const win = window as Window & {
+        showSaveFilePicker?: (opts?: Record<string, unknown>) => Promise<{
+          name?: string;
+          createWritable: () => Promise<{
+            write: (data: string) => Promise<void>;
+            close: () => Promise<void>;
+          }>;
+        }>;
+      };
+
+      let savedToDiskName: string | null = null;
+      if (typeof win.showSaveFilePicker === 'function') {
+        try {
+          const handle =
+            fileHandleRef.current ??
+            (await win.showSaveFilePicker({
+              suggestedName,
+              types: [
+                {
+                  description: 'Step Guide Studio File',
+                  accept: { 'application/json': ['.stepguide'] },
+                },
+              ],
+            }));
+          const writable = await handle.createWritable();
+          await writable.write(json);
+          await writable.close();
+          fileHandleRef.current = handle;
+          savedToDiskName = handle.name || suggestedName;
+          setSavedFileName(savedToDiskName);
+        } catch (err) {
+          if (err instanceof Error && err.name === 'AbortError') {
+            setSaveState('saved');
+            setStatusMessage('Saved locally in browser.');
+            return;
+          }
+          // Fall back to direct file download when picker is blocked or unavailable
+          fileHandleRef.current = null;
+          downloadTextOrBlob(suggestedName, json, 'application/json');
+          savedToDiskName = suggestedName;
+        }
+      } else {
+        downloadTextOrBlob(suggestedName, json, 'application/json');
+        savedToDiskName = suggestedName;
+      }
+
+      setSaveState('saved');
+      setStatusMessage(
+        savedToDiskName
+          ? `Saved ${savedToDiskName} (and updated local browser copy).`
+          : 'Saved locally in browser.'
+      );
+    } catch (err) {
+      setSaveState('saved');
+      setBannerError(err instanceof Error ? err.message : 'Failed to save guide.');
+    }
+  }, [flushPendingHistory, host, readOnlySource, caps.canUseLibrary, refreshSavedGuides]);
+
   const updateSelectedStep = useCallback(
     (updater: (step: StepItem) => StepItem) => {
       if (!selectedStep) return;
@@ -870,7 +970,16 @@ export function EditorApp({
         commitGuide(prev => ({
           ...prev,
           steps: prev.steps.map(s =>
-            s.id === currentStep.id ? { ...s, kind: 'image', media } : s
+            s.id === currentStep.id
+              ? {
+                  ...s,
+                  kind: 'image',
+                  media:
+                    s.media?.displayScale !== undefined
+                      ? { ...media, displayScale: s.media.displayScale }
+                      : media,
+                }
+              : s
           ),
         }));
         setStatusMessage('Replaced screenshot while keeping all annotations aligned.');
@@ -1274,7 +1383,8 @@ export function EditorApp({
           aboutDialogRef.current?.open ||
           helpGuidesDialogRef.current?.open ||
           proDialogRef.current?.open ||
-          clearDialogRef.current?.open
+          clearDialogRef.current?.open ||
+          document.querySelector('dialog[open]')
       );
       const target = e.target as HTMLElement | null;
       const isEditingText = Boolean(
@@ -1286,7 +1396,7 @@ export function EditorApp({
       );
 
       if (e.key === 'Escape') {
-        if (modalOpen) return;
+        if (modalOpen || isEditingText) return;
         if (selectedAnnotationId || activeTool !== 'select') {
           setSelectedAnnotationId(null);
           setActiveTool('select');
@@ -1296,6 +1406,12 @@ export function EditorApp({
       }
 
       if (modalOpen) return;
+
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 's' && !isVsCodeHost) {
+        e.preventDefault();
+        void handleSaveGuide();
+        return;
+      }
 
       if (!isEditingText && !e.metaKey && !e.ctrlKey && !e.altKey) {
         if (e.key === '?') {
@@ -1394,6 +1510,8 @@ export function EditorApp({
     handleImportImageFiles,
     handleUndo,
     handleRedo,
+    handleSaveGuide,
+    isVsCodeHost,
     selectedAnnotationId,
     selectedStep,
     isImageStep,
@@ -2421,6 +2539,38 @@ export function EditorApp({
               <IconSettings size={14} />
             </button>
           </div>
+          {!readOnlySource ? (
+            <span
+              class={
+                saveState === 'saving'
+                  ? 'sg-save-status-pill sg-save-status-saving'
+                  : 'sg-save-status-pill'
+              }
+              role="status"
+              aria-live="polite"
+              data-testid="save-status-pill"
+              title={
+                saveState === 'saving'
+                  ? 'Saving changes locally...'
+                  : savedFileName
+                    ? `Auto-saved in browser and linked to ${savedFileName}`
+                    : isVsCodeHost
+                      ? 'Synced with your workspace .stepguide file'
+                      : 'Changes auto-save privately in your browser. Click Save (Ctrl/Cmd+S) to save a .stepguide file to disk.'
+              }
+            >
+              <span class="sg-save-dot" aria-hidden="true" />
+              <span class="sg-save-status-text">
+                {saveState === 'saving'
+                  ? 'Saving...'
+                  : isVsCodeHost
+                    ? 'Saved'
+                    : savedFileName
+                      ? 'Saved to file'
+                      : 'Saved locally'}
+              </span>
+            </span>
+          ) : null}
         </div>
 
         <nav class="sg-header-actions" aria-label="Workspace actions">
@@ -2451,7 +2601,14 @@ export function EditorApp({
             </button>
           </div>
 
-          <div class="sg-header-icon-bar" role="group" aria-label="Quick actions">
+          <span class="sg-header-sep" aria-hidden="true" />
+
+          <div
+            class="sg-header-icon-bar"
+            role="group"
+            aria-label="Guide actions"
+            data-testid="header-guide-actions"
+          >
             {canShowLibrary || host?.newGuide ? (
               <button
                 type="button"
@@ -2466,34 +2623,20 @@ export function EditorApp({
             ) : null}
 
             {canShowLibrary ? (
-              <>
-                <button
-                  type="button"
-                  class="sg-header-action-btn"
-                  aria-label="My Guides & Files"
-                  title="Open saved guides, a .stepguide file, or a shared link"
-                  onClick={() => {
-                    setDialogError(null);
-                    void refreshSavedGuides();
-                    filesDialogRef.current?.showModal();
-                  }}
-                >
-                  <IconFolderOpen size={15} />
-                  <span>Open</span>
-                </button>
-                <button
-                  type="button"
-                  class="sg-header-icon-btn"
-                  aria-label="Templates & Examples"
-                  title="Starter templates and example guides"
-                  onClick={() => {
-                    setDialogError(null);
-                    templatesDialogRef.current?.showModal();
-                  }}
-                >
-                  <IconTemplates size={16} />
-                </button>
-              </>
+              <button
+                type="button"
+                class="sg-header-action-btn"
+                aria-label="My Guides & Files"
+                title="Open saved guides, a .stepguide file, or a shared link"
+                onClick={() => {
+                  setDialogError(null);
+                  void refreshSavedGuides();
+                  filesDialogRef.current?.showModal();
+                }}
+              >
+                <IconFolderOpen size={15} />
+                <span>Open</span>
+              </button>
             ) : host?.openGuide ? (
               <button
                 type="button"
@@ -2504,6 +2647,20 @@ export function EditorApp({
               >
                 <IconFolderOpen size={15} />
                 <span>Open</span>
+              </button>
+            ) : null}
+
+            {!isVsCodeHost ? (
+              <button
+                type="button"
+                class="sg-header-action-btn"
+                aria-label="Save Guide"
+                title="Save .stepguide file to disk (Ctrl/Cmd+S) - also auto-saved in browser"
+                data-testid="header-save-btn"
+                onClick={() => void handleSaveGuide()}
+              >
+                <IconSave size={15} />
+                <span>Save</span>
               </button>
             ) : null}
 
@@ -2530,6 +2687,30 @@ export function EditorApp({
             >
               <IconExport size={16} />
             </button>
+          </div>
+
+          <span class="sg-header-sep" aria-hidden="true" />
+
+          <div
+            class="sg-header-icon-bar"
+            role="group"
+            aria-label="Guides and info"
+            data-testid="header-guides-info"
+          >
+            {canShowLibrary ? (
+              <button
+                type="button"
+                class="sg-header-icon-btn"
+                aria-label="Templates & Examples"
+                title="Starter templates and example guides"
+                onClick={() => {
+                  setDialogError(null);
+                  templatesDialogRef.current?.showModal();
+                }}
+              >
+                <IconTemplates size={16} />
+              </button>
+            ) : null}
 
             <button
               type="button"
@@ -2886,7 +3067,7 @@ export function EditorApp({
             <span class="sg-status-pill">
               {busyMessage ||
                 (!isImageStep && selectedStep
-                  ? 'Edit step content on the right, or paste a screenshot (Ctrl+V) to add a visual step.'
+                  ? 'Edit title, text, code, or widgets directly on the stage - or paste a screenshot (Ctrl+V).'
                   : statusMessage)}
             </span>
 
@@ -2941,6 +3122,9 @@ export function EditorApp({
                   canCaptureTab={caps.canCaptureTab}
                   onSelectAnnotation={setSelectedAnnotationId}
                   onUpdateStep={updateSelectedStep}
+                  onUpdateStepDebounced={updater => {
+                    if (selectedStep) updateStepDebounced(selectedStep.id, updater);
+                  }}
                   onUpdateStepTransient={updater =>
                     updateStepTransient(selectedStep.id, updater)
                   }
@@ -4082,6 +4266,7 @@ export function EditorApp({
 
           <h2 class="sg-dialog-subhead">Editing & Layout</h2>
           <dl class="sg-shortcut-list">
+            <div class="sg-shortcut-row"><dt><kbd>Ctrl/Cmd</kbd> + <kbd>S</kbd></dt><dd>Save editable .stepguide file to disk</dd></div>
             <div class="sg-shortcut-row"><dt><kbd>Ctrl/Cmd</kbd> + <kbd>V</kbd></dt><dd>Paste screenshot into guide</dd></div>
             <div class="sg-shortcut-row"><dt><kbd>Ctrl/Cmd</kbd> + <kbd>Z</kbd></dt><dd>Undo</dd></div>
             <div class="sg-shortcut-row"><dt><kbd>Ctrl/Cmd</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd></dt><dd>Redo</dd></div>

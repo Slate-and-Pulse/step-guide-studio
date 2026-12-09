@@ -1,0 +1,28 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.slate-and-pulse/step-guide-studio",
+  "title": "Step Guide Studio",
+  "description": "Create, edit, batch-import, and export local-first offline interactive HTML walkthroughs, SOPs, and visual tutorials (.stepguide) with zero cloud uploads.",
+  "version": "0.4.0",
+  "websiteUrl": "https://stepguide.studio",
+  "repository": {
+    "url": "https://github.com/Slate-and-Pulse/step-guide-studio",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "step-guide-studio",
+      "version": "0.4.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ]
+    }
+  ]
+}

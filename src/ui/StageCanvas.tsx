@@ -1,8 +1,9 @@
 import type { JSX } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import {
   type AnnotationColor,
   type ArrowAnnotation,
+  type CalloutTone,
   COORD_MAX,
   type FrameStyle,
   type HighlightAnnotation,
@@ -22,8 +23,8 @@ import {
 } from '../core/themes.js';
 import { sanitizeSvgMarkup } from '../core/validate.js';
 import { readDiagramFile } from '../media/imageCodec.js';
-import { StepWidgetsView } from '../viewer/StepWidgetsView.js';
-import { HighlightedCode } from './HighlightedCode.js';
+import { InlineStepWidgetsEditor } from './InlineStepWidgetsEditor.js';
+import { MarkdownFieldEditor } from './MarkdownFieldEditor.js';
 import { SafeMarkdownView } from './SafeMarkdownView.js';
 
 export type EditorTool =
@@ -47,6 +48,7 @@ export interface StageCanvasProps {
   canCaptureTab?: boolean;
   onSelectAnnotation: (id: string | null) => void;
   onUpdateStep: (updater: (step: StepItem) => StepItem) => void;
+  onUpdateStepDebounced?: (updater: (step: StepItem) => StepItem) => void;
   onUpdateStepTransient?: (updater: (step: StepItem) => StepItem) => void;
   onInteractionStart?: () => void;
   onInteractionEnd?: (didChange: boolean) => void;
@@ -125,42 +127,20 @@ function pct(permille: number): string {
   return `${(permille / COORD_MAX) * 100}%`;
 }
 
-function calloutBannerLabel(tone: 'info' | 'tip' | 'warning'): string {
-  if (tone === 'warning') return 'Warning';
-  if (tone === 'tip') return 'Tip';
-  return 'Note';
-}
-
-function renderStepHeaderAndProse(
-  step: StepItem,
-  stepNumber: number,
-  extraControls?: JSX.Element | null
-): JSX.Element {
-  return (
-    <>
-      <div class="sg-step-head sg-step-head-editor">
-        <div class="sg-step-head-left">
-          <span class="sg-step-pill">Step {stepNumber}</span>
-          <h2 class="sg-step-title">{step.title}</h2>
-        </div>
-        {extraControls}
-      </div>
-      {step.bodyMarkdown ? (
-        <SafeMarkdownView markdown={step.bodyMarkdown} />
-      ) : step.kind === 'note' ? (
-        <p class="sg-muted-hint">
-          Write your step instructions, checklists (- [ ] Item), or tables in the Details panel on the right.
-        </p>
-      ) : null}
-      {step.callout ? (
-        <div class={`sg-callout-box sg-callout-${step.callout.tone}`} role="note">
-          <strong class="sg-callout-label">{calloutBannerLabel(step.callout.tone)}: </strong>
-          <span>{step.callout.text}</span>
-        </div>
-      ) : null}
-    </>
-  );
-}
+const CODE_LANGUAGES = [
+  'bash',
+  'sh',
+  'powershell',
+  'json',
+  'yaml',
+  'typescript',
+  'javascript',
+  'python',
+  'sql',
+  'diff',
+  'html',
+  'css',
+];
 
 function moveAnnotationByDelta(
   ann: StepAnnotation,
@@ -258,6 +238,7 @@ export function StageCanvas({
   canCaptureTab = true,
   onSelectAnnotation,
   onUpdateStep,
+  onUpdateStepDebounced,
   onUpdateStepTransient,
   onInteractionStart,
   onInteractionEnd,
@@ -265,18 +246,53 @@ export function StageCanvas({
   onTriggerCaptureTab,
 }: StageCanvasProps): JSX.Element {
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const frameShellRef = useRef<HTMLDivElement | null>(null);
+  const frameResizeRef = useRef<{
+    pointerId: number;
+    didChange: boolean;
+  } | null>(null);
   const dragRef = useRef<ActiveDrag | null>(null);
   const inlineInputRef = useRef<HTMLInputElement | null>(null);
   const diagramInputRef = useRef<HTMLInputElement | null>(null);
+  const mdEditorWrapRef = useRef<HTMLDivElement | null>(null);
+  const calloutInputRef = useRef<HTMLTextAreaElement | null>(null);
   const [dragDraft, setDragDraft] = useState<DragDraft | null>(null);
   const [stageZoom, setStageZoom] = useState<StageZoomLevel>('fit');
   const [inlineEdit, setInlineEdit] = useState<{ id: string; value: string } | null>(null);
+  const [editingProse, setEditingProse] = useState<boolean>(false);
+  const [focusCalloutPending, setFocusCalloutPending] = useState<boolean>(false);
   const [diagramUploadError, setDiagramUploadError] = useState<string | null>(null);
+
+  const updateStepTyping = onUpdateStepDebounced ?? onUpdateStep;
+  const applyTransientUpdate = onUpdateStepTransient ?? onUpdateStep;
 
   useEffect(() => {
     setInlineEdit(null);
+    setEditingProse(false);
     setDiagramUploadError(null);
   }, [step.id]);
+
+  useLayoutEffect(() => {
+    if (!focusCalloutPending) return;
+    if (calloutInputRef.current) {
+      calloutInputRef.current.focus();
+      calloutInputRef.current.select();
+      setFocusCalloutPending(false);
+    }
+  }, [focusCalloutPending, step.callout]);
+
+  useEffect(() => {
+    if (!editingProse) return;
+    const onPointerDownOutside = (e: PointerEvent) => {
+      if (document.querySelector('dialog[open]')) return;
+      const target = e.target as Node | null;
+      if (target && mdEditorWrapRef.current && !mdEditorWrapRef.current.contains(target)) {
+        setEditingProse(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDownOutside);
+    return () => document.removeEventListener('pointerdown', onPointerDownOutside);
+  }, [editingProse]);
 
   useEffect(() => {
     if (inlineEdit && inlineInputRef.current) {
@@ -285,7 +301,169 @@ export function StageCanvas({
     }
   }, [inlineEdit?.id]);
 
-  const applyTransientUpdate = onUpdateStepTransient ?? onUpdateStep;
+  const handleAddCallout = () => {
+    onUpdateStep(prev => ({
+      ...prev,
+      callout: prev.callout ?? {
+        tone: 'tip',
+        text: 'Important detail for this step.',
+      },
+    }));
+    setFocusCalloutPending(true);
+  };
+
+  const renderStepHeaderAndProse = (extraControls?: JSX.Element | null): JSX.Element => (
+    <>
+      <div class="sg-step-head sg-step-head-editor">
+        <div class="sg-step-head-left">
+          <span class="sg-step-pill">Step {stepNumber}</span>
+          <input
+            type="text"
+            class="sg-stage-title-input"
+            aria-label="Step title"
+            value={step.title}
+            placeholder="Step title..."
+            onInput={e => {
+              const title = (e.currentTarget as HTMLInputElement).value;
+              updateStepTyping(prev => ({ ...prev, title }));
+            }}
+            onKeyDown={e => {
+              if (e.isComposing || e.keyCode === 229) return;
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                (e.currentTarget as HTMLInputElement).blur();
+              }
+            }}
+          />
+        </div>
+        {extraControls}
+      </div>
+
+      {editingProse ? (
+        <div ref={mdEditorWrapRef} class="sg-stage-md-wrap">
+          <MarkdownFieldEditor
+            label="Step instructions"
+            hideLabel={true}
+            autoFocus={true}
+            className="sg-stage-md-editor"
+            value={step.bodyMarkdown ?? ''}
+            placeholder="Write step instructions. Supports **bold**, lists, tables, and - [ ] checklists."
+            rows={4}
+            onDone={() => setEditingProse(false)}
+            onChange={bodyMarkdown => updateStepTyping(prev => ({ ...prev, bodyMarkdown }))}
+          />
+        </div>
+      ) : step.bodyMarkdown?.trim() ? (
+        <div
+          class="sg-stage-prose-view"
+          onClick={e => {
+            const target = e.target as HTMLElement | null;
+            if (target?.closest('a, button, input, textarea, select')) return;
+            setEditingProse(true);
+          }}
+        >
+          <SafeMarkdownView markdown={step.bodyMarkdown} />
+          <button
+            type="button"
+            class="sg-btn sg-btn-ghost sg-btn-xs sg-stage-prose-edit-btn"
+            aria-label="Edit step instructions"
+            onClick={e => {
+              e.stopPropagation();
+              setEditingProse(true);
+            }}
+          >
+            Edit text
+          </button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          class="sg-stage-prose-placeholder"
+          aria-label="Edit step instructions"
+          onClick={() => setEditingProse(true)}
+        >
+          Add step instructions (Markdown, lists, tables, and checklists supported)...
+        </button>
+      )}
+
+      {step.callout ? (
+        <div
+          class={`sg-callout-box sg-callout-${step.callout.tone} sg-callout-stage-edit`}
+          role="note"
+          data-testid="stage-callout-editor"
+        >
+          <select
+            class="sg-callout-tone-select"
+            aria-label="Callout tone"
+            value={step.callout.tone}
+            onChange={e => {
+              const tone = (e.currentTarget as HTMLSelectElement).value as CalloutTone;
+              onUpdateStep(prev =>
+                prev.callout ? { ...prev, callout: { ...prev.callout, tone } } : prev
+              );
+            }}
+          >
+            <option value="info">Note</option>
+            <option value="tip">Tip</option>
+            <option value="warning">Warning</option>
+          </select>
+          <textarea
+            ref={calloutInputRef}
+            class="sg-callout-inline-input"
+            aria-label="Callout text"
+            rows={1}
+            value={step.callout.text}
+            placeholder="Write callout note..."
+            onInput={e => {
+              const text = (e.currentTarget as HTMLTextAreaElement).value;
+              updateStepTyping(prev =>
+                prev.callout ? { ...prev, callout: { ...prev.callout, text } } : prev
+              );
+            }}
+            onKeyDown={e => {
+              if (e.isComposing || e.keyCode === 229) return;
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                (e.currentTarget as HTMLTextAreaElement).blur();
+              }
+            }}
+          />
+          <button
+            type="button"
+            class="sg-icon-btn sg-icon-btn-danger sg-callout-remove-btn"
+            aria-label="Remove callout banner"
+            title="Remove callout banner"
+            onClick={() => onUpdateStep(prev => ({ ...prev, callout: undefined }))}
+          >
+            ×
+          </button>
+        </div>
+      ) : null}
+    </>
+  );
+
+  const renderInlineWidgetsAndChoices = (): JSX.Element => (
+    <>
+      <InlineStepWidgetsEditor
+        step={step}
+        onUpdateStep={onUpdateStep}
+        onUpdateStepTyping={updateStepTyping}
+        onAddCallout={handleAddCallout}
+      />
+      {step.choices && step.choices.length > 0 ? (
+        <div class="sg-stage-choices-preview" aria-label="Branching choices preview">
+          <span class="sg-stage-choices-label">Branching choices (active in Preview):</span>
+          <div class="sg-choice-row">
+            {step.choices.map(ch => (
+              <span key={ch.id} class="sg-choice-btn sg-choice-btn-preview">
+                {ch.label} →
+              </span>
+            ))}
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
 
   const commitInlineEdit = () => {
     if (!inlineEdit) return;
@@ -344,33 +522,85 @@ export function StageCanvas({
     return (
       <div class="sg-stage-card-wrap">
         <article class="sg-tour-card sg-editor-preview-card">
-          {renderStepHeaderAndProse(step, stepNumber)}
-          <StepWidgetsView step={step} interactive={true} />
+          {renderStepHeaderAndProse()}
+          {renderInlineWidgetsAndChoices()}
         </article>
       </div>
     );
   }
 
   if (step.kind === 'code') {
+    const langListId = `sg-code-langs-${step.id}`;
     return (
       <div class="sg-stage-card-wrap">
         <article class="sg-tour-card sg-editor-preview-card">
-          {renderStepHeaderAndProse(step, stepNumber)}
-          <div class="sg-stage-code">
-            <div class="sg-code-header">
-              <span class="sg-code-lang">{step.codeBlock?.language || 'bash'}</span>
-              {step.codeBlock?.caption ? (
-                <span class="sg-code-caption">{step.codeBlock.caption}</span>
-              ) : null}
-            </div>
-            <pre class="sg-code-pre">
-              <HighlightedCode
-                code={step.codeBlock?.code || '# Edit command in the Inspector panel'}
-                language={step.codeBlock?.language || 'bash'}
+          {renderStepHeaderAndProse()}
+          <div class="sg-stage-code sg-stage-code-editable">
+            <div class="sg-code-header sg-code-header-edit">
+              <input
+                type="text"
+                list={langListId}
+                class="sg-code-lang-input"
+                aria-label="Code language"
+                value={step.codeBlock?.language ?? 'bash'}
+                placeholder="bash"
+                onInput={e => {
+                  const language = (e.currentTarget as HTMLInputElement).value;
+                  updateStepTyping(prev => ({
+                    ...prev,
+                    codeBlock: {
+                      language,
+                      code: prev.codeBlock?.code ?? '',
+                      caption: prev.codeBlock?.caption,
+                    },
+                  }));
+                }}
               />
-            </pre>
+              <datalist id={langListId}>
+                {CODE_LANGUAGES.map(lang => (
+                  <option key={lang} value={lang} />
+                ))}
+              </datalist>
+              <input
+                type="text"
+                class="sg-code-caption-input"
+                aria-label="Code caption"
+                value={step.codeBlock?.caption ?? ''}
+                placeholder="Optional caption..."
+                onInput={e => {
+                  const caption = (e.currentTarget as HTMLInputElement).value;
+                  updateStepTyping(prev => ({
+                    ...prev,
+                    codeBlock: {
+                      language: prev.codeBlock?.language ?? 'bash',
+                      code: prev.codeBlock?.code ?? '',
+                      caption,
+                    },
+                  }));
+                }}
+              />
+            </div>
+            <textarea
+              class="sg-code-stage-textarea"
+              aria-label="Code snippet"
+              spellcheck={false}
+              rows={5}
+              value={step.codeBlock?.code ?? ''}
+              placeholder="# Type or paste commands or code here..."
+              onInput={e => {
+                const code = (e.currentTarget as HTMLTextAreaElement).value;
+                updateStepTyping(prev => ({
+                  ...prev,
+                  codeBlock: {
+                    language: prev.codeBlock?.language ?? 'bash',
+                    code,
+                    caption: prev.codeBlock?.caption,
+                  },
+                }));
+              }}
+            />
           </div>
-          <StepWidgetsView step={step} interactive={true} />
+          {renderInlineWidgetsAndChoices()}
         </article>
       </div>
     );
@@ -423,8 +653,6 @@ export function StageCanvas({
             }}
           />
           {renderStepHeaderAndProse(
-            step,
-            stepNumber,
             svgUri ? (
               <button
                 type="button"
@@ -456,7 +684,7 @@ export function StageCanvas({
             >
               <h3>Add a diagram graphic</h3>
               <p>
-                Upload an SVG or image file below, drag and drop it here, or paste SVG code in the Details panel on the right.
+                Upload an SVG or image file below, drag and drop it here, or paste SVG code in the Inspector panel on the right.
               </p>
               <div class="sg-dropzone-actions">
                 <button
@@ -469,7 +697,7 @@ export function StageCanvas({
               </div>
             </div>
           )}
-          <StepWidgetsView step={step} interactive={true} />
+          {renderInlineWidgetsAndChoices()}
         </article>
       </div>
     );
@@ -479,7 +707,7 @@ export function StageCanvas({
     return (
       <div class="sg-stage-card-wrap">
         <article class="sg-tour-card sg-editor-preview-card">
-          {renderStepHeaderAndProse(step, stepNumber)}
+          {renderStepHeaderAndProse()}
           <div class="sg-dropzone-empty">
             <h3>Add a screenshot for Step {stepNumber}</h3>
             <p>
@@ -496,7 +724,7 @@ export function StageCanvas({
               ) : null}
             </div>
           </div>
-          <StepWidgetsView step={step} interactive={true} />
+          {renderInlineWidgetsAndChoices()}
         </article>
       </div>
     );
@@ -831,37 +1059,168 @@ export function StageCanvas({
     );
   };
 
+  const currentDisplayScale =
+    typeof step.media.displayScale === 'number' &&
+    step.media.displayScale >= 25 &&
+    step.media.displayScale < 100
+      ? Math.round(step.media.displayScale)
+      : 100;
+
+  const setMediaDisplayScale = (nextScale: number, transient = false) => {
+    const clamped = Math.max(25, Math.min(100, Math.round(nextScale)));
+    const apply = transient ? applyTransientUpdate : onUpdateStep;
+    apply(prev => {
+      if (!prev.media) return prev;
+      const nextMedia = { ...prev.media };
+      if (clamped >= 100) delete nextMedia.displayScale;
+      else nextMedia.displayScale = clamped;
+      return { ...prev, media: nextMedia };
+    });
+  };
+
+  const sizeOptions = Array.from(new Set([100, 80, 60, 40, currentDisplayScale])).sort(
+    (a, b) => b - a
+  );
+
   const zoomControls = (
-    <div class="sg-stage-zoom-group" role="group" aria-label="Canvas zoom">
-      {(['fit', '100', '150'] as const).map(level => (
-        <button
-          key={level}
-          type="button"
-          class={stageZoom === level ? 'sg-zoom-chip sg-zoom-chip-active' : 'sg-zoom-chip'}
-          aria-pressed={stageZoom === level}
-          onClick={() => setStageZoom(level)}
-        >
-          {level === 'fit' ? 'Fit' : `${level}%`}
-        </button>
-      ))}
+    <div class="sg-stage-head-controls">
+      <select
+        class="sg-stage-size-select"
+        aria-label="Image display size"
+        title="Control image display width in guide and exports"
+        value={String(currentDisplayScale)}
+        onChange={e => {
+          const val = Number((e.currentTarget as HTMLSelectElement).value);
+          if (Number.isFinite(val)) {
+            setStageZoom('fit');
+            setMediaDisplayScale(val, false);
+          }
+        }}
+      >
+        {sizeOptions.map(pctVal => (
+          <option key={pctVal} value={String(pctVal)}>
+            {pctVal === 100 ? 'Size: Full' : `Size: ${pctVal}%`}
+          </option>
+        ))}
+      </select>
+      <div class="sg-stage-zoom-group" role="group" aria-label="Canvas zoom">
+        {(['fit', '100', '150'] as const).map(level => (
+          <button
+            key={level}
+            type="button"
+            class={stageZoom === level ? 'sg-zoom-chip sg-zoom-chip-active' : 'sg-zoom-chip'}
+            aria-pressed={stageZoom === level}
+            onClick={() => setStageZoom(level)}
+          >
+            {level === 'fit' ? 'Fit' : `${level}%`}
+          </button>
+        ))}
+      </div>
     </div>
   );
 
+  const isScaledInFit = stageZoom === 'fit' && currentDisplayScale < 100;
   const zoomedStageStyle: JSX.CSSProperties | undefined =
     stageZoom === 'fit'
-      ? undefined
+      ? isScaledInFit
+        ? {
+            width: `${currentDisplayScale}%`,
+            maxWidth: `${currentDisplayScale}%`,
+            marginInline: 'auto',
+          }
+        : undefined
       : {
           width: `${Math.round(mediaW * (stageZoom === '150' ? 1.5 : 1))}px`,
           maxWidth: 'none',
         };
 
+  const handleFrameResizePointerDown = (e: PointerEvent) => {
+    if (e.button !== 0 || stageZoom !== 'fit') return;
+    e.stopPropagation();
+    const handleEl = e.currentTarget as HTMLElement;
+    try {
+      handleEl.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic pointer environments
+    }
+    onInteractionStart?.();
+    frameResizeRef.current = { pointerId: e.pointerId, didChange: false };
+  };
+
+  const handleFrameResizePointerMove = (e: PointerEvent) => {
+    const active = frameResizeRef.current;
+    if (!active || active.pointerId !== e.pointerId) return;
+    const shell = frameShellRef.current;
+    if (!shell) return;
+    const rect = shell.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const centerX = rect.left + rect.width / 2;
+    const targetPct = Math.round(((Math.max(0, e.clientX - centerX) * 2) / rect.width) * 100);
+    const clamped = Math.max(25, Math.min(100, targetPct));
+    if (clamped !== currentDisplayScale) {
+      active.didChange = true;
+      setMediaDisplayScale(clamped, true);
+    }
+  };
+
+  const finishFrameResize = (e: PointerEvent) => {
+    const active = frameResizeRef.current;
+    if (!active || active.pointerId !== e.pointerId) return;
+    frameResizeRef.current = null;
+    const handleEl = e.currentTarget as HTMLElement;
+    try {
+      if (handleEl.hasPointerCapture?.(e.pointerId)) {
+        handleEl.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore
+    }
+    onInteractionEnd?.(active.didChange);
+  };
+
   return (
     <div class="sg-stage-card-wrap">
       <article class="sg-tour-card sg-editor-preview-card">
-        {renderStepHeaderAndProse(step, stepNumber, zoomControls)}
+        {renderStepHeaderAndProse(zoomControls)}
 
-        <div class={stageZoom === 'fit' ? 'sg-stage-scroll-shell' : 'sg-stage-scroll-shell sg-stage-scroll-zoomed'}>
-          <div class={`sg-frame sg-frame-${frameStyle}`} style={zoomedStageStyle}>
+        <div
+          ref={frameShellRef}
+          class={
+            stageZoom === 'fit'
+              ? 'sg-stage-scroll-shell'
+              : 'sg-stage-scroll-shell sg-stage-scroll-zoomed'
+          }
+        >
+          <div
+            class={`sg-frame sg-frame-${frameStyle}${isScaledInFit ? ' sg-frame-scaled' : ''} sg-editor-frame-resizable`}
+            style={zoomedStageStyle}
+          >
+            {stageZoom === 'fit' ? (
+              <div
+                role="slider"
+                tabIndex={0}
+                class="sg-frame-resize-handle"
+                aria-label="Drag to resize image display width"
+                aria-valuemin={25}
+                aria-valuemax={100}
+                aria-valuenow={currentDisplayScale}
+                title={`Drag to resize image width (${currentDisplayScale}%)`}
+                onPointerDown={handleFrameResizePointerDown}
+                onPointerMove={handleFrameResizePointerMove}
+                onPointerUp={finishFrameResize}
+                onPointerCancel={finishFrameResize}
+                onKeyDown={e => {
+                  if (e.isComposing || e.keyCode === 229) return;
+                  if (e.key === 'ArrowLeft') {
+                    e.preventDefault();
+                    setMediaDisplayScale(currentDisplayScale - 5, false);
+                  } else if (e.key === 'ArrowRight') {
+                    e.preventDefault();
+                    setMediaDisplayScale(currentDisplayScale + 5, false);
+                  }
+                }}
+              />
+            ) : null}
             {frameStyle === 'browser' || frameStyle === 'window' ? (
               <div class="sg-frame-chrome" aria-hidden="true">
                 <div class="sg-frame-dots">
@@ -1354,7 +1713,7 @@ export function StageCanvas({
             </div>
           </div>
         </div>
-        <StepWidgetsView step={step} interactive={true} />
+        {renderInlineWidgetsAndChoices()}
       </article>
     </div>
   );

@@ -9,6 +9,10 @@ export interface MarkdownFieldEditorProps {
   value: string;
   placeholder?: string;
   rows?: number;
+  autoFocus?: boolean;
+  hideLabel?: boolean;
+  className?: string;
+  onDone?: () => void;
   onChange: (nextValue: string) => void;
 }
 
@@ -111,6 +115,10 @@ export function MarkdownFieldEditor({
   value,
   placeholder,
   rows = 6,
+  autoFocus = false,
+  hideLabel = false,
+  className,
+  onDone,
   onChange,
 }: MarkdownFieldEditorProps): JSX.Element {
   const inputId = useId();
@@ -124,6 +132,19 @@ export function MarkdownFieldEditor({
   useEffect(() => {
     return attachDialogLightDismiss(modalRef.current);
   }, []);
+
+  useEffect(() => {
+    if (!autoFocus) return;
+    const el = inlineRef.current;
+    if (!el) return;
+    el.focus();
+    const end = el.value.length;
+    try {
+      el.setSelectionRange(end, end);
+    } catch {
+      // Ignore if selection API is unavailable
+    }
+  }, [autoFocus]);
 
   const runFormat = (
     targetRef: { current: HTMLTextAreaElement | null },
@@ -142,9 +163,16 @@ export function MarkdownFieldEditor({
 
   const handleShortcutKeyDown = (
     e: KeyboardEvent,
-    targetRef: { current: HTMLTextAreaElement | null }
+    targetRef: { current: HTMLTextAreaElement | null },
+    isInline = false
   ) => {
     if (e.isComposing || e.keyCode === 229) return;
+    if (isInline && e.key === 'Escape' && !modalOpen && onDone) {
+      e.preventDefault();
+      e.stopPropagation();
+      onDone();
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && !e.altKey) {
       const k = e.key.toLowerCase();
       if (k === 'b') {
@@ -186,21 +214,32 @@ export function MarkdownFieldEditor({
   );
 
   return (
-    <div class="sg-field sg-md-field">
+    <div class={className ? `sg-field sg-md-field ${className}` : 'sg-field sg-md-field'}>
       <div class="sg-md-field-head">
-        <label class="sg-field-label" htmlFor={inputId}>
+        <label class={hideLabel ? 'visually-hidden' : 'sg-field-label'} htmlFor={inputId}>
           {label}
         </label>
-        <button
-          type="button"
-          class="sg-btn sg-btn-ghost sg-btn-xs sg-md-expand-btn"
-          title="Open expanded Markdown editor with live preview"
-          aria-label="Open expanded Markdown editor"
-          onClick={openExpanded}
-        >
-          <IconExpand size={11} />
-          <span>Expand</span>
-        </button>
+        <div class="sg-inline-row" style={{ gap: '4px', marginLeft: 'auto' }}>
+          <button
+            type="button"
+            class="sg-btn sg-btn-ghost sg-btn-xs sg-md-expand-btn"
+            title="Open expanded Markdown editor with live preview"
+            aria-label="Open expanded Markdown editor"
+            onClick={openExpanded}
+          >
+            <IconExpand size={13} />
+            <span>Expand</span>
+          </button>
+          {onDone ? (
+            <button
+              type="button"
+              class="sg-btn sg-btn-primary sg-btn-xs"
+              onClick={onDone}
+            >
+              Done
+            </button>
+          ) : null}
+        </div>
       </div>
 
       <div class="sg-md-editor-box">
@@ -213,7 +252,7 @@ export function MarkdownFieldEditor({
           value={value}
           placeholder={placeholder}
           onInput={e => onChange((e.currentTarget as HTMLTextAreaElement).value)}
-          onKeyDown={e => handleShortcutKeyDown(e, inlineRef)}
+          onKeyDown={e => handleShortcutKeyDown(e, inlineRef, true)}
         />
       </div>
 

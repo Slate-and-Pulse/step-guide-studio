@@ -23,6 +23,7 @@ import { exportGuideToDocxBytes } from '../export/docxExporter.js';
 import { exportGuideToInteractiveHtml } from '../export/htmlExporter.js';
 import { exportGuideToMarkdown } from '../export/markdownExporter.js';
 import { exportGuideToPptxBytes } from '../export/pptxExporter.js';
+import { importImagesBundleSync } from '../media/nodeBundleImport.js';
 import { bakeStepGuideRedactionsInNode } from '../media/nodeRedactionBaker.js';
 import {
   type LmEditOp,
@@ -102,6 +103,27 @@ interface CreateToolInput {
   }>;
   overwrite?: boolean;
   openInEditor?: boolean;
+  exportHtmlPath?: string;
+  exportViewMode?: ViewMode;
+  bakeRedactions?: boolean;
+  allowUnbaked?: boolean;
+}
+
+interface ImportImagesToolInput {
+  sourcePath?: string;
+  source?: string;
+  filePath?: string;
+  path?: string;
+  create?: boolean;
+  title?: string;
+  subtitle?: string;
+  author?: string;
+  theme?: GuideThemeId;
+  inline?: boolean;
+  svgAsImage?: boolean;
+  openInEditor?: boolean;
+  exportHtmlPath?: string;
+  exportViewMode?: ViewMode;
 }
 
 interface EditToolInput {
@@ -227,6 +249,58 @@ export function registerStepGuideLmTools(
 
         await writeGuideFile(absPath, validated.guide);
 
+        let exportHtml:
+          | {
+              path: string;
+              absolutePath: string;
+              bytes: number;
+              viewMode: ViewMode;
+              bakedStepIds: string[];
+              missingAssets: string[];
+            }
+          | undefined;
+        if (options.input.exportHtmlPath?.trim()) {
+          const exportRaw = options.input.exportHtmlPath.trim();
+          const { absPath: htmlAbsPath } = resolveWorkspaceFilePath(
+            exportRaw,
+            getWorkspaceRootPaths()
+          );
+          const hydrated = hydrateSidecarMedia(validated.guide, path.dirname(absPath), {
+            allowedRootDir: rootDir,
+          });
+          let exportGuide = hydrated.guide;
+          let bakedStepIds: string[] = [];
+          if (options.input.bakeRedactions) {
+            const baked = bakeStepGuideRedactionsInNode(exportGuide);
+            exportGuide = baked.guide;
+            bakedStepIds = baked.bakedStepIds;
+          }
+          const [viewerJs, viewerCss] = await Promise.all([
+            readExtensionDistText(context.extensionUri, 'viewer.js'),
+            readExtensionDistText(context.extensionUri, 'viewer.css'),
+          ]);
+          const viewMode = options.input.exportViewMode ?? exportGuide.defaultViewMode;
+          const html = exportGuideToInteractiveHtml(exportGuide, {
+            viewerJs,
+            viewerCss,
+            defaultViewMode: viewMode,
+            allowUnbakedRedactions: Boolean(options.input.allowUnbaked),
+          });
+          await vscode.workspace.fs.createDirectory(vscode.Uri.file(path.dirname(htmlAbsPath)));
+          await vscode.workspace.fs.writeFile(
+            vscode.Uri.file(htmlAbsPath),
+            Buffer.from(html, 'utf8')
+          );
+          exportHtml = {
+            path: exportRaw,
+            absolutePath: htmlAbsPath,
+            bytes: Buffer.byteLength(html, 'utf8'),
+            viewMode,
+            bakedStepIds,
+            missingAssets: hydrated.missingAssets,
+          };
+        }
+
         if (options.input.openInEditor) {
           await vscode.commands.executeCommand(
             'vscode.openWith',
@@ -235,9 +309,106 @@ export function registerStepGuideLmTools(
           );
         }
 
+        const stepCount = validated.guide.steps.length;
+        const summary = exportHtml
+          ? `Created "${validated.guide.title}" (${stepCount} steps) at ${absPath} and exported offline HTML (${Math.round(exportHtml.bytes / 1024)} KB) to ${exportHtml.absolutePath}.`
+          : `Created "${validated.guide.title}" (${stepCount} steps) at ${absPath}.`;
+
         return textResult({
           created: rawPath,
+          absolutePath: absPath,
+          stepCount,
+          ...(exportHtml ? { exportHtml } : {}),
+          summary,
           digest: createCompactDigest(validated.guide),
+        });
+      },
+    })
+  );
+
+  disposables.push(
+    vscode.lm.registerTool<ImportImagesToolInput>('stepguide_import_images', {
+      prepareInvocation(options) {
+        const src = options.input.sourcePath || options.input.source || 'images';
+        const target = options.input.filePath || options.input.path || '.stepguide';
+        return { invocationMessage: `Importing images from ${src} into ${target}` };
+      },
+      async invoke(options) {
+        const roots = getWorkspaceRootPaths();
+        const srcRaw = options.input.sourcePath || options.input.source || '';
+        const guideRaw = options.input.filePath || options.input.path || '';
+        const { absPath: sourceAbsPath } = resolveWorkspaceFilePath(srcRaw, roots);
+        const { absPath: guideAbsPath, rootDir } = resolveWorkspaceFilePath(guideRaw, roots);
+
+        const imported = importImagesBundleSync({
+          sourceAbsPath,
+          guideAbsPath,
+          create: Boolean(options.input.create),
+          title: options.input.title,
+          subtitle: options.input.subtitle,
+          author: options.input.author,
+          theme: options.input.theme,
+          inline: Boolean(options.input.inline),
+          svgAsImage: Boolean(options.input.svgAsImage),
+        });
+        await writeGuideFile(guideAbsPath, imported.guide);
+
+        let exportHtml:
+          | {
+              path: string;
+              absolutePath: string;
+              bytes: number;
+              viewMode: ViewMode;
+            }
+          | undefined;
+        if (options.input.exportHtmlPath?.trim()) {
+          const exportRaw = options.input.exportHtmlPath.trim();
+          const { absPath: htmlAbsPath } = resolveWorkspaceFilePath(exportRaw, roots);
+          const hydrated = hydrateSidecarMedia(imported.guide, path.dirname(guideAbsPath), {
+            allowedRootDir: rootDir,
+          });
+          const [viewerJs, viewerCss] = await Promise.all([
+            readExtensionDistText(context.extensionUri, 'viewer.js'),
+            readExtensionDistText(context.extensionUri, 'viewer.css'),
+          ]);
+          const viewMode = options.input.exportViewMode ?? hydrated.guide.defaultViewMode;
+          const html = exportGuideToInteractiveHtml(hydrated.guide, {
+            viewerJs,
+            viewerCss,
+            defaultViewMode: viewMode,
+          });
+          await vscode.workspace.fs.createDirectory(vscode.Uri.file(path.dirname(htmlAbsPath)));
+          await vscode.workspace.fs.writeFile(
+            vscode.Uri.file(htmlAbsPath),
+            Buffer.from(html, 'utf8')
+          );
+          exportHtml = {
+            path: exportRaw,
+            absolutePath: htmlAbsPath,
+            bytes: Buffer.byteLength(html, 'utf8'),
+            viewMode,
+          };
+        }
+
+        if (options.input.openInEditor) {
+          await vscode.commands.executeCommand(
+            'vscode.openWith',
+            vscode.Uri.file(guideAbsPath),
+            STEP_GUIDE_VIEW_TYPE
+          );
+        }
+
+        return textResult({
+          guidePath: guideRaw,
+          absolutePath: guideAbsPath,
+          source: srcRaw,
+          imageCount: imported.imageCount,
+          diagramCount: imported.diagramCount,
+          addedStepIds: imported.addedStepIds,
+          stepCount: imported.guide.steps.length,
+          warnings: imported.warnings,
+          ...(exportHtml ? { exportHtml } : {}),
+          digest: createCompactDigest(imported.guide),
         });
       },
     })
@@ -321,7 +492,9 @@ export function registerStepGuideLmTools(
           await vscode.workspace.fs.writeFile(vscode.Uri.file(outAbsPath), bytes);
           return textResult({
             exported: targetOutRaw,
+            absolutePath: outAbsPath,
             format: options.input.format,
+            stepCount: exportGuide.steps.length,
             bytes: bytes.byteLength,
             bakedStepIds,
             missingAssets: hydrated.missingAssets,
@@ -349,7 +522,9 @@ export function registerStepGuideLmTools(
           );
           return textResult({
             exported: targetOutRaw,
+            absolutePath: outAbsPath,
             format: 'html',
+            stepCount: exportGuide.steps.length,
             bytes: Buffer.byteLength(html, 'utf8'),
             bakedStepIds,
             missingAssets: hydrated.missingAssets,

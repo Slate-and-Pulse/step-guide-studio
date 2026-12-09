@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://stepguide.studio/schema-v1.json",
+  "title": "Step Guide Studio .stepguide Schema v1",
+  "type": "object",
+  "required": ["schemaVersion", "id", "title", "createdAt", "updatedAt", "theme", "frameStyle", "defaultViewMode", "steps"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "id": { "type": "string", "minLength": 1 },
+    "title": { "type": "string", "minLength": 1 },
+    "subtitle": { "type": "string" },
+    "author": { "type": "string" },
+    "createdAt": { "type": "string", "format": "date-time" },
+    "updatedAt": { "type": "string", "format": "date-time" },
+    "theme": {
+      "type": "string",
+      "enum": ["paper-light", "midnight-slate", "warm-editorial", "high-contrast"]
+    },
+    "frameStyle": {
+      "type": "string",
+      "enum": ["none", "browser", "window", "minimal"]
+    },
+    "defaultViewMode": {
+      "type": "string",
+      "enum": ["tour", "guide"]
+    },
+    "brand": {
+      "type": "object",
+      "properties": {
+        "accentColor": { "type": "string" },
+        "logoSrc": { "type": "string" },
+        "footerText": { "type": "string" },
+        "hideAttribution": { "type": "boolean" },
+        "ctaLabel": { "type": "string" },
+        "ctaUrl": { "type": "string" }
+      }
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "kind", "title", "annotations"],
+        "properties": {
+          "id": { "type": "string" },
+          "kind": { "type": "string", "enum": ["image", "note", "code", "diagram"] },
+          "title": { "type": "string" },
+          "bodyMarkdown": { "type": "string" },
+          "callout": {
+            "type": "object",
+            "required": ["tone", "text"],
+            "properties": {
+              "tone": { "type": "string", "enum": ["info", "tip", "warning"] },
+              "text": { "type": "string" }
+            }
+          },
+          "media": {
+            "type": "object",
+            "required": ["src", "mimeType", "width", "height", "alt"],
+            "properties": {
+              "src": { "type": "string" },
+              "mimeType": { "type": "string", "enum": ["image/webp", "image/png", "image/jpeg", "image/svg+xml"] },
+              "width": { "type": "integer", "minimum": 1 },
+              "height": { "type": "integer", "minimum": 1 },
+              "alt": { "type": "string" },
+              "redactionsBaked": { "type": "boolean" },
+              "displayScale": { "type": "integer", "minimum": 25, "maximum": 100 }
+            }
+          },
+          "codeBlock": {
+            "type": "object",
+            "required": ["language", "code"],
+            "properties": {
+              "language": { "type": "string" },
+              "code": { "type": "string" },
+              "caption": { "type": "string" }
+            }
+          },
+          "diagramSvg": { "type": "string" },
+          "annotations": {
+            "type": "array",
+            "description": "Normalized integer permille coordinates 0..10000.",
+            "items": {
+              "type": "object",
+              "required": ["id", "type"],
+              "properties": {
+                "id": { "type": "string" },
+                "type": { "type": "string", "enum": ["hotspot", "highlight", "arrow", "callout", "redaction", "zoomLoupe"] }
+              }
+            }
+          },
+          "choices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id", "label", "targetStepId"],
+              "properties": {
+                "id": { "type": "string" },
+                "label": { "type": "string" },
+                "targetStepId": { "type": "string" }
+              }
+            }
+          },
+          "widgets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id", "type"],
+              "properties": {
+                "id": { "type": "string" },
+                "type": { "type": "string", "enum": ["attachment", "checklist", "templateText", "quiz", "accordion", "links"] }
+              }
+            }
+          },
+          "metadata": {
+            "type": "object",
+            "properties": {
+              "url": { "type": "string" },
+              "selector": { "type": "string" },
+              "source": { "type": "string", "enum": ["manual", "capture", "playwright", "agent"] },
+              "fileRef": {
+                "type": "object",
+                "required": ["path"],
+                "properties": {
+                  "path": { "type": "string" },
+                  "startLine": { "type": "integer", "minimum": 1 },
+                  "endLine": { "type": "integer", "minimum": 1 },
+                  "symbol": { "type": "string" }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

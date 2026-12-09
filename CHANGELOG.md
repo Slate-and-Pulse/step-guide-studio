@@ -2,6 +2,41 @@
 
 All notable changes to Step Guide Studio are documented in this file.
 
+## [0.4.0] - 2026-12-09
+
+### Added
+- **Direct On-Stage Editing (`StageCanvas.tsx`, `InlineStepWidgetsEditor.tsx`):** Author step content directly on the full-width center stage instead of typing inside a narrow sidebar:
+  - Frameless inline step title input with debounced undo snapshots and IME-safe `Enter` handling.
+  - Click-to-edit Markdown instructions at full stage width with the formatting toolbar (`Bold`, `Italic`, `H`, `List`, `Task`, `Code`, `Link`), `Ctrl/Cmd+B`/`I`, and the expanded Split Write/Preview `<dialog>`.
+  - Inline editable Callout banner (tone switcher, auto-sizing text, remove button, and `+ Add Callout` trigger).
+  - Direct inline `code` block editor (language input with datalist, caption input, and auto-sizing monospace textarea).
+  - Direct on-stage authoring for all 6 Step Widgets (`checklist`, `templateText`, `quiz`, `accordion`, `links`, `attachment`) with IME-safe `Enter` (add row) and `Backspace` (remove empty row) keyboard ergonomics, live `{{placeholder}}` chips, inline URL validation, and `+ Add Widget` directly on the stage.
+- **Uploaded Image Display Size Control (`media.displayScale`):** Resize uploaded screenshots from `25%` to `100%` via the stage width selector, right-edge drag-to-resize frame handle, or Inspector presets (`40%`, `60%`, `80%`, `Full`) and slider. Persists across Editor, Preview, Scrollable Guide, and standalone HTML exports while keeping normalized `0..10000` annotations pixel-aligned and the `Zoom` lightbox at full 100%.
+- **Explicit `Save` Button, `Ctrl/Cmd+S` & Live Auto-Save Indicator:** Added a `Save` button in the Guide Actions header group (`Ctrl/Cmd+S`, works even while typing) with File System Access API in-place saving (and automatic `.stepguide` download fallback), plus a live `Saving...` / `Saved locally` / `Saved to file` status pill beside the guide title.
+- **Reorganized Top Header Menu:** Grouped header controls with subtle dividers into Mode (`Edit` | `Preview`), Guide Actions (`New`, `Open`, `Save`, `AI Assist`, `Export`), and Guides & Info (`Templates`, `App Guides`, `More`).
+- **Agent Discoverability, MCP Ergonomics & Distribution Manifests:**
+  - Added one-shot `exportHtmlPath` (plus `exportViewMode`, `bakeRedactions`) to `stepguide_create` across MCP and VS Code Copilot LM tools with human-friendly handoff summaries (`absolutePath`, `stepCount`, `bytes`).
+  - Exposed `stepguide_import_images` (folder or `.zip` archive batch import) in both MCP (`src/mcp/mcpServer.ts`) and VS Code Copilot LM tools (`#stepguideImportImages`).
+  - Added MCP `prompts/list` + `prompts/get` (`explain_as_walkthrough`) and `resources/list` + `resources/read` (`stepguide://schema`, `stepguide://quickstart`).
+  - Added `src/web/llms.txt` and `src/web/schema-v1.json` (served at `https://stepguide.studio/llms.txt` and `/schema-v1.json`), `server.json` for MCP registries, public npm CLI/MCP bin entries (`step-guide-studio`, `stepguide`), and aligned `skills/step-guide-studio/SKILL.md` with intent-driven triggers and the no-screenshot walkthrough path.
+
+### Improved
+- **Calm, Contextual Right Inspector (`InspectorPanel.tsx`):** Removed duplicate content forms (`StepWidgetsEditor.tsx` deleted) so the Right Inspector focuses strictly on contextual properties (`Selected Annotation`, `Screenshot & Privacy`, `Diagram SVG Source`, `Step Settings`, `Callouts & Highlights`) with unified `.sg-details` cards across `Branching Choices`, `VS Code File Link`, and `Automation Metadata`.
+- **Global Shortcut Isolation & UI Polish:** Prevented global editor shortcuts from firing inside any stage input/textarea or open `<dialog>`, fixed `Expand` button flex icon-label spacing, and fixed active size chip hover contrast.
+
+## [0.3.4] - 2026-12-09
+
+### Added
+- **Offline ZIP & Multi-Image Asset Bundles:** Zero-dependency Stored + Deflate `.zip` reader (`src/media/zipReader.ts`) with natural numeric ordering, zip-slip/zip-bomb/CRC-32 guards, and automatic SVG-to-diagram mapping across Web App (`Import .zip Bundle`) and CLI (`stepguide import-images`).
+- **Logo Color Sampling, Design Token Import & Brand Kit JSON:** Automatic dominant brand color extraction from uploaded logos (`colorSampler.ts`), CSS custom property & Figma DTCG Design Tokens JSON import with theme suggestions (`styleImport.ts`), and portable `.stepguide-kit.json` export/import.
+- **Built-in Interactive App Guides (`helpGuides.ts`, `HelpGuidesDialog.tsx`):** 4 evergreen interactive walkthroughs accessible from the Welcome screen and Editor header in a locked-size dialog.
+
+## [0.3.3] - 2026-12-09
+
+### Added
+- **6 Offline Interactive Step Widgets (`StepWidgetsView.tsx`):** `attachment` (offline file downloads), `checklist`, `templateText` (live `{{placeholder}}` fill-in + Copy), `quiz` (instant grading + explanation), `accordion` (collapsible FAQ/details), and `links` (safe URL cards) across Schema v1, Editor, Viewer, Markdown, DOCX, PPTX, CLI, MCP, and VS Code Copilot LM tools.
+- **Direct SVG Diagram File Upload, Print / Save as PDF & Upgraded Markdown Editor:** Drag-and-drop or upload `.svg` files directly onto Diagram steps, unified `Print / Save as PDF` in the Export dialog, foldable Right Inspector cards, and a formatting toolbar + Split Write/Preview Markdown `<dialog>`.
+
 ## [0.3.2] - 2026-12-09
 
 ### Added

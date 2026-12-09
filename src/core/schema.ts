@@ -40,6 +40,7 @@ export interface StepMedia {
   height: number;
   alt: string;
   redactionsBaked?: boolean;
+  displayScale?: number;
 }
 
 export interface StepCodeBlock {
@@ -262,6 +263,13 @@ export function clampCoord(value: number): number {
 export function clampDimension(value: number): number {
   if (!Number.isFinite(value)) return 1;
   return Math.max(1, Math.round(value));
+}
+
+export function clampDisplayScale(value: number | undefined): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
+  const rounded = Math.round(value);
+  if (rounded >= 100) return undefined;
+  return Math.max(25, Math.min(100, rounded));
 }
 
 export function toPermille(px: number, totalPx: number): number {
@@ -639,6 +647,10 @@ export function canonicalizeStep(step: StepItem): StepItem {
     };
     if (step.media.redactionsBaked) {
       media.redactionsBaked = true;
+    }
+    const cleanScale = clampDisplayScale(step.media.displayScale);
+    if (cleanScale !== undefined) {
+      media.displayScale = cleanScale;
     }
     out.media = media;
   }

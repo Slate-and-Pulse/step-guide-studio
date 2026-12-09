@@ -1182,7 +1182,13 @@ describe('Phase 3: StepFileRef, pure-Node PNG redaction baking, and stdio MCP se
       const listedTools = (listResp?.result as { tools: Array<{ name: string }> }).tools;
       assert.deepEqual(
         listedTools.map(t => t.name),
-        ['stepguide_read', 'stepguide_create', 'stepguide_edit', 'stepguide_export']
+        [
+          'stepguide_read',
+          'stepguide_create',
+          'stepguide_edit',
+          'stepguide_import_images',
+          'stepguide_export',
+        ]
       );
 
       // Create guide with image + fileRef via MCP
@@ -2471,5 +2477,263 @@ describe('v0.3.4 Offline Asset Bundle (.zip), Color Sampler, Style Tokens & Bran
         }
       }
     }
+  });
+});
+
+describe('v0.4.0 Agent Discoverability, MCP Ergonomics & Distribution Manifests', () => {
+  it('exposes MCP prompts, resources, one-shot exportHtmlPath, and stepguide_import_images', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stepguide-mcp-v040-'));
+    try {
+      // 1. initialize advertises tools, prompts, and resources
+      const initResp = handleMcpRequest({ jsonrpc: '2.0', id: 1, method: 'initialize' }, tmpDir);
+      const initResult = initResp?.result as {
+        capabilities: { tools?: unknown; prompts?: unknown; resources?: unknown };
+      };
+      assert.ok(initResult?.capabilities.tools);
+      assert.ok(initResult?.capabilities.prompts);
+      assert.ok(initResult?.capabilities.resources);
+
+      // 2. prompts/list + prompts/get
+      const promptsList = handleMcpRequest({ jsonrpc: '2.0', id: 2, method: 'prompts/list' }, tmpDir);
+      const prompts = (promptsList?.result as { prompts: Array<{ name: string }> }).prompts;
+      assert.ok(prompts.some(p => p.name === 'explain_as_walkthrough'));
+
+      const promptGet = handleMcpRequest(
+        {
+          jsonrpc: '2.0',
+          id: 3,
+          method: 'prompts/get',
+          params: {
+            name: 'explain_as_walkthrough',
+            arguments: { topic: 'OAuth PKCE Flow', audience: 'new backend engineer' },
+          },
+        },
+        tmpDir
+      );
+      const promptMsgs = (
+        promptGet?.result as { messages: Array<{ content: { text: string } }> }
+      ).messages;
+      assert.ok(promptMsgs[0]!.content.text.includes('OAuth PKCE Flow'));
+      assert.ok(promptMsgs[0]!.content.text.includes('exportHtmlPath'));
+
+      // 3. resources/list + resources/read
+      const resList = handleMcpRequest({ jsonrpc: '2.0', id: 4, method: 'resources/list' }, tmpDir);
+      const resources = (resList?.result as { resources: Array<{ uri: string }> }).resources;
+      assert.ok(resources.some(r => r.uri === 'stepguide://schema'));
+      assert.ok(resources.some(r => r.uri === 'stepguide://quickstart'));
+
+      const schemaRead = handleMcpRequest(
+        {
+          jsonrpc: '2.0',
+          id: 5,
+          method: 'resources/read',
+          params: { uri: 'stepguide://schema' },
+        },
+        tmpDir
+      );
+      const schemaText = (
+        schemaRead?.result as { contents: Array<{ text: string }> }
+      ).contents[0]!.text;
+      const schemaObj = JSON.parse(schemaText) as { schemaVersion: number; widgets: Record<string, unknown> };
+      assert.equal(schemaObj.schemaVersion, 1);
+      assert.ok(schemaObj.widgets.checklist);
+      assert.ok(schemaObj.widgets.templateText);
+
+      // 4. One-shot stepguide_create + exportHtmlPath (no screenshots required!)
+      const createResp = handleMcpRequest(
+        {
+          jsonrpc: '2.0',
+          id: 6,
+          method: 'tools/call',
+          params: {
+            name: 'stepguide_create',
+            arguments: {
+              filePath: 'guides/pr-walkthrough.stepguide',
+              title: 'PR #42 Walkthrough',
+              exportHtmlPath: 'guides/pr-walkthrough.html',
+              exportViewMode: 'tour',
+              steps: [
+                {
+                  kind: 'note',
+                  title: 'Overview',
+                  bodyMarkdown: 'Explains the cache refactor without screenshots.',
+                },
+                {
+                  kind: 'code',
+                  title: 'Verify tests',
+                  codeBlock: { language: 'bash', code: 'npm test' },
+                  fileRef: { path: 'src/cache.ts', startLine: 1, endLine: 30 },
+                },
+              ],
+            },
+          },
+        },
+        tmpDir
+      );
+      const createText = (
+        createResp?.result as { content: Array<{ text: string }> }
+      ).content[0]!.text;
+      const createData = JSON.parse(createText) as {
+        absolutePath: string;
+        stepCount: number;
+        bytes: number;
+        summary: string;
+        exportHtml?: { absolutePath: string; bytes: number; viewMode: string };
+      };
+      assert.equal(createData.stepCount, 2);
+      assert.ok(createData.bytes > 0);
+      assert.ok(fs.existsSync(createData.absolutePath));
+      assert.ok(createData.exportHtml);
+      assert.ok(fs.existsSync(createData.exportHtml.absolutePath));
+      assert.ok(createData.exportHtml.bytes > 10000);
+      assert.ok(createData.summary.includes('PR #42 Walkthrough'));
+
+      // 5. stepguide_import_images from Deflate .zip + one-shot HTML export
+      const pngBytes = new Uint8Array(
+        encodeRgbaToPng(new Uint8ClampedArray(20 * 14 * 4).fill(120), 20, 14)
+      );
+      const svgBytes = new TextEncoder().encode(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60"><rect width="120" height="60" fill="#0ea5e9"/></svg>'
+      );
+      const zipRel = 'slides.zip';
+      fs.writeFileSync(
+        path.join(tmpDir, zipRel),
+        buildDeflatedZipForTest([
+          { name: '10-done.png', data: pngBytes, deflate: true },
+          { name: '2-arch.svg', data: svgBytes, deflate: true },
+          { name: '1-intro.png', data: pngBytes, deflate: true },
+        ])
+      );
+
+      const importResp = handleMcpRequest(
+        {
+          jsonrpc: '2.0',
+          id: 7,
+          method: 'tools/call',
+          params: {
+            name: 'stepguide_import_images',
+            arguments: {
+              sourcePath: zipRel,
+              filePath: 'guides/deck.stepguide',
+              create: true,
+              title: 'Imported Slide Deck',
+              exportHtmlPath: 'guides/deck.html',
+            },
+          },
+        },
+        tmpDir
+      );
+      const importText = (
+        importResp?.result as { content: Array<{ text: string }> }
+      ).content[0]!.text;
+      const importData = JSON.parse(importText) as {
+        imageCount: number;
+        diagramCount: number;
+        stepCount: number;
+        exportHtml?: { absolutePath: string; bytes: number };
+      };
+      assert.equal(importData.imageCount, 2);
+      assert.equal(importData.diagramCount, 1);
+      assert.equal(importData.stepCount, 3);
+      assert.ok(importData.exportHtml && fs.existsSync(importData.exportHtml.absolutePath));
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('ships valid llms.txt, schema-v1.json, server.json, package.json tools, and aligned SKILL.md', () => {
+    assert.ok(fs.existsSync(path.resolve('dist/web/llms.txt')));
+    assert.ok(fs.existsSync(path.resolve('dist/web/schema-v1.json')));
+    assert.ok(fs.existsSync(path.resolve('server.json')));
+
+    const llmsTxt = fs.readFileSync(path.resolve('dist/web/llms.txt'), 'utf8');
+    assert.ok(llmsTxt.includes('npx -y step-guide-studio'));
+    assert.ok(llmsTxt.includes('stepguide_create'));
+
+    const schemaJson = JSON.parse(
+      fs.readFileSync(path.resolve('dist/web/schema-v1.json'), 'utf8')
+    ) as { $id: string; properties: { schemaVersion: { const: number } } };
+    assert.equal(schemaJson.properties.schemaVersion.const, 1);
+
+    const serverJson = JSON.parse(fs.readFileSync(path.resolve('server.json'), 'utf8')) as {
+      packages: Array<{ identifier: string; transport: { type: string } }>;
+    };
+    assert.equal(serverJson.packages[0]!.identifier, 'step-guide-studio');
+    assert.equal(serverJson.packages[0]!.transport.type, 'stdio');
+
+    const skillMd = fs.readFileSync(
+      path.resolve('skills/step-guide-studio/SKILL.md'),
+      'utf8'
+    );
+    assert.ok(skillMd.includes('stepId'));
+    assert.ok(!skillMd.includes('stepIds'));
+    assert.ok(skillMd.includes('"body":'));
+    assert.ok(skillMd.includes('"heading":'));
+    assert.ok(skillMd.includes('exportHtmlPath'));
+    assert.ok(skillMd.includes('stepguide_import_images'));
+
+    const pkg = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf8')) as {
+      version: string;
+      bin: Record<string, string>;
+      contributes: { languageModelTools: Array<{ name: string }> };
+    };
+    assert.equal(pkg.version, '0.4.0');
+    assert.equal(pkg.bin['step-guide-studio'], './dist/cli.js');
+    assert.ok(
+      pkg.contributes.languageModelTools.some(t => t.name === 'stepguide_import_images')
+    );
+  });
+
+  it('clamps and canonicalizes StepMedia.displayScale cleanly (25..99 preserved, 100 omitted)', () => {
+    const base = createEmptyGuide({ title: 'Image Scale Test' });
+    base.steps.push(
+      {
+        id: 'step-01',
+        kind: 'image',
+        title: 'Scaled down',
+        media: {
+          src: 'data:image/png;base64,AA==',
+          mimeType: 'image/png',
+          width: 800,
+          height: 600,
+          alt: 'Small',
+          displayScale: 60.4,
+        },
+        annotations: [],
+      },
+      {
+        id: 'step-02',
+        kind: 'image',
+        title: 'Clamped min',
+        media: {
+          src: 'data:image/png;base64,AA==',
+          mimeType: 'image/png',
+          width: 800,
+          height: 600,
+          alt: 'Tiny',
+          displayScale: 10,
+        },
+        annotations: [],
+      },
+      {
+        id: 'step-03',
+        kind: 'image',
+        title: 'Full width omitted',
+        media: {
+          src: 'data:image/png;base64,AA==',
+          mimeType: 'image/png',
+          width: 800,
+          height: 600,
+          alt: 'Full',
+          displayScale: 100,
+        },
+        annotations: [],
+      }
+    );
+    const validated = validateStepGuide(base, { fix: true });
+    assert.equal(validated.valid, true);
+    assert.equal(validated.guide?.steps[0]!.media?.displayScale, 60);
+    assert.equal(validated.guide?.steps[1]!.media?.displayScale, 25);
+    assert.equal(validated.guide?.steps[2]!.media?.displayScale, undefined);
   });
 });
