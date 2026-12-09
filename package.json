@@ -1,7 +1,7 @@
 {
   "name": "step-guide-studio",
   "displayName": "Step Guide Studio",
-  "version": "0.3.2",
+  "version": "0.3.4",
   "description": "Local-first, offline step-by-step guide and single-file interactive HTML walkthrough studio bridging humans and AI agents.",
   "publisher": "micstn",
   "license": "SEE LICENSE IN LICENSE",

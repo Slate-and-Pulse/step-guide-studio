@@ -5,6 +5,9 @@ import {
 } from '../core/schema.js';
 import { sanitizeSvgMarkup } from '../core/validate.js';
 import { bakeAndCompressImageDataUrl } from './redactBaker.js';
+import { compareNaturalPaths, filenameToStepTitle } from './zipReader.js';
+
+export { compareNaturalPaths, filenameToStepTitle };
 
 export function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -60,8 +63,8 @@ export async function readImageFileAsMedia(
 ): Promise<StepMedia> {
   const alt =
     options?.alt?.trim() ||
-    ('name' in file && typeof (file as File).name === 'string'
-      ? (file as File).name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ')
+    ('name' in file && typeof (file as File).name === 'string' && (file as File).name.trim()
+      ? filenameToStepTitle((file as File).name)
       : 'Captured screenshot');
 
   if (file.type === 'image/svg+xml') {

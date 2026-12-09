@@ -5,6 +5,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
+import { deflateRawSync, deflateSync } from 'node:zlib';
 import { chromium } from 'playwright';
 
 const WEB_DIR = path.resolve('dist/web');
@@ -603,6 +604,269 @@ describe('Playwright E2E - Web Editor & Exported Standalone HTML Viewer', () => 
     assert.deepEqual(externalRequests, [], `Unexpected external requests: ${externalRequests.join(', ')}`);
     assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join('; ')}`);
     await viewerContext.close();
+    await context.close();
+  });
+
+  it('imports a Deflate .zip Canva/Figma bundle in natural order and applies logo color, design tokens, and Brand Kit JSON', async () => {
+    // Minimal pure-JS PNG & Deflate ZIP builders for E2E fixture generation
+    const crcTable = (() => {
+      const t = new Uint32Array(256);
+      for (let i = 0; i < 256; i += 1) {
+        let c = i;
+        for (let k = 0; k < 8; k += 1) {
+          c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+        }
+        t[i] = c >>> 0;
+      }
+      return t;
+    })();
+    const crc32 = bytes => {
+      let c = 0xffffffff;
+      for (let i = 0; i < bytes.length; i += 1) {
+        c = crcTable[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+      }
+      return (c ^ 0xffffffff) >>> 0;
+    };
+    const makeChunk = (type, data) => {
+      const typeBytes = Buffer.from(type, 'ascii');
+      const lenBuf = Buffer.alloc(4);
+      lenBuf.writeUInt32BE(data.length, 0);
+      const crcBuf = Buffer.alloc(4);
+      crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBytes, data])), 0);
+      return Buffer.concat([lenBuf, typeBytes, data, crcBuf]);
+    };
+    const makeSolidPng = (w, h, r, g, b) => {
+      const ihdr = Buffer.alloc(13);
+      ihdr.writeUInt32BE(w, 0);
+      ihdr.writeUInt32BE(h, 4);
+      ihdr[8] = 8;
+      ihdr[9] = 6;
+      const rows = [];
+      for (let y = 0; y < h; y += 1) {
+        const row = Buffer.alloc(1 + w * 4);
+        row[0] = 0;
+        for (let x = 0; x < w; x += 1) {
+          row[1 + x * 4] = r;
+          row[2 + x * 4] = g;
+          row[3 + x * 4] = b;
+          row[4 + x * 4] = 255;
+        }
+        rows.push(row);
+      }
+      const idat = deflateSync(Buffer.concat(rows));
+      return Buffer.concat([
+        Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+        makeChunk('IHDR', ihdr),
+        makeChunk('IDAT', idat),
+        makeChunk('IEND', Buffer.alloc(0)),
+      ]);
+    };
+    const makeDeflatedZip = entries => {
+      const localParts = [];
+      const centralParts = [];
+      let offset = 0;
+      for (const entry of entries) {
+        const nameBuf = Buffer.from(entry.name, 'utf8');
+        const payload = entry.deflate ? deflateRawSync(entry.data) : entry.data;
+        const method = entry.deflate ? 8 : 0;
+        const crc = crc32(entry.data);
+        const lh = Buffer.alloc(30);
+        lh.writeUInt32LE(0x04034b50, 0);
+        lh.writeUInt16LE(20, 4);
+        lh.writeUInt16LE(0x0800, 6);
+        lh.writeUInt16LE(method, 8);
+        lh.writeUInt32LE(crc, 14);
+        lh.writeUInt32LE(payload.length, 18);
+        lh.writeUInt32LE(entry.data.length, 22);
+        lh.writeUInt16LE(nameBuf.length, 26);
+        localParts.push(lh, nameBuf, payload);
+
+        const ch = Buffer.alloc(46);
+        ch.writeUInt32LE(0x02014b50, 0);
+        ch.writeUInt16LE(20, 4);
+        ch.writeUInt16LE(20, 6);
+        ch.writeUInt16LE(0x0800, 8);
+        ch.writeUInt16LE(method, 10);
+        ch.writeUInt32LE(crc, 16);
+        ch.writeUInt32LE(payload.length, 20);
+        ch.writeUInt32LE(entry.data.length, 24);
+        ch.writeUInt16LE(nameBuf.length, 28);
+        ch.writeUInt32LE(offset, 42);
+        centralParts.push(ch, nameBuf);
+        offset += 30 + nameBuf.length + payload.length;
+      }
+      const cd = Buffer.concat(centralParts);
+      const eocd = Buffer.alloc(22);
+      eocd.writeUInt32LE(0x06054b50, 0);
+      eocd.writeUInt16LE(entries.length, 8);
+      eocd.writeUInt16LE(entries.length, 10);
+      eocd.writeUInt32LE(cd.length, 12);
+      eocd.writeUInt32LE(offset, 16);
+      return Buffer.concat([...localParts, cd, eocd]);
+    };
+
+    const slidePng = makeSolidPng(24, 16, 37, 99, 235);
+    const logoPng = makeSolidPng(24, 24, 225, 29, 72); // vivid rose #e11d48
+    const diagramSvg = Buffer.from(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 120"><rect width="240" height="120" rx="12" fill="#0f172a"/><text x="24" y="68" fill="#ffffff" font-size="18">Flow</text></svg>',
+      'utf8'
+    );
+
+    const zipPath = path.join(tmpDir, 'canva-slides.zip');
+    fs.writeFileSync(
+      zipPath,
+      makeDeflatedZip([
+        { name: '10-finish-line.png', data: slidePng, deflate: true },
+        { name: '__MACOSX/._1-welcome-screen.png', data: slidePng, deflate: false },
+        { name: 'notes.txt', data: Buffer.from('ignored'), deflate: true },
+        { name: '2-architecture.svg', data: diagramSvg, deflate: true },
+        { name: '1-welcome-screen.png', data: slidePng, deflate: true },
+      ])
+    );
+    const logoPath = path.join(tmpDir, 'brand-logo.png');
+    fs.writeFileSync(logoPath, logoPng);
+
+    const kitPath = path.join(tmpDir, 'team-style.stepguide-kit.json');
+    fs.writeFileSync(
+      kitPath,
+      JSON.stringify(
+        {
+          schemaVersion: 1,
+          type: 'stepguide-brand-kit',
+          name: 'Ops Team Kit',
+          exportedAt: '2026-12-09T12:00:00.000Z',
+          theme: 'warm-editorial',
+          brand: {
+            accentColor: '#7c3aed',
+            footerText: 'Internal Ops Playbook',
+            ctaLabel: 'Open Ops Portal',
+            ctaUrl: 'https://ops.example.com',
+          },
+        },
+        null,
+        2
+      ),
+      'utf8'
+    );
+
+    const context = await browser.newContext({ acceptDownloads: true });
+    const page = await context.newPage();
+    const pageErrors = [];
+    page.on('pageerror', err => pageErrors.push(err.message));
+
+    await page.goto(baseUrl, { waitUntil: 'networkidle' });
+    await page.waitForSelector('[data-testid="welcome-screen"]');
+
+    // 0. Verify Quick Intro strip and Built-In App Guides on Welcome/Home screen
+    assert.equal(await page.locator('.sg-welcome-intro-step').count(), 3);
+    assert.equal(await page.locator('[data-testid="welcome-help-guides"] .sg-welcome-guide-card').count(), 4);
+    await page.locator('[data-testid="welcome-guide-help-workspace-map"]').click();
+    await page.waitForSelector('dialog[data-testid="help-guides-dialog"][open]');
+    await page.waitForSelector('dialog[data-testid="help-guides-dialog"] .sg-diagram-img');
+
+    // Verify popup size & position (and Next/Previous bar) remain locked (no jumping) across Next/Previous and tab switches
+    const helpDialogLoc = page.locator('dialog[data-testid="help-guides-dialog"]');
+    const helpNextBtn = helpDialogLoc.getByRole('button', { name: 'Next Step', exact: true });
+    const boxStep1 = await helpDialogLoc.boundingBox();
+    const nextBtnBox1 = await helpNextBtn.boundingBox();
+    assert.ok(boxStep1 && boxStep1.height > 400);
+    assert.ok(nextBtnBox1);
+    await helpNextBtn.click();
+    const boxStep2 = await helpDialogLoc.boundingBox();
+    const nextBtnBox2 = await helpNextBtn.boundingBox();
+    assert.deepEqual(boxStep2, boxStep1, 'Help Guides dialog must not resize or jump on Next');
+    assert.equal(nextBtnBox2?.y, nextBtnBox1.y, 'Next Step button Y position must stay locked');
+    await helpDialogLoc.getByRole('button', { name: 'Previous', exact: true }).click();
+    const boxPrev = await helpDialogLoc.boundingBox();
+    assert.deepEqual(boxPrev, boxStep1, 'Help Guides dialog must not resize or jump on Previous');
+
+    await helpDialogLoc.locator('.sg-help-guide-tab').nth(1).click();
+    const boxTab2 = await helpDialogLoc.boundingBox();
+    assert.deepEqual(boxTab2, boxStep1, 'Help Guides dialog must not resize or jump when switching guides');
+    const activeHelpTitle = await helpDialogLoc.locator('.sg-step-title').textContent();
+    assert.ok(activeHelpTitle?.includes('Interactive Hotspots'));
+    await page.getByRole('button', { name: 'Close guides' }).click();
+    assert.equal(await page.locator('dialog[data-testid="help-guides-dialog"][open]').count(), 0);
+
+    // 1. Start blank guide (creates default empty placeholder) and import Deflate .zip bundle
+    await page.getByRole('button', { name: /New Blank Guide/i }).click();
+    await page.waitForSelector('.sg-editor-header');
+
+    // Verify Home & App Guides buttons are 1-click accessible from Editor header without losing guide
+    await page.locator('[data-testid="header-help-guides-btn"]').click();
+    await page.waitForSelector('dialog[data-testid="help-guides-dialog"][open]');
+    await page.getByRole('button', { name: 'Close guides' }).click();
+
+    await page.locator('[data-testid="header-home-btn"]').click();
+    await page.waitForSelector('[data-testid="welcome-screen"]');
+    await page.getByRole('button', { name: 'Back to editor', exact: true }).click();
+    await page.waitForSelector('.sg-editor-header');
+
+    await page.locator('input[data-testid="zip-bundle-input"]').setInputFiles(zipPath);
+    await page.waitForFunction(
+      () => document.querySelectorAll('.sg-step-list .sg-step-item-title').length === 3
+    );
+
+    const stepTitles = await page
+      .locator('.sg-step-list .sg-step-item-title')
+      .allTextContents();
+    assert.deepEqual(stepTitles, ['Welcome screen', 'Architecture', 'Finish line']);
+
+    // Click Step 2 (SVG diagram) and confirm diagram rendered
+    await page.locator('.sg-step-list .sg-step-select-btn').nth(1).click();
+    await page.waitForSelector('.sg-diagram-img');
+
+    // 2. Open This Guide Settings: upload logo -> verify 1-click "Use logo color" pill
+    await page.getByRole('button', { name: 'This guide settings' }).click();
+    await page.waitForSelector('dialog[open]');
+
+    await page.locator('input[data-testid="brand-logo-input"]').setInputFiles(logoPath);
+    await page.waitForSelector('[data-testid="use-logo-color-btn"]');
+    await page.locator('[data-testid="use-logo-color-btn"]').click();
+    const sampledAccent = await page
+      .locator('input[aria-label="Brand accent hex color"]')
+      .inputValue();
+    assert.match(sampledAccent, /^#[0-9a-f]{6}$/i);
+
+    // 3. Expand Import Colors / Tokens and paste Figma DTCG JSON
+    await page.locator('.sg-style-import-details summary').click();
+    await page.locator('[data-testid="style-tokens-input"]').fill(
+      JSON.stringify({
+        color: {
+          surface: { $value: '#0f172a' },
+          primary: { $value: '#0ea5e9' },
+        },
+      })
+    );
+    await page.waitForSelector('[data-testid="imported-swatch-pill"]');
+    await page.locator('[data-testid="imported-swatch-pill"]').first().click();
+    assert.equal(
+      await page.locator('input[aria-label="Brand accent hex color"]').inputValue(),
+      '#0ea5e9'
+    );
+    await page.locator('[data-testid="apply-suggested-theme-btn"]').click();
+    assert.equal(
+      await page.locator('.sg-app-shell').getAttribute('data-sg-theme'),
+      'midnight-slate'
+    );
+
+    // 4. Import .stepguide-kit.json and verify fields + theme update, then Export Kit (.json)
+    await page.locator('input[data-testid="brand-kit-input"]').setInputFiles(kitPath);
+    await page.waitForFunction(
+      () =>
+        document.querySelector('input[aria-label="Brand accent hex color"]')?.value === '#7c3aed'
+    );
+    assert.equal(
+      await page.locator('.sg-app-shell').getAttribute('data-sg-theme'),
+      'warm-editorial'
+    );
+
+    const kitDownloadPromise = page.waitForEvent('download');
+    await page.locator('[data-testid="export-brand-kit-btn"]').click();
+    const kitDownload = await kitDownloadPromise;
+    assert.ok(kitDownload.suggestedFilename().endsWith('.stepguide-kit.json'));
+
+    assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join('; ')}`);
     await context.close();
   });
 });

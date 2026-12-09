@@ -342,3 +342,21 @@ export function IconMinimize({ size = 15, className }: IconProps): JSX.Element {
     </svg>
   );
 }
+
+export function IconHome({ size = 15, className }: IconProps): JSX.Element {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M3 10.5L12 3l9 7.5" />
+      <path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5" />
+    </svg>
+  );
+}
+
+export function IconBookOpen({ size = 15, className }: IconProps): JSX.Element {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M2 4h7a3 3 0 0 1 3 3v13a2 2 0 0 0-2-2H2z" />
+      <path d="M22 4h-7a3 3 0 0 0-3 3v13a2 2 0 0 1 2-2h8z" />
+    </svg>
+  );
+}

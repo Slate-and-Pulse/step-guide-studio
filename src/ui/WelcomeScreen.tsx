@@ -1,11 +1,13 @@
 import type { JSX } from 'preact';
 import { STARTER_DEMOS } from '../core/demos.js';
+import { BUILT_IN_HELP_GUIDES } from '../core/helpGuides.js';
 import type { GuideThemeId, StepGuideV1 } from '../core/schema.js';
 import { type GuideTemplate, WORKFLOW_TEMPLATES } from '../core/templates.js';
 import { THEME_LIST } from '../core/themes.js';
 import type { SavedGuideSummary } from '../web/localStore.js';
 import { BrandLogoMark } from './BrandLogoMark.js';
 import {
+  IconBookOpen,
   IconEdit,
   IconFolderOpen,
   IconImage,
@@ -23,9 +25,11 @@ export interface WelcomeScreenProps {
   onDismissError: () => void;
   onSelectTheme: (themeId: GuideThemeId) => void;
   onOpenProDialog: () => void;
+  onOpenHelpGuide: (guideId: string) => void;
   onStartBlank: () => void;
   onOpenProjectFile: () => void;
   onUploadScreenshot: () => void;
+  onImportZipBundle: () => void;
   onLoadTemplate: (template: GuideTemplate) => void;
   onLoadDemo: (demo: StepGuideV1, mode: 'edit' | 'preview') => void;
   onOpenSavedGuide: (id: string) => void;
@@ -41,9 +45,11 @@ export function WelcomeScreen({
   onDismissError,
   onSelectTheme,
   onOpenProDialog,
+  onOpenHelpGuide,
   onStartBlank,
   onOpenProjectFile,
   onUploadScreenshot,
+  onImportZipBundle,
   onLoadTemplate,
   onLoadDemo,
   onOpenSavedGuide,
@@ -69,7 +75,16 @@ export function WelcomeScreen({
             </span>
           )}
         </div>
-        <div class="sg-welcome-theme-row" role="group" aria-label="Theme and Pro">
+        <div class="sg-welcome-theme-row" role="group" aria-label="Guides, theme, and Pro">
+          <button
+            type="button"
+            class="sg-btn sg-btn-ghost sg-btn-xs"
+            data-testid="welcome-open-guides-btn"
+            onClick={() => onOpenHelpGuide(BUILT_IN_HELP_GUIDES[0]!.id)}
+          >
+            <IconBookOpen size={13} />
+            <span>How It Works</span>
+          </button>
           <button
             type="button"
             class={isPro ? 'sg-btn sg-btn-ghost sg-btn-xs sg-pro-top-btn sg-pro-top-active' : 'sg-btn sg-btn-secondary sg-btn-xs sg-pro-top-btn'}
@@ -128,6 +143,30 @@ export function WelcomeScreen({
             </div>
           </div>
 
+          <ol class="sg-welcome-intro-strip" aria-label="How Step Guide Studio works in 3 steps">
+            <li class="sg-welcome-intro-step">
+              <span class="sg-welcome-intro-num" aria-hidden="true">1</span>
+              <div>
+                <strong>Capture or import</strong>
+                <span>Paste screenshots, add notes/code/SVG diagrams, or drop a Canva/Figma .zip bundle.</span>
+              </div>
+            </li>
+            <li class="sg-welcome-intro-step">
+              <span class="sg-welcome-intro-num" aria-hidden="true">2</span>
+              <div>
+                <strong>Annotate &amp; protect</strong>
+                <span>Place click hotspots, arrows, interactive widgets, and permanently baked privacy blur.</span>
+              </div>
+            </li>
+            <li class="sg-welcome-intro-step">
+              <span class="sg-welcome-intro-num" aria-hidden="true">3</span>
+              <div>
+                <strong>Share offline</strong>
+                <span>Export one self-contained interactive HTML file, PDF, Word, PowerPoint, or Markdown.</span>
+              </div>
+            </li>
+          </ol>
+
           <div class="sg-welcome-actions">
             <button
               type="button"
@@ -153,7 +192,21 @@ export function WelcomeScreen({
               </span>
               <span class="sg-welcome-action-copy">
                 <strong>Start from Screenshot</strong>
-                <span>Pick images (PNG, JPG, WebP) from your computer</span>
+                <span>Pick images (PNG, JPG, WebP, SVG) from your computer</span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              class="sg-welcome-action-card sg-welcome-action-wide"
+              onClick={onImportZipBundle}
+            >
+              <span class="sg-welcome-action-icon" aria-hidden="true">
+                <IconFolderOpen size={18} />
+              </span>
+              <span class="sg-welcome-action-copy">
+                <strong>Import Image Bundle (.zip)</strong>
+                <span>Turn Canva or Figma multi-page exports into ordered steps</span>
               </span>
             </button>
 
@@ -184,6 +237,39 @@ export function WelcomeScreen({
                 <span>Try the 8-step travel expense guide with click targets &amp; privacy blur</span>
               </span>
             </button>
+          </div>
+        </section>
+
+        <section
+          class="sg-welcome-section"
+          aria-labelledby="sg-welcome-guides-heading"
+          data-testid="welcome-help-guides"
+        >
+          <div class="sg-welcome-section-head">
+            <h2 id="sg-welcome-guides-heading" class="sg-welcome-section-title">
+              <IconBookOpen size={14} />
+              <span>Learn Step Guide Studio</span>
+            </h2>
+            <span class="sg-welcome-section-hint">
+              Short interactive guides to sections and features
+            </span>
+          </div>
+          <div class="sg-welcome-guides-grid">
+            {BUILT_IN_HELP_GUIDES.map(item => (
+              <button
+                key={item.id}
+                type="button"
+                class="sg-welcome-list-card sg-welcome-guide-card"
+                data-testid={`welcome-guide-${item.id}`}
+                onClick={() => onOpenHelpGuide(item.id)}
+              >
+                <div class="sg-welcome-list-card-top">
+                  <strong>{item.title}</strong>
+                  <span class="sg-template-badge">{item.badge}</span>
+                </div>
+                <span class="sg-welcome-list-card-meta">{item.summary}</span>
+              </button>
+            ))}
           </div>
         </section>
 
@@ -289,7 +375,7 @@ export function WelcomeScreen({
         <footer class="sg-welcome-footer">
           <span>
             Tip: Paste a screenshot with <kbd>Ctrl</kbd>+<kbd>V</kbd> or drag a{' '}
-            <code>.stepguide</code> file anywhere on this screen to begin immediately.
+            <code>.stepguide</code> file or <code>.zip</code> image bundle anywhere on this screen to begin immediately.
           </span>
         </footer>
       </main>

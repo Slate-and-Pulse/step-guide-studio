@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { inflateRawSync } from 'node:zlib';
 import { STARTER_DEMOS } from '../core/demos.js';
 import {
   type AnnotationColor,
@@ -42,7 +43,14 @@ import {
 } from '../export/htmlExporter.js';
 import { exportGuideToMarkdown } from '../export/markdownExporter.js';
 import { runStdioMcpServer } from '../mcp/mcpServer.js';
+import { readImageDimensionsFromBuffer as readSharedImageDimensions } from '../media/imageDimensions.js';
 import { bakeStepGuideRedactionsInNode } from '../media/nodeRedactionBaker.js';
+import {
+  compareNaturalPaths,
+  detectBundleAssetMime,
+  filenameToStepTitle,
+  readImageBundleFromZip,
+} from '../media/zipReader.js';
 
 declare const __APP_VERSION__: string | undefined;
 
@@ -268,6 +276,7 @@ Usage:
             [--code "<Snippet>"] [--code-file ./snippet.sh] [--lang bash] [--caption "..."]
             [--svg "<svg>...</svg>"] [--svg-file ./diagram.svg]
   stepguide edit <file.stepguide> --ops <ops.json>
+  stepguide import-images <dir-or-zip> --guide <file.stepguide> [--create] [--title "<Title>"] [--theme paper-light] [--inline] [--svg-as-image]
   stepguide validate <file.stepguide> [--fix]
   stepguide export-html <file.stepguide> -o <out.html> [--mode tour|guide] [--password <pw>] [--bake] [--allow-unbaked]
   stepguide export-docx <file.stepguide> -o <out.docx> [--bake] [--allow-unbaked]
@@ -973,6 +982,202 @@ export async function runCli(argv: string[]): Promise<number> {
           ok: true,
           output: absOut,
           assetsWritten: result.assets.length,
+        })
+      );
+      return 0;
+    }
+
+    if (command === 'import-images') {
+      const { values, positionals } = parseArgs({
+        args: rest,
+        allowPositionals: true,
+        options: {
+          guide: { type: 'string', short: 'g' },
+          output: { type: 'string', short: 'o' },
+          create: { type: 'boolean', default: false },
+          title: { type: 'string' },
+          theme: { type: 'string' },
+          inline: { type: 'boolean', default: false },
+          'svg-as-image': { type: 'boolean', default: false },
+        },
+      });
+      const sourcePath = positionals[0];
+      const guidePath = values.guide || values.output;
+      if (!sourcePath || !guidePath) {
+        throw new Error(
+          'Usage: stepguide import-images <dir-or-zip> --guide <file.stepguide> [--create] [--title "<Title>"] [--inline] [--svg-as-image]'
+        );
+      }
+
+      const absSource = path.resolve(sourcePath);
+      if (!fs.existsSync(absSource)) {
+        throw new Error(`Source path not found: ${absSource}`);
+      }
+
+      const svgAsImage = Boolean(values['svg-as-image']);
+      const stat = fs.statSync(absSource);
+      const isZip = stat.isFile() && /\.zip$/i.test(absSource);
+      if (!stat.isDirectory() && !isZip) {
+        throw new Error(
+          `Unsupported source "${sourcePath}". Expected a directory of images/SVGs or a .zip archive.`
+        );
+      }
+
+      type CliImportAsset = {
+        filename: string;
+        title: string;
+        mimeType: MediaMimeType;
+        kind: 'image' | 'diagram';
+        data: Uint8Array;
+        diskPath?: string;
+      };
+
+      const assets: CliImportAsset[] = [];
+      const warnings: string[] = [];
+
+      if (isZip) {
+        const zipBytes = new Uint8Array(fs.readFileSync(absSource));
+        const bundle = await readImageBundleFromZip(zipBytes, {
+          svgAsImage,
+          inflateRaw: (compressed, maxBytes) =>
+            new Uint8Array(inflateRawSync(compressed, { maxOutputLength: maxBytes })),
+        });
+        warnings.push(...bundle.warnings);
+        for (const item of bundle.assets) {
+          assets.push({
+            filename: item.filename,
+            title: item.title,
+            mimeType: item.mimeType,
+            kind: item.kind,
+            data: item.data,
+          });
+        }
+      } else {
+        const dirEntries = fs
+          .readdirSync(absSource, { withFileTypes: true })
+          .filter(entry => entry.isFile() && !entry.name.startsWith('.'))
+          .map(entry => entry.name)
+          .filter(name => detectBundleAssetMime(name) !== null)
+          .sort(compareNaturalPaths);
+
+        for (let i = 0; i < dirEntries.length; i += 1) {
+          const name = dirEntries[i]!;
+          const full = path.join(absSource, name);
+          const mimeType = detectBundleAssetMime(name) ?? 'image/png';
+          const isSvg = mimeType === 'image/svg+xml';
+          assets.push({
+            filename: name,
+            title: filenameToStepTitle(name, i + 1),
+            mimeType,
+            kind: isSvg && !svgAsImage ? 'diagram' : 'image',
+            data: new Uint8Array(fs.readFileSync(full)),
+            diskPath: full,
+          });
+        }
+      }
+
+      if (assets.length === 0) {
+        throw new Error(
+          `No supported images or SVGs (.png, .jpg, .jpeg, .webp, .svg) found in "${sourcePath}".`
+        );
+      }
+
+      const absGuide = path.resolve(guidePath);
+      let guide: StepGuideV1;
+      if (values.create || !fs.existsSync(absGuide)) {
+        if (!values.create && !fs.existsSync(absGuide)) {
+          throw new Error(
+            `Guide file not found: ${absGuide}. Pass --create to create a new .stepguide file.`
+          );
+        }
+        const defaultTitle =
+          values.title?.trim() || filenameToStepTitle(path.basename(absSource), 1);
+        guide = createEmptyGuide({
+          title: defaultTitle,
+          theme: (values.theme as GuideThemeId) || 'paper-light',
+        });
+      } else {
+        guide = loadGuideFile(absGuide);
+      }
+
+      // Replace a single untouched placeholder step cleanly
+      if (
+        guide.steps.length === 1 &&
+        !guide.steps[0]!.media &&
+        !guide.steps[0]!.diagramSvg?.trim() &&
+        !guide.steps[0]!.codeBlock?.code?.trim() &&
+        !guide.steps[0]!.bodyMarkdown?.trim() &&
+        guide.steps[0]!.annotations.length === 0 &&
+        (!guide.steps[0]!.widgets || guide.steps[0]!.widgets.length === 0)
+      ) {
+        guide.steps = [];
+      }
+
+      const guideDir = path.dirname(absGuide);
+      const decoder = new TextDecoder('utf-8', { fatal: false });
+      let imageCount = 0;
+      let diagramCount = 0;
+
+      for (const asset of assets) {
+        const id = nextStepId(guide.steps);
+        if (asset.kind === 'diagram') {
+          const safeSvg = sanitizeSvgMarkup(decoder.decode(asset.data)).svg;
+          if (!/<svg\b/i.test(safeSvg)) {
+            warnings.push(`Skipped invalid SVG "${asset.filename}".`);
+            continue;
+          }
+          diagramCount += 1;
+          guide.steps.push({
+            id,
+            kind: 'diagram',
+            title: asset.title,
+            diagramSvg: safeSvg,
+            annotations: [],
+            metadata: { source: 'manual' },
+          });
+        } else {
+          const buf = Buffer.from(asset.data);
+          const dims = readSharedImageDimensions(buf, asset.mimeType);
+          let src: string;
+          if (isZip || values.inline || !asset.diskPath) {
+            if (asset.mimeType === 'image/svg+xml') {
+              const safeSvg = sanitizeSvgMarkup(buf.toString('utf8')).svg;
+              src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(safeSvg)}`;
+            } else {
+              src = `data:${asset.mimeType};base64,${buf.toString('base64')}`;
+            }
+          } else {
+            const rel = path.relative(guideDir, asset.diskPath).split(path.sep).join('/');
+            src = rel.startsWith('.') ? rel : `./${rel}`;
+          }
+          imageCount += 1;
+          guide.steps.push({
+            id,
+            kind: 'image',
+            title: asset.title,
+            media: {
+              src,
+              mimeType: asset.mimeType,
+              width: dims.width,
+              height: dims.height,
+              alt: asset.title,
+            },
+            annotations: [],
+            metadata: { source: 'manual' },
+          });
+        }
+      }
+
+      saveGuideFile(absGuide, guide);
+      console.log(
+        JSON.stringify({
+          ok: true,
+          file: absGuide,
+          imported: imageCount + diagramCount,
+          images: imageCount,
+          diagrams: diagramCount,
+          totalSteps: guide.steps.length,
+          warnings,
         })
       );
       return 0;

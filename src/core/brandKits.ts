@@ -1,4 +1,12 @@
 import type { GuideBrand } from './schema.js';
+export {
+  STEPGUIDE_KIT_FILE_TYPE,
+  STEPGUIDE_KIT_SCHEMA_VERSION,
+  type StepGuideBrandKitFile,
+  type ValidatedBrandKitImport,
+  serializeBrandKitFile,
+  validateBrandKitImport,
+} from './styleImport.js';
 
 export interface SavedBrandKit {
   id: string;

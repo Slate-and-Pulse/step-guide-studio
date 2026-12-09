@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import { deflateRawSync, inflateRawSync } from 'node:zlib';
 
 import {
   COORD_MAX,
@@ -18,6 +19,7 @@ import {
   toPermille,
 } from '../src/core/schema.js';
 import { STARTER_DEMOS } from '../src/core/demos.js';
+import { BUILT_IN_HELP_GUIDES } from '../src/core/helpGuides.js';
 import { WORKFLOW_TEMPLATES } from '../src/core/templates.js';
 import {
   createCompactDigest,
@@ -73,6 +75,20 @@ import {
 import { isWebviewToExtensionMessage } from '../src/vscode/protocol.js';
 import { decodePngToRgba, encodeRgbaToPng } from '../src/media/nodePngCodec.js';
 import { bakeStepGuideRedactionsInNode } from '../src/media/nodeRedactionBaker.js';
+import { extractDominantBrandColorFromRgba } from '../src/media/colorSampler.js';
+import {
+  compareNaturalPaths,
+  filenameToStepTitle,
+  readImageBundleFromZip,
+  readZipArchive,
+} from '../src/media/zipReader.js';
+import { buildZipArchive, crc32 } from '../src/export/zipWriter.js';
+import {
+  parseStyleTokensInput,
+  sanitizeBrandLogoSrc,
+  serializeBrandKitFile,
+  validateBrandKitImport,
+} from '../src/core/styleImport.js';
 import { handleMcpRequest } from '../src/mcp/mcpServer.js';
 
 describe('Schema v1 determinism and coordinate normalization', () => {
@@ -2104,6 +2120,356 @@ describe('v0.3.3 Step Widgets, Sanitization, Exporters & Sidecar Attachments', (
       assert.ok(exportStr.includes('"docx"') && exportStr.includes('"pptx"'));
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
+function buildDeflatedZipForTest(
+  entries: Array<{ name: string; data: Uint8Array; deflate?: boolean }>
+): Uint8Array {
+  const enc = new TextEncoder();
+  const localParts: Uint8Array[] = [];
+  const centralParts: Uint8Array[] = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    const nameBytes = enc.encode(entry.name);
+    const uncompressed = entry.data;
+    const useDeflate = Boolean(entry.deflate);
+    const payload = useDeflate ? new Uint8Array(deflateRawSync(uncompressed)) : uncompressed;
+    const method = useDeflate ? 8 : 0;
+    const crc = crc32(uncompressed);
+
+    const localHeader = new Uint8Array(30 + nameBytes.byteLength);
+    const lv = new DataView(localHeader.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0x0800, true);
+    lv.setUint16(8, method, true);
+    lv.setUint32(14, crc, true);
+    lv.setUint32(18, payload.byteLength, true);
+    lv.setUint32(22, uncompressed.byteLength, true);
+    lv.setUint16(26, nameBytes.byteLength, true);
+    localHeader.set(nameBytes, 30);
+    localParts.push(localHeader, payload);
+
+    const centralHeader = new Uint8Array(46 + nameBytes.byteLength);
+    const cv = new DataView(centralHeader.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0x0800, true);
+    cv.setUint16(10, method, true);
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, payload.byteLength, true);
+    cv.setUint32(24, uncompressed.byteLength, true);
+    cv.setUint16(28, nameBytes.byteLength, true);
+    cv.setUint32(42, offset, true);
+    centralHeader.set(nameBytes, 46);
+    centralParts.push(centralHeader);
+
+    offset += localHeader.byteLength + payload.byteLength;
+  }
+
+  const centralSize = centralParts.reduce((s, p) => s + p.byteLength, 0);
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, entries.length, true);
+  ev.setUint16(10, entries.length, true);
+  ev.setUint32(12, centralSize, true);
+  ev.setUint32(16, offset, true);
+
+  const out = new Uint8Array(offset + centralSize + 22);
+  let cursor = 0;
+  for (const p of localParts) {
+    out.set(p, cursor);
+    cursor += p.byteLength;
+  }
+  for (const p of centralParts) {
+    out.set(p, cursor);
+    cursor += p.byteLength;
+  }
+  out.set(eocd, cursor);
+  return out;
+}
+
+describe('v0.3.4 Offline Asset Bundle (.zip), Color Sampler, Style Tokens & Brand Kit Import', () => {
+  it('derives clean human-readable step titles from Canva/Figma filenames', () => {
+    assert.equal(filenameToStepTitle('01-welcome-screen.png'), 'Welcome screen');
+    assert.equal(filenameToStepTitle('Frame 3.svg'), 'Frame 3');
+    assert.equal(filenameToStepTitle('slides/02_Configure_SSO.webp'), 'Configure SSO');
+    assert.equal(filenameToStepTitle('1.png'), 'Step 1');
+    assert.equal(filenameToStepTitle('10. Final Review.jpg'), 'Final Review');
+    assert.equal(filenameToStepTitle('IMG_0012.PNG'), 'IMG 0012');
+  });
+
+  it('sorts paths in natural numeric order (1, 2, 10 rather than 1, 10, 2)', () => {
+    const names = ['10.png', '2.png', '1.png', 'Frame 12.svg', 'Frame 2.svg'];
+    names.sort(compareNaturalPaths);
+    assert.deepEqual(names, ['1.png', '2.png', '10.png', 'Frame 2.svg', 'Frame 12.svg']);
+  });
+
+  it('reads Stored and Deflate ZIP image bundles, skips OS metadata & zip-slip, and maps SVG to diagram', async () => {
+    const pngBytes = new Uint8Array(
+      encodeRgbaToPng(
+        new Uint8ClampedArray([
+          255, 0, 0, 255, 255, 0, 0, 255,
+          255, 0, 0, 255, 255, 0, 0, 255,
+        ]),
+        2,
+        2
+      )
+    );
+    const svgBytes = new TextEncoder().encode(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60"><rect width="120" height="60" fill="#2563eb"/></svg>'
+    );
+
+    const zipBytes = buildDeflatedZipForTest([
+      { name: '10-summary.png', data: pngBytes, deflate: true },
+      { name: '__MACOSX/._1-intro.png', data: pngBytes, deflate: false },
+      { name: '.DS_Store', data: new Uint8Array([1, 2, 3]), deflate: false },
+      { name: '../evil.png', data: pngBytes, deflate: false },
+      { name: 'notes.txt', data: new TextEncoder().encode('ignore me'), deflate: true },
+      { name: '2-architecture.svg', data: svgBytes, deflate: true },
+      { name: '1-intro.png', data: pngBytes, deflate: false },
+    ]);
+
+    const bundle = await readImageBundleFromZip(zipBytes);
+    assert.equal(bundle.assets.length, 3);
+    assert.deepEqual(
+      bundle.assets.map(a => ({ filename: a.filename, title: a.title, kind: a.kind })),
+      [
+        { filename: '1-intro.png', title: 'Intro', kind: 'image' },
+        { filename: '2-architecture.svg', title: 'Architecture', kind: 'diagram' },
+        { filename: '10-summary.png', title: 'Summary', kind: 'image' },
+      ]
+    );
+    assert.ok(bundle.warnings.some(w => w.includes('../evil.png')));
+    assert.ok(bundle.skippedCount >= 4);
+
+    // Optional svgAsImage mode keeps SVGs as image steps
+    const asImageBundle = await readImageBundleFromZip(zipBytes, {
+      svgAsImage: true,
+      inflateRaw: (buf, maxBytes) =>
+        new Uint8Array(inflateRawSync(buf, { maxOutputLength: maxBytes })),
+    });
+    assert.equal(asImageBundle.assets[1]!.kind, 'image');
+  });
+
+  it('enforces ZIP size-cap and file-count guards and detects CRC corruption', async () => {
+    const big = new Uint8Array(4096).fill(65);
+    const zipBytes = buildZipArchive([
+      { name: '1.png', data: big },
+      { name: '2.png', data: big },
+    ]);
+
+    await assert.rejects(
+      () => readZipArchive(zipBytes, { maxFiles: 1 }),
+      /maximum allowed is 1/
+    );
+    await assert.rejects(
+      () => readZipArchive(zipBytes, { maxTotalBytes: 2048 }),
+      /size limit/
+    );
+
+    // Corrupt a payload byte and verify CRC check rejects it
+    const corrupted = zipBytes.slice();
+    corrupted[45] = (corrupted[45]! + 1) & 0xff;
+    await assert.rejects(() => readZipArchive(corrupted), /CRC-32 mismatch/);
+  });
+
+  it('extracts dominant non-neutral brand color from RGBA buffers and ignores monochrome grays', () => {
+    // 8x8 image: mostly white background, some black text, 18 vivid indigo pixels (#4f46e5)
+    const width = 8;
+    const height = 8;
+    const rgba = new Uint8Array(width * height * 4);
+    for (let i = 0; i < width * height; i += 1) {
+      const idx = i * 4;
+      if (i < 16) {
+        // Transparent margin
+        rgba[idx] = 0;
+        rgba[idx + 1] = 255;
+        rgba[idx + 2] = 0;
+        rgba[idx + 3] = 0;
+      } else if (i < 34) {
+        // Vivid brand color #4f46e5 (79, 70, 229)
+        rgba[idx] = 79;
+        rgba[idx + 1] = 70;
+        rgba[idx + 2] = 229;
+        rgba[idx + 3] = 255;
+      } else if (i < 44) {
+        // Near-black text
+        rgba[idx] = 15;
+        rgba[idx + 1] = 15;
+        rgba[idx + 2] = 15;
+        rgba[idx + 3] = 255;
+      } else {
+        // White background
+        rgba[idx] = 255;
+        rgba[idx + 1] = 255;
+        rgba[idx + 2] = 255;
+        rgba[idx + 3] = 255;
+      }
+    }
+    const sampled = extractDominantBrandColorFromRgba(rgba, width, height);
+    assert.equal(sampled, '#4f46e5');
+
+    // Pure grayscale logo returns null
+    const gray = new Uint8Array(4 * 4 * 4);
+    for (let i = 0; i < 16; i += 1) {
+      const idx = i * 4;
+      const v = (i * 16) % 256;
+      gray[idx] = v;
+      gray[idx + 1] = v;
+      gray[idx + 2] = v;
+      gray[idx + 3] = 255;
+    }
+    assert.equal(extractDominantBrandColorFromRgba(gray, 4, 4), null);
+  });
+
+  it('parses CSS custom properties and Figma DTCG Design Tokens JSON with theme suggestions', () => {
+    const cssRes = parseStyleTokensInput(`
+      :root {
+        --bg-page: #0f172a;
+        --brand-primary: #2563eb;
+        --accent-green: rgb(16, 185, 129);
+      }
+    `);
+    assert.equal(cssRes.sourceFormat, 'css');
+    assert.equal(cssRes.suggestedTheme, 'midnight-slate');
+    assert.equal(cssRes.swatches[0]!.hex, '#2563eb');
+    assert.ok(cssRes.swatches.some(s => s.hex === '#10b981'));
+
+    const dtcgRes = parseStyleTokensInput(
+      JSON.stringify({
+        color: {
+          surface: { $value: '#f8fafc', $type: 'color' },
+          primary: { $value: '#E11D48', $type: 'color' },
+          secondary: { $value: '#0ea5e9', $type: 'color' },
+        },
+      })
+    );
+    assert.equal(dtcgRes.sourceFormat, 'dtcg-json');
+    assert.equal(dtcgRes.suggestedTheme, 'paper-light');
+    assert.equal(dtcgRes.swatches[0]!.hex, '#e11d48');
+    assert.ok(dtcgRes.swatches.some(s => s.hex === '#0ea5e9'));
+  });
+
+  it('serializes and strictly validates .stepguide-kit.json imports (sanitizing SVG logos and unsafe links)', () => {
+    const serialized = serializeBrandKitFile(
+      'Acme Corp',
+      {
+        accentColor: '#1d4ed8',
+        footerText: 'Internal Ops Handbook',
+        ctaLabel: 'Open Support',
+        ctaUrl: 'https://support.example.com',
+      },
+      'warm-editorial'
+    );
+    const roundTrip = validateBrandKitImport(JSON.parse(serialized));
+    assert.equal(roundTrip.valid, true);
+    assert.equal(roundTrip.kit?.name, 'Acme Corp');
+    assert.equal(roundTrip.kit?.theme, 'warm-editorial');
+    assert.equal(roundTrip.kit?.brand.accentColor, '#1d4ed8');
+    assert.equal(roundTrip.kit?.brand.ctaUrl, 'https://support.example.com');
+
+    // Reject javascript: URLs and strip <script> inside SVG data URIs
+    const maliciousSvg = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script><rect width="10" height="10"/></svg>';
+    const unsafeCheck = validateBrandKitImport({
+      type: 'stepguide-brand-kit',
+      name: 'Untrusted',
+      brand: {
+        accentColor: '#059669',
+        ctaUrl: 'javascript:alert(1)',
+        logoSrc: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(maliciousSvg)}`,
+      },
+    });
+    assert.equal(unsafeCheck.valid, true);
+    assert.equal(unsafeCheck.kit?.brand.ctaUrl, undefined);
+    assert.ok(unsafeCheck.kit?.brand.logoSrc);
+    assert.ok(!decodeURIComponent(unsafeCheck.kit!.brand.logoSrc!).includes('<script'));
+    assert.equal(sanitizeBrandLogoSrc('http://insecure.example.com/logo.png'), null);
+    assert.equal(sanitizeBrandLogoSrc('javascript:alert(1)'), null);
+  });
+
+  it('CLI stepguide import-images builds an ordered .stepguide from a Deflate ZIP and a directory', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stepguide-import-cli-'));
+    try {
+      const pngBytes = new Uint8Array(
+        encodeRgbaToPng(new Uint8ClampedArray(16 * 12 * 4).fill(200), 16, 12)
+      );
+      const svgBytes = new TextEncoder().encode(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><circle cx="50" cy="50" r="30" fill="#2563eb"/></svg>'
+      );
+      const zipPath = path.join(tmpDir, 'canva-export.zip');
+      fs.writeFileSync(
+        zipPath,
+        buildDeflatedZipForTest([
+          { name: '10-publish.png', data: pngBytes, deflate: true },
+          { name: '2-diagram.svg', data: svgBytes, deflate: true },
+          { name: '1-welcome.png', data: pngBytes, deflate: true },
+        ])
+      );
+
+      const guidePath = path.join(tmpDir, 'imported.stepguide');
+      const stdout = execFileSync(
+        process.execPath,
+        [
+          path.resolve('dist/cli.js'),
+          'import-images',
+          zipPath,
+          '--guide',
+          guidePath,
+          '--create',
+          '--title',
+          'Canva Deck Walkthrough',
+        ],
+        { encoding: 'utf8' }
+      );
+      const res = JSON.parse(stdout) as { ok: boolean; imported: number; images: number; diagrams: number };
+      assert.equal(res.ok, true);
+      assert.equal(res.imported, 3);
+      assert.equal(res.images, 2);
+      assert.equal(res.diagrams, 1);
+
+      const guide = JSON.parse(fs.readFileSync(guidePath, 'utf8')) as StepGuideV1;
+      assert.equal(guide.title, 'Canva Deck Walkthrough');
+      assert.equal(guide.steps.length, 3);
+      assert.deepEqual(
+        guide.steps.map(s => ({ title: s.title, kind: s.kind })),
+        [
+          { title: 'Welcome', kind: 'image' },
+          { title: 'Diagram', kind: 'diagram' },
+          { title: 'Publish', kind: 'image' },
+        ]
+      );
+      assert.equal(guide.steps[0]!.media?.width, 16);
+      assert.equal(guide.steps[0]!.media?.height, 12);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('validates all built-in evergreen App Guides cleanly with safe SVGs and unique IDs', () => {
+    assert.ok(BUILT_IN_HELP_GUIDES.length >= 4);
+    const seenIds = new Set<string>();
+    for (const meta of BUILT_IN_HELP_GUIDES) {
+      assert.ok(!seenIds.has(meta.id), `Duplicate help guide id: ${meta.id}`);
+      seenIds.add(meta.id);
+      const res = validateStepGuide(meta.guide, { fix: false });
+      assert.equal(
+        res.valid,
+        true,
+        `Help guide ${meta.id} failed validation: ${res.issues.map(i => i.message).join('; ')}`
+      );
+      assert.equal(res.issues.length, 0, `Unexpected issues in ${meta.id}`);
+      for (const step of meta.guide.steps) {
+        if (step.diagramSvg) {
+          const check = sanitizeSvgMarkup(step.diagramSvg);
+          assert.equal(check.modified, false, `SVG in ${meta.id}/${step.id} should already be clean`);
+        }
+      }
     }
   });
 });

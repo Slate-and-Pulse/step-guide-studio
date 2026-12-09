@@ -5,7 +5,13 @@ import {
   deleteBrandKit,
   loadSavedBrandKits,
   saveBrandKit,
+  serializeBrandKitFile,
+  validateBrandKitImport,
 } from '../core/brandKits.js';
+import {
+  type StyleTokenImportResult,
+  parseStyleTokensInput,
+} from '../core/styleImport.js';
 import {
   type ProLicensePayload,
   clearStoredLicenseKey,
@@ -14,6 +20,7 @@ import {
   verifyProLicenseKey,
 } from '../core/license.js';
 import { STARTER_DEMOS } from '../core/demos.js';
+import { BUILT_IN_HELP_GUIDES } from '../core/helpGuides.js';
 import { type GuideTemplate, WORKFLOW_TEMPLATES } from '../core/templates.js';
 import {
   type AnnotationColor,
@@ -40,7 +47,7 @@ import {
   getThemeCssVars,
   isHexColor,
 } from '../core/themes.js';
-import { validateStepGuide } from '../core/validate.js';
+import { sanitizeSvgMarkup, validateStepGuide } from '../core/validate.js';
 import { exportGuideToDocxBytes } from '../export/docxExporter.js';
 import {
   exportGuideToEncryptedHtml,
@@ -50,11 +57,15 @@ import {
 import { exportGuideToMarkdown } from '../export/markdownExporter.js';
 import { exportGuideToPptxBytes } from '../export/pptxExporter.js';
 import { exportGuideToVideoReel } from '../export/videoExporter.js';
+import { sampleBrandColorFromImageSource } from '../media/colorSampler.js';
 import {
   captureBrowserTabFrame,
+  compareNaturalPaths,
   downloadTextOrBlob,
+  filenameToStepTitle,
   readImageFileAsMedia,
 } from '../media/imageCodec.js';
+import { readImageBundleFromZip } from '../media/zipReader.js';
 import { bakeAndCompressImageDataUrl } from '../media/redactBaker.js';
 import { stripRedactionAnnotations } from '../media/redactPixels.js';
 import {
@@ -87,12 +98,14 @@ import {
 } from './hostAdapter.js';
 import {
   IconArrow,
+  IconBookOpen,
   IconCallout,
   IconEdit,
   IconExport,
   IconFilePlus,
   IconFolderOpen,
   IconHighlight,
+  IconHome,
   IconHotspot,
   IconImage,
   IconInfo,
@@ -111,6 +124,7 @@ import {
   IconUndo,
   IconZoomLoupe,
 } from './Icons.js';
+import { HelpGuidesDialog } from './HelpGuidesDialog.js';
 import { InspectorPanel } from './InspectorPanel.js';
 import { ProLicenseDialog } from './ProLicenseDialog.js';
 import { type EditorTool, StageCanvas } from './StageCanvas.js';
@@ -230,6 +244,30 @@ function nudgeAnnotationBy(
   }
 }
 
+function isEmptyPlaceholderGuide(guide: StepGuideV1): boolean {
+  if (guide.steps.length !== 1) return false;
+  const only = guide.steps[0]!;
+  return (
+    !only.media &&
+    !only.diagramSvg?.trim() &&
+    !only.codeBlock?.code?.trim() &&
+    !only.bodyMarkdown?.trim() &&
+    !only.callout?.text?.trim() &&
+    only.annotations.length === 0 &&
+    (!only.widgets || only.widgets.length === 0) &&
+    (!only.choices || only.choices.length === 0)
+  );
+}
+
+function isSvgImageFile(file: File): boolean {
+  return file.type === 'image/svg+xml' || /\.svg$/i.test(file.name);
+}
+
+function isSupportedImageOrSvgFile(file: File): boolean {
+  if (file.type.startsWith('image/')) return true;
+  return /\.(?:png|jpe?g|webp|svg)$/i.test(file.name);
+}
+
 export function EditorApp({
   initialGuide,
   initialReadOnlyUrl = null,
@@ -281,6 +319,15 @@ export function EditorApp({
     host?.initialBrandKits !== undefined ? host.initialBrandKits : loadSavedBrandKits()
   );
   const [newKitName, setNewKitName] = useState<string>('');
+  const [zipSvgAsImage, setZipSvgAsImage] = useState<boolean>(false);
+  const [sampledLogoColor, setSampledLogoColor] = useState<string | null>(null);
+  const [styleTokensText, setStyleTokensText] = useState<string>('');
+  const [styleTokenResult, setStyleTokenResult] = useState<StyleTokenImportResult | null>(null);
+  const [settingsNotice, setSettingsNotice] = useState<string | null>(null);
+  const [helpGuidesOpen, setHelpGuidesOpen] = useState<boolean>(false);
+  const [activeHelpGuideId, setActiveHelpGuideId] = useState<string>(
+    BUILT_IN_HELP_GUIDES[0]!.id
+  );
   const [exportEncryptEnabled, setExportEncryptEnabled] = useState<boolean>(false);
   const [exportPassword, setExportPassword] = useState<string>('');
   const [printGuide, setPrintGuide] = useState<StepGuideV1 | null>(null);
@@ -296,7 +343,9 @@ export function EditorApp({
 
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const replaceImageInputRef = useRef<HTMLInputElement | null>(null);
+  const zipInputRef = useRef<HTMLInputElement | null>(null);
   const projectInputRef = useRef<HTMLInputElement | null>(null);
+  const kitInputRef = useRef<HTMLInputElement | null>(null);
   const exportDialogRef = useRef<HTMLDialogElement | null>(null);
   const filesDialogRef = useRef<HTMLDialogElement | null>(null);
   const templatesDialogRef = useRef<HTMLDialogElement | null>(null);
@@ -304,6 +353,7 @@ export function EditorApp({
   const settingsDialogRef = useRef<HTMLDialogElement | null>(null);
   const shortcutsDialogRef = useRef<HTMLDialogElement | null>(null);
   const aboutDialogRef = useRef<HTMLDialogElement | null>(null);
+  const helpGuidesDialogRef = useRef<HTMLDialogElement | null>(null);
   const proDialogRef = useRef<HTMLDialogElement | null>(null);
   const clearDialogRef = useRef<HTMLDialogElement | null>(null);
   const logoInputRef = useRef<HTMLInputElement | null>(null);
@@ -317,6 +367,23 @@ export function EditorApp({
     const timer = window.setTimeout(() => setNewlyCreatedStepId(null), 1600);
     return () => window.clearTimeout(timer);
   }, [newlyCreatedStepId]);
+
+  useEffect(() => {
+    const logoSrc = guide.brand?.logoSrc?.trim();
+    if (!logoSrc) {
+      setSampledLogoColor(null);
+      return;
+    }
+    let cancelled = false;
+    void sampleBrandColorFromImageSource(logoSrc).then(hex => {
+      if (!cancelled) {
+        setSampledLogoColor(hex);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [guide.brand?.logoSrc]);
 
   useEffect(() => {
     if (!selectedStepId || workspaceMode !== 'edit') return;
@@ -449,6 +516,7 @@ export function EditorApp({
       attachDialogLightDismiss(settingsDialogRef.current),
       attachDialogLightDismiss(shortcutsDialogRef.current),
       attachDialogLightDismiss(aboutDialogRef.current),
+      attachDialogLightDismiss(helpGuidesDialogRef.current),
       attachDialogLightDismiss(proDialogRef.current),
       attachDialogLightDismiss(clearDialogRef.current),
     ];
@@ -846,22 +914,129 @@ export function EditorApp({
     [selectedStepId, commitGuide]
   );
 
+  const appendImportedStepsToGuide = useCallback(
+    (drafts: Array<Omit<StepItem, 'id'>>, summaryMessage: string) => {
+      if (drafts.length === 0) return;
+      let firstCreatedId = '';
+      commitGuide(prev => {
+        const replacePlaceholder = isEmptyPlaceholderGuide(prev);
+        const baseSteps = replacePlaceholder ? [] : [...prev.steps];
+        const added: StepItem[] = [];
+        for (const draft of drafts) {
+          const id = nextStepId([...baseSteps, ...added]);
+          if (!firstCreatedId) firstCreatedId = id;
+          added.push({ ...draft, id });
+        }
+        return {
+          ...prev,
+          steps: [...baseSteps, ...added],
+        };
+      });
+      if (firstCreatedId) {
+        setSelectedStepId(firstCreatedId);
+        setNewlyCreatedStepId(firstCreatedId);
+        setSelectedAnnotationId(null);
+      }
+      setStatusMessage(summaryMessage);
+    },
+    [commitGuide]
+  );
+
   const handleImportImageFiles = useCallback(
     async (files: FileList | File[], mode: 'add-or-fill' | 'replace') => {
-      const imageFiles = Array.from(files).filter(f => f.type.startsWith('image/'));
+      const imageFiles = Array.from(files)
+        .filter(isSupportedImageOrSvgFile)
+        .sort((a, b) => compareNaturalPaths(a.name, b.name));
       if (imageFiles.length === 0) return;
 
       setBusyKind('media');
-      setBusyMessage('Optimizing image locally...');
+      setBusyMessage(
+        imageFiles.length > 1
+          ? `Importing ${imageFiles.length} images locally...`
+          : 'Optimizing image locally...'
+      );
       try {
         if (showWelcome) {
           setShowWelcome(false);
           setHasEnteredEditor(true);
         }
-        for (let i = 0; i < imageFiles.length; i += 1) {
-          const media = await readImageFileAsMedia(imageFiles[i]!);
-          attachMediaToGuide(media, i === 0 ? mode : 'add-or-fill');
+        setWorkspaceMode('edit');
+
+        if (mode === 'replace') {
+          const first = imageFiles[0]!;
+          const media = await readImageFileAsMedia(first);
+          attachMediaToGuide(media, 'replace');
+          return;
         }
+
+        if (imageFiles.length === 1 && !isSvgImageFile(imageFiles[0]!)) {
+          const onlyFile = imageFiles[0]!;
+          const media = await readImageFileAsMedia(onlyFile);
+          if (isEmptyPlaceholderGuide(guideRef.current)) {
+            appendImportedStepsToGuide(
+              [
+                {
+                  kind: 'image',
+                  title: filenameToStepTitle(onlyFile.name, 1),
+                  media,
+                  annotations: [],
+                  metadata: { source: 'capture' },
+                },
+              ],
+              `Added "${filenameToStepTitle(onlyFile.name, 1)}".`
+            );
+          } else {
+            attachMediaToGuide(media, 'add-or-fill');
+          }
+          return;
+        }
+
+        const drafts: Array<Omit<StepItem, 'id'>> = [];
+        let imageCount = 0;
+        let diagramCount = 0;
+
+        for (let i = 0; i < imageFiles.length; i += 1) {
+          const file = imageFiles[i]!;
+          const title = filenameToStepTitle(file.name, i + 1);
+          if (imageFiles.length > 1) {
+            setBusyMessage(`Importing assets (${i + 1}/${imageFiles.length})...`);
+          }
+          if (isSvgImageFile(file) && !zipSvgAsImage) {
+            const rawSvg = await file.text();
+            const safeSvg = sanitizeSvgMarkup(rawSvg).svg;
+            if (!/<svg\b/i.test(safeSvg)) {
+              throw new Error(`"${file.name}" does not contain a valid <svg> graphic.`);
+            }
+            diagramCount += 1;
+            drafts.push({
+              kind: 'diagram',
+              title,
+              diagramSvg: safeSvg,
+              annotations: [],
+              metadata: { source: 'capture' },
+            });
+          } else {
+            const media = await readImageFileAsMedia(file, { alt: title });
+            imageCount += 1;
+            drafts.push({
+              kind: 'image',
+              title,
+              media,
+              annotations: [],
+              metadata: { source: 'capture' },
+            });
+          }
+        }
+
+        const parts: string[] = [];
+        if (imageCount > 0) parts.push(`${imageCount} image${imageCount === 1 ? '' : 's'}`);
+        if (diagramCount > 0) {
+          parts.push(`${diagramCount} SVG diagram${diagramCount === 1 ? '' : 's'}`);
+        }
+        appendImportedStepsToGuide(
+          drafts,
+          `Imported ${drafts.length} step${drafts.length === 1 ? '' : 's'} (${parts.join(', ')}).`
+        );
       } catch (err) {
         const msg = `Image import failed: ${err instanceof Error ? err.message : String(err)}`;
         setBannerError(msg);
@@ -871,8 +1046,163 @@ export function EditorApp({
         setBusyMessage(null);
       }
     },
-    [attachMediaToGuide]
+    [attachMediaToGuide, appendImportedStepsToGuide, showWelcome, zipSvgAsImage]
   );
+
+  const handleImportZipBundle = useCallback(
+    async (file: File) => {
+      setDialogError(null);
+      setBannerError(null);
+      setBusyKind('media');
+      setBusyMessage(`Reading "${file.name}" locally...`);
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const bundle = await readImageBundleFromZip(bytes, {
+          svgAsImage: zipSvgAsImage,
+        });
+        if (bundle.assets.length === 0) {
+          const msg = `No supported images or SVGs (.png, .jpg, .webp, .svg) found in "${file.name}".`;
+          if (filesDialogRef.current?.open) setDialogError(msg);
+          else setBannerError(msg);
+          setStatusMessage(msg);
+          return;
+        }
+
+        if (showWelcome) {
+          setShowWelcome(false);
+          setHasEnteredEditor(true);
+        }
+        setWorkspaceMode('edit');
+
+        const drafts: Array<Omit<StepItem, 'id'>> = [];
+        const decoder = new TextDecoder('utf-8', { fatal: false });
+        let imageCount = 0;
+        let diagramCount = 0;
+
+        for (let i = 0; i < bundle.assets.length; i += 1) {
+          const asset = bundle.assets[i]!;
+          setBusyMessage(`Importing bundle (${i + 1}/${bundle.assets.length}): ${asset.filename}`);
+          if (asset.kind === 'diagram') {
+            const rawSvg = decoder.decode(asset.data);
+            const safeSvg = sanitizeSvgMarkup(rawSvg).svg;
+            if (!/<svg\b/i.test(safeSvg)) {
+              continue;
+            }
+            diagramCount += 1;
+            drafts.push({
+              kind: 'diagram',
+              title: asset.title,
+              diagramSvg: safeSvg,
+              annotations: [],
+              metadata: { source: 'capture' },
+            });
+          } else {
+            const copyBytes = new Uint8Array(asset.data.byteLength);
+            copyBytes.set(asset.data);
+            const blob = new Blob([copyBytes], { type: asset.mimeType });
+            const media = await readImageFileAsMedia(blob, { alt: asset.title });
+            imageCount += 1;
+            drafts.push({
+              kind: 'image',
+              title: asset.title,
+              media,
+              annotations: [],
+              metadata: { source: 'capture' },
+            });
+          }
+        }
+
+        if (drafts.length === 0) {
+          const msg = `No valid image or SVG entries could be decoded from "${file.name}".`;
+          if (filesDialogRef.current?.open) setDialogError(msg);
+          else setBannerError(msg);
+          setStatusMessage(msg);
+          return;
+        }
+
+        const parts: string[] = [];
+        if (imageCount > 0) parts.push(`${imageCount} image${imageCount === 1 ? '' : 's'}`);
+        if (diagramCount > 0) {
+          parts.push(`${diagramCount} SVG diagram${diagramCount === 1 ? '' : 's'}`);
+        }
+        const summary = `Imported ${drafts.length} step${drafts.length === 1 ? '' : 's'} from "${file.name}" (${parts.join(', ')}).`;
+        appendImportedStepsToGuide(drafts, summary);
+        filesDialogRef.current?.close();
+      } catch (err) {
+        const msg = `ZIP bundle import failed: ${err instanceof Error ? err.message : String(err)}`;
+        if (filesDialogRef.current?.open) setDialogError(msg);
+        else setBannerError(msg);
+        setStatusMessage(msg);
+      } finally {
+        setBusyKind('none');
+        setBusyMessage(null);
+      }
+    },
+    [appendImportedStepsToGuide, showWelcome, zipSvgAsImage]
+  );
+
+  const handleImportBrandKitFile = useCallback(
+    async (file: File) => {
+      setDialogError(null);
+      setSettingsNotice(null);
+      try {
+        const text = await file.text();
+        const parsed = JSON.parse(text) as unknown;
+        const result = validateBrandKitImport(parsed);
+        if (!result.valid || !result.kit) {
+          const msg = result.errors[0] || 'Invalid .stepguide-kit.json file.';
+          if (settingsDialogRef.current?.open) setDialogError(msg);
+          else setBannerError(msg);
+          setStatusMessage(msg);
+          return;
+        }
+        const importedKit = result.kit;
+        const appliedBrand = structuredClone(importedKit.brand);
+        if (!isPro && appliedBrand.hideAttribution) {
+          delete appliedBrand.hideAttribution;
+        }
+
+        commitGuide(prev => ({
+          ...prev,
+          ...(importedKit.theme ? { theme: importedKit.theme } : {}),
+          brand: Object.keys(appliedBrand).length > 0 ? appliedBrand : prev.brand,
+        }));
+
+        if (isPro && Object.keys(appliedBrand).length > 0) {
+          const next = saveBrandKit(importedKit.name, appliedBrand, brandKits);
+          setBrandKits(next);
+          host?.saveBrandKits?.(next);
+        }
+
+        const warnNote =
+          result.warnings.length > 0 ? ` (${result.warnings.join(' ')})` : '';
+        const msg = `Imported Brand Kit "${importedKit.name}".${warnNote}`;
+        setSettingsNotice(msg);
+        setStatusMessage(msg);
+      } catch (err) {
+        const msg = `Brand Kit import failed: ${err instanceof Error ? err.message : String(err)}`;
+        if (settingsDialogRef.current?.open) setDialogError(msg);
+        else setBannerError(msg);
+        setStatusMessage(msg);
+      }
+    },
+    [brandKits, commitGuide, host, isPro]
+  );
+
+  const handleExportBrandKitFile = useCallback(() => {
+    const kitName =
+      newKitName.trim() || `${guideRef.current.title || 'Step Guide'} Brand Kit`;
+    const json = serializeBrandKitFile(
+      kitName,
+      guideRef.current.brand ?? {},
+      guideRef.current.theme
+    );
+    const filename = `${slugifyId(kitName, 'brand-kit')}.stepguide-kit.json`;
+    downloadTextOrBlob(filename, json, 'application/json;charset=utf-8');
+    const msg = `Exported Brand Kit (${filename}).`;
+    setSettingsNotice(msg);
+    setStatusMessage(msg);
+  }, [newKitName]);
 
   const handleLoadProjectFile = useCallback(
     async (file: File) => {
@@ -942,6 +1272,7 @@ export function EditorApp({
           settingsDialogRef.current?.open ||
           shortcutsDialogRef.current?.open ||
           aboutDialogRef.current?.open ||
+          helpGuidesDialogRef.current?.open ||
           proDialogRef.current?.open ||
           clearDialogRef.current?.open
       );
@@ -1495,13 +1826,21 @@ export function EditorApp({
   };
 
   const handleUploadBrandLogo = async (file: File) => {
+    setDialogError(null);
+    setSettingsNotice(null);
     try {
       const media = await readImageFileAsMedia(file, { maxWidth: 320, quality: 0.88 });
+      const sampled = await sampleBrandColorFromImageSource(media.src);
+      setSampledLogoColor(sampled);
       commitGuide(prev => ({
         ...prev,
         brand: { ...prev.brand, logoSrc: media.src },
       }));
-      setStatusMessage('Updated brand logo image locally.');
+      const msg = sampled
+        ? `Updated brand logo locally (detected brand color ${sampled}).`
+        : 'Updated brand logo image locally.';
+      setSettingsNotice(msg);
+      setStatusMessage(msg);
     } catch (err) {
       const msg = `Logo upload failed: ${err instanceof Error ? err.message : String(err)}`;
       setDialogError(msg);
@@ -1868,6 +2207,18 @@ export function EditorApp({
         e.preventDefault();
         setIsDragOverWindow(false);
         const files = Array.from(e.dataTransfer.files);
+        const kitFile = files.find(f => /\.stepguide-kit\.json$/i.test(f.name));
+        if (kitFile) {
+          void handleImportBrandKitFile(kitFile);
+          return;
+        }
+        const zipFile = files.find(
+          f => /\.zip$/i.test(f.name) || f.type === 'application/zip' || f.type === 'application/x-zip-compressed'
+        );
+        if (zipFile) {
+          void handleImportZipBundle(zipFile);
+          return;
+        }
         const projectFile = files.find(
           f => f.name.endsWith('.stepguide') || f.name.endsWith('.json')
         );
@@ -1926,10 +2277,35 @@ export function EditorApp({
         ref={logoInputRef}
         type="file"
         accept="image/png,image/jpeg,image/webp,image/svg+xml"
+        data-testid="brand-logo-input"
         hidden
         onChange={e => {
           const file = (e.currentTarget as HTMLInputElement).files?.[0];
           if (file) void handleUploadBrandLogo(file);
+          (e.currentTarget as HTMLInputElement).value = '';
+        }}
+      />
+      <input
+        ref={zipInputRef}
+        type="file"
+        accept=".zip,application/zip,application/x-zip-compressed"
+        data-testid="zip-bundle-input"
+        hidden
+        onChange={e => {
+          const file = (e.currentTarget as HTMLInputElement).files?.[0];
+          if (file) void handleImportZipBundle(file);
+          (e.currentTarget as HTMLInputElement).value = '';
+        }}
+      />
+      <input
+        ref={kitInputRef}
+        type="file"
+        accept=".stepguide-kit.json,.json,application/json"
+        data-testid="brand-kit-input"
+        hidden
+        onChange={e => {
+          const file = (e.currentTarget as HTMLInputElement).files?.[0];
+          if (file) void handleImportBrandKitFile(file);
           (e.currentTarget as HTMLInputElement).value = '';
         }}
       />
@@ -1946,6 +2322,11 @@ export function EditorApp({
             updateGuideTransient(prev => ({ ...prev, theme: themeId }));
           }}
           onOpenProDialog={() => openProModal()}
+          onOpenHelpGuide={guideId => {
+            setActiveHelpGuideId(guideId);
+            setHelpGuidesOpen(true);
+            helpGuidesDialogRef.current?.showModal();
+          }}
           onStartBlank={() => {
             const blank = createEmptyGuide({
               title: 'Untitled Step Guide',
@@ -1956,6 +2337,7 @@ export function EditorApp({
           }}
           onOpenProjectFile={() => projectInputRef.current?.click()}
           onUploadScreenshot={() => imageInputRef.current?.click()}
+          onImportZipBundle={() => zipInputRef.current?.click()}
           onLoadTemplate={tpl => {
             const fresh = tpl.create();
             resetWorkspaceWithGuide(fresh, null);
@@ -1996,6 +2378,21 @@ export function EditorApp({
           >
             <BrandLogoMark size={30} decorative={true} gradId="sg-header-orange" />
           </button>
+          {caps.canUseLibrary ? (
+            <button
+              type="button"
+              class="sg-header-icon-btn"
+              aria-label="Home & Welcome Screen"
+              title="Home & Welcome screen"
+              data-testid="header-home-btn"
+              onClick={() => {
+                void refreshSavedGuides();
+                setShowWelcome(true);
+              }}
+            >
+              <IconHome size={16} />
+            </button>
+          ) : null}
           <div class="sg-title-bar">
             <input
               type="text"
@@ -2015,7 +2412,11 @@ export function EditorApp({
               class="sg-title-edit-btn"
               aria-label="This guide settings"
               title="Guide settings (subtitle, author, frame, logo & footer)"
-              onClick={() => settingsDialogRef.current?.showModal()}
+              onClick={() => {
+                setDialogError(null);
+                setSettingsNotice(null);
+                settingsDialogRef.current?.showModal();
+              }}
             >
               <IconSettings size={14} />
             </button>
@@ -2133,6 +2534,20 @@ export function EditorApp({
             <button
               type="button"
               class="sg-header-icon-btn"
+              aria-label="App Guides & Help"
+              title="Interactive guides to Step Guide Studio"
+              data-testid="header-help-guides-btn"
+              onClick={() => {
+                setHelpGuidesOpen(true);
+                helpGuidesDialogRef.current?.showModal();
+              }}
+            >
+              <IconBookOpen size={16} />
+            </button>
+
+            <button
+              type="button"
+              class="sg-header-icon-btn"
               aria-label="More options and settings"
               title="More options, theme & shortcuts"
               {...({ popovertarget: 'sg-more-menu' } as Record<string, string>)}
@@ -2240,6 +2655,18 @@ export function EditorApp({
                 <IconSparkles size={15} />
                 <span>{isPro ? 'Pro License (Active)' : 'Step Guide Studio Pro'}</span>
                 {!isPro ? <span class="sg-pro-pill">PRO</span> : null}
+              </button>
+              <button
+                type="button"
+                class="sg-popover-item"
+                onClick={() => {
+                  closeMoreMenu();
+                  setHelpGuidesOpen(true);
+                  helpGuidesDialogRef.current?.showModal();
+                }}
+              >
+                <IconBookOpen size={15} />
+                <span>App Guides &amp; Walkthroughs</span>
               </button>
               <button
                 type="button"
@@ -2540,6 +2967,13 @@ export function EditorApp({
                       <button
                         type="button"
                         class="sg-btn"
+                        onClick={() => zipInputRef.current?.click()}
+                      >
+                        Import .zip Bundle
+                      </button>
+                      <button
+                        type="button"
+                        class="sg-btn"
                         onClick={() => handleAddStep('note')}
                       >
                         + Text
@@ -2656,6 +3090,13 @@ export function EditorApp({
             </button>
             <button
               type="button"
+              class="sg-btn"
+              onClick={() => zipInputRef.current?.click()}
+            >
+              Import Image Bundle (.zip)
+            </button>
+            <button
+              type="button"
               class="sg-btn sg-btn-ghost"
               onClick={() => {
                 filesDialogRef.current?.close();
@@ -2665,6 +3106,14 @@ export function EditorApp({
               Clear Current Guide
             </button>
           </div>
+          <label class="sg-checkbox-row sg-bundle-option-row">
+            <input
+              type="checkbox"
+              checked={zipSvgAsImage}
+              onChange={e => setZipSvgAsImage((e.currentTarget as HTMLInputElement).checked)}
+            />
+            <span>Import .svg files as raster image steps (unchecked keeps editable diagram steps)</span>
+          </label>
 
           {savedGuides.length > 0 ? (
             <>
@@ -2826,7 +3275,7 @@ export function EditorApp({
               <div class="sg-about-name-row">
                 <strong>Step Guide Studio</strong>
                 <span class="sg-about-version">
-                  v{typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.3.2'}
+                  v{typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.3.4'}
                 </span>
               </div>
               <p class="sg-about-tagline">
@@ -2848,6 +3297,17 @@ export function EditorApp({
 
           <div class="sg-about-footer">
             <div class="sg-dialog-actions-row">
+              <button
+                type="button"
+                class="sg-btn sg-btn-secondary sg-btn-sm"
+                onClick={() => {
+                  aboutDialogRef.current?.close();
+                  setHelpGuidesOpen(true);
+                  helpGuidesDialogRef.current?.showModal();
+                }}
+              >
+                Open App Guides
+              </button>
               <a
                 href="https://stepguide.studio"
                 target="_blank"
@@ -2893,6 +3353,17 @@ export function EditorApp({
         </div>
 
         <div class="sg-dialog-body">
+          {dialogError ? (
+            <div class="sg-dialog-error" role="alert">
+              {dialogError}
+            </div>
+          ) : null}
+          {settingsNotice ? (
+            <div class="sg-settings-notice" role="status">
+              {settingsNotice}
+            </div>
+          ) : null}
+
           <label class="sg-field">
             <span class="sg-field-label">Subtitle</span>
             <input
@@ -2997,7 +3468,9 @@ export function EditorApp({
                       nextBrand.accentColor ||
                         nextBrand.footerText ||
                         nextBrand.logoSrc ||
-                        nextBrand.hideAttribution
+                        nextBrand.hideAttribution ||
+                        nextBrand.ctaLabel ||
+                        nextBrand.ctaUrl
                     );
                     return { ...prev, brand: hasAny ? nextBrand : undefined };
                   });
@@ -3014,7 +3487,9 @@ export function EditorApp({
                       const hasAny = Boolean(
                         nextBrand.footerText ||
                           nextBrand.logoSrc ||
-                          nextBrand.hideAttribution
+                          nextBrand.hideAttribution ||
+                          nextBrand.ctaLabel ||
+                          nextBrand.ctaUrl
                       );
                       return { ...prev, brand: hasAny ? nextBrand : undefined };
                     })
@@ -3024,7 +3499,109 @@ export function EditorApp({
                 </button>
               ) : null}
             </div>
+            {sampledLogoColor ? (
+              <div class="sg-style-suggestion-row">
+                <button
+                  type="button"
+                  class="sg-swatch-pill"
+                  data-testid="use-logo-color-btn"
+                  onClick={() => {
+                    commitGuide(prev => ({
+                      ...prev,
+                      brand: { ...prev.brand, accentColor: sampledLogoColor },
+                    }));
+                    setSettingsNotice(`Applied logo color (${sampledLogoColor}) as accent.`);
+                    setStatusMessage(`Applied logo accent color (${sampledLogoColor}).`);
+                  }}
+                >
+                  <span
+                    class="sg-swatch-dot"
+                    aria-hidden="true"
+                    style={{ backgroundColor: sampledLogoColor }}
+                  />
+                  <span>Use logo color ({sampledLogoColor})</span>
+                </button>
+              </div>
+            ) : null}
           </div>
+
+          <details class="sg-details sg-style-import-details">
+            <summary class="sg-details-summary">
+              Import Colors / Tokens (CSS or Figma JSON)
+            </summary>
+            <div class="sg-details-body">
+              <label class="sg-field">
+                <span class="sg-field-label">
+                  Paste CSS variables (--primary: #...) or Figma / W3C DTCG JSON
+                </span>
+                <textarea
+                  class="sg-textarea sg-mono"
+                  rows={4}
+                  data-testid="style-tokens-input"
+                  placeholder={':root { --primary: #2563eb; --surface: #0f172a; }\nor { "color": { "primary": { "$value": "#e11d48" } } }'}
+                  value={styleTokensText}
+                  onInput={e => {
+                    const val = (e.currentTarget as HTMLTextAreaElement).value;
+                    setStyleTokensText(val);
+                    setStyleTokenResult(val.trim() ? parseStyleTokensInput(val) : null);
+                  }}
+                />
+              </label>
+              {styleTokenResult && styleTokenResult.swatches.length > 0 ? (
+                <div class="sg-swatch-list" role="group" aria-label="Extracted brand colors">
+                  {styleTokenResult.swatches.map(swatch => (
+                    <button
+                      key={`${swatch.hex}-${swatch.name}`}
+                      type="button"
+                      class="sg-swatch-pill"
+                      data-testid="imported-swatch-pill"
+                      onClick={() => {
+                        commitGuide(prev => ({
+                          ...prev,
+                          brand: { ...prev.brand, accentColor: swatch.hex },
+                        }));
+                        setSettingsNotice(`Applied "${swatch.name}" (${swatch.hex}) as brand accent.`);
+                        setStatusMessage(`Applied brand accent ${swatch.hex}.`);
+                      }}
+                    >
+                      <span
+                        class="sg-swatch-dot"
+                        aria-hidden="true"
+                        style={{ backgroundColor: swatch.hex }}
+                      />
+                      <span class="sg-swatch-name">{swatch.name}</span>
+                      <span class="sg-swatch-hex sg-mono">{swatch.hex}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+              {styleTokenResult?.suggestedTheme ? (
+                <div class="sg-style-suggestion-row">
+                  <button
+                    type="button"
+                    class="sg-btn sg-btn-secondary sg-btn-xs"
+                    data-testid="apply-suggested-theme-btn"
+                    onClick={() => {
+                      const nextTheme = styleTokenResult.suggestedTheme!;
+                      commitGuide(prev => ({ ...prev, theme: nextTheme }));
+                      const label = GUIDE_THEMES[nextTheme]?.label ?? nextTheme;
+                      setSettingsNotice(`Switched theme to ${label} based on background token.`);
+                      setStatusMessage(`Switched theme to ${label}.`);
+                    }}
+                  >
+                    Apply suggested theme:{' '}
+                    {GUIDE_THEMES[styleTokenResult.suggestedTheme]?.label ??
+                      styleTokenResult.suggestedTheme}
+                  </button>
+                </div>
+              ) : null}
+              {styleTokenResult &&
+              styleTokenResult.swatches.length === 0 &&
+              styleTokenResult.warnings.length > 0 ? (
+                <p class="sg-muted-hint">{styleTokenResult.warnings[0]}</p>
+              ) : null}
+            </div>
+          </details>
 
           <div class="sg-field">
             <span class="sg-field-label">Brand logo (HTTPS URL or local upload)</span>
@@ -3198,6 +3775,25 @@ export function EditorApp({
               >
                 Save Kit
               </button>
+            </div>
+            <div class="sg-inline-row sg-kit-file-actions">
+              <button
+                type="button"
+                class="sg-btn sg-btn-secondary sg-btn-xs"
+                data-testid="export-brand-kit-btn"
+                onClick={handleExportBrandKitFile}
+              >
+                Export Kit (.json)
+              </button>
+              <button
+                type="button"
+                class="sg-btn sg-btn-secondary sg-btn-xs"
+                data-testid="import-brand-kit-btn"
+                onClick={() => kitInputRef.current?.click()}
+              >
+                Import Kit (.json)
+              </button>
+              <span class="sg-muted-hint">Share offline as .stepguide-kit.json</span>
             </div>
             {brandKits.length > 0 ? (
               <div class="sg-brand-kit-list">
@@ -3506,6 +4102,15 @@ export function EditorApp({
       </dialog>
         </>
       )}
+
+      <HelpGuidesDialog
+        dialogRef={helpGuidesDialogRef}
+        isOpen={helpGuidesOpen}
+        activeGuideId={activeHelpGuideId}
+        activeThemeId={guide.theme}
+        onSelectGuide={setActiveHelpGuideId}
+        onClose={() => setHelpGuidesOpen(false)}
+      />
 
       <ProLicenseDialog
         dialogRef={proDialogRef}
