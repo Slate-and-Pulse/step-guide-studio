@@ -21,15 +21,6 @@
     "step-guide-studio": "./dist/cli.js",
     "stepguide": "./dist/cli.js"
   },
-  "files": [
-    "dist/cli.js",
-    "dist/viewer.js",
-    "dist/viewer.css",
-    "skills/step-guide-studio/SKILL.md",
-    "server.json",
-    "README.md",
-    "LICENSE"
-  ],
   "engines": {
     "vscode": "^1.95.0"
   },
