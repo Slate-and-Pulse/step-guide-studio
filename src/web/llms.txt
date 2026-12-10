@@ -3,6 +3,7 @@
 > Local-first, zero-signup studio, CLI, and stdio MCP server for creating deterministic `.stepguide` walkthroughs and self-contained offline interactive HTML guides (zero outbound network requests, destructive pixel-baked PII redaction).
 
 - Web App: https://stepguide.studio
+- Privacy Policy: https://stepguide.studio/privacy.html
 - Schema Reference (JSON): https://stepguide.studio/schema-v1.json
 - Repository: https://github.com/Slate-and-Pulse/step-guide-studio
 
@@ -31,7 +32,7 @@ npx -y step-guide-studio export-html ./walkthrough.stepguide -o ./walkthrough.ht
 ```
 
 ### MCP Tools, Prompts & Resources
-- Tools: `stepguide_read`, `stepguide_create` (supports one-shot `exportHtmlPath`), `stepguide_edit`, `stepguide_import_images` (folder or `.zip` bundles), `stepguide_export` (`html`, `markdown`, `docx`, `pptx`).
+- Tools: `stepguide_read`, `stepguide_create` (supports `unit: "px"`, `targets`, `redactBoxes`, `returnDigest`, and one-shot `exportHtmlPath`), `stepguide_edit` (strict validation, `duplicateStep`, `targets`, `returnDigest`), `stepguide_import_images` (folder or `.zip` bundles, `overwrite` guard, single-pass `manifest`), `stepguide_validate` (Schema v1 + blind-agent quality lint), `stepguide_export` (`html`, `markdown`, `docx`, `pptx`).
 - Prompts: `explain_as_walkthrough`
 - Resources: `stepguide://schema`, `stepguide://quickstart`
 

@@ -2,30 +2,115 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#0f172a">
   <meta
     name="description"
-    content="Step Guide Studio - Create step-by-step guides, handbooks, and interactive click-through walkthroughs privately on your device with permanent privacy blur."
+    content="Step Guide Studio - Local-first B2B documentation studio for creating step-by-step SOPs, handbooks, and single-file offline interactive HTML walkthroughs with permanent pixel-baked privacy redaction."
   >
   <link rel="canonical" href="https://stepguide.studio/">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://stepguide.studio/">
-  <meta property="og:title" content="Step Guide Studio">
+  <meta property="og:title" content="Step Guide Studio - Local-First Interactive SOP & Walkthrough Studio">
   <meta
     property="og:description"
-    content="Create step-by-step guides, handbooks, and interactive click-through walkthroughs privately on your device with permanent privacy blur."
+    content="Create step-by-step SOPs, IT handbooks, and single-file offline interactive HTML walkthroughs privately in your browser or VS Code with permanent pixel-baked redaction."
   >
-  <title>Step Guide Studio</title>
+  <title>Step Guide Studio - Local-First Interactive SOP &amp; Walkthrough Studio</title>
   <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32.png">
   <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="stylesheet" href="./viewer.css">
   <link rel="stylesheet" href="./app.css">
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "SoftwareApplication",
+      "name": "Step Guide Studio",
+      "alternateName": "Step Guide Studio PWA & VS Code Extension",
+      "applicationCategory": "BusinessApplication",
+      "applicationSubCategory": "Documentation & Standard Operating Procedure Authoring",
+      "operatingSystem": "Web, Windows, macOS, Linux",
+      "url": "https://stepguide.studio/",
+      "softwareVersion": "0.5.1",
+      "description": "Local-first, offline-capable business documentation studio for creating step-by-step SOPs, software tutorials, and single-file interactive click-through HTML walkthroughs with permanent pixel-baked PII redaction.",
+      "featureList": [
+        "100% client-side offline authoring with zero screenshot uploads",
+        "Destructive pixel-baked privacy redaction and SHA-256 compliance receipts",
+        "Single-file self-contained interactive HTML walkthrough exports",
+        "Markdown, Print/PDF, Word (.docx), PowerPoint (.pptx), and HD Video exports",
+        "Deterministic .stepguide JSON format with CLI, MCP server, and VS Code extension"
+      ],
+      "codeRepository": "https://github.com/Slate-and-Pulse/step-guide-studio",
+      "publisher": {
+        "@type": "Organization",
+        "name": "Slate and Pulse",
+        "url": "https://github.com/Slate-and-Pulse/step-guide-studio"
+      },
+      "offers": [
+        {
+          "@type": "Offer",
+          "name": "Free Edition",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        {
+          "@type": "Offer",
+          "name": "Pro Lifetime License",
+          "price": "29",
+          "priceCurrency": "USD"
+        }
+      ]
+    }
+  </script>
 </head>
 <body>
-  <div id="app"></div>
+  <div id="app">
+    <div class="sg-static-fallback">
+      <header class="sg-static-header">
+        <a class="sg-static-brand" href="./">Step Guide Studio</a>
+        <nav class="sg-static-nav" aria-label="Primary">
+          <a href="./privacy.html">Privacy Policy</a>
+          <a href="https://github.com/Slate-and-Pulse/step-guide-studio" rel="noopener noreferrer">GitHub Repository</a>
+          <a href="./llms.txt">AI Agent Docs</a>
+        </nav>
+      </header>
+      <main class="sg-static-main">
+        <h1>Step Guide Studio</h1>
+        <p class="sg-static-lead">
+          Local-first, offline-capable documentation software for IT, operations, support, and engineering teams.
+          Build step-by-step Standard Operating Procedures (SOPs), employee onboarding handbooks, and single-file
+          interactive click-through HTML walkthroughs directly in your browser or VS Code without uploading screenshots
+          to cloud servers.
+        </p>
+        <noscript>
+          <p class="sg-static-notice">
+            Step Guide Studio runs entirely on your device using client-side JavaScript. Enable JavaScript to launch
+            the interactive visual editor, or use the zero-dependency CLI and VS Code extension from the repository below.
+          </p>
+        </noscript>
+        <section>
+          <h2>Built for Enterprise Privacy &amp; Offline Delivery</h2>
+          <ul>
+            <li><strong>Zero Cloud Uploads:</strong> Screenshots, annotations, and <code>.stepguide</code> projects stay strictly on your local device.</li>
+            <li><strong>Permanent Privacy Redaction:</strong> Blur, pixelate, or solid-fill sensitive data destructively into exported image pixels so hidden information cannot be recovered.</li>
+            <li><strong>Single-File Interactive HTML Exports:</strong> Share self-contained, zero-network click-through walkthroughs that open offline in any modern browser.</li>
+            <li><strong>Multi-Format Documentation:</strong> Export to Interactive HTML, Markdown, Print/PDF, Word (<code>.docx</code>), PowerPoint (<code>.pptx</code>), and HD Video.</li>
+            <li><strong>Human &amp; AI Agent Parity:</strong> Deterministic Git-friendly <code>.stepguide</code> JSON backed by a zero-dependency CLI, stdio MCP server, and VS Code extension.</li>
+          </ul>
+        </section>
+      </main>
+      <footer class="sg-static-footer">
+        <p>
+          Step Guide Studio by Slate and Pulse.
+          <a href="./privacy.html">Privacy Policy</a> &middot;
+          <a href="https://github.com/Slate-and-Pulse/step-guide-studio" rel="noopener noreferrer">Source &amp; Documentation on GitHub</a> &middot;
+          <a href="./.well-known/security.txt">Security Contact</a>
+        </p>
+      </footer>
+    </div>
+  </div>
   <script src="./web.js" defer></script>
 </body>
 </html>

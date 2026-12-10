@@ -105,8 +105,24 @@ jobs:
       - name: Run full verification suite
         run: npm run test:all
 
+      - name: Run QA static & policy gate
+        run: npm run qa:static
+
+      - name: Capture visual QA snapshots
+        run: npm run qa:visual
+
+      - name: Upload visual QA snapshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-visual-snapshots-${{ needs.check-release.outputs.version }}
+          path: dist/qa-visual/
+          retention-days: 14
+
       - name: Package VSIX
         run: npm run package
+
+      - name: Validate VSIX and npm package artifacts
+        run: npm run qa:package -- --require-vsix
 
       - name: Upload verified VSIX
         uses: actions/upload-artifact@v4

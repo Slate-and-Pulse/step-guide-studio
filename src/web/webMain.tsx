@@ -56,6 +56,7 @@ async function bootWebApp(): Promise<void> {
     showWelcome = true;
   }
 
+  rootEl.replaceChildren();
   render(
     <EditorApp
       initialGuide={initialGuide}

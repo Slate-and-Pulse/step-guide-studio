@@ -6,6 +6,7 @@ docs/**
 dist/web/**
 dist/test/**
 dist/vsix/**
+dist/qa-visual/**
 node_modules/**
 .github/**
 .vscode/**

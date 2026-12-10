@@ -3,7 +3,7 @@
   "name": "io.github.slate-and-pulse/step-guide-studio",
   "title": "Step Guide Studio",
   "description": "Create, edit, batch-import, and export local-first offline interactive HTML walkthroughs, SOPs, and visual tutorials (.stepguide) with zero cloud uploads.",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "websiteUrl": "https://stepguide.studio",
   "repository": {
     "url": "https://github.com/Slate-and-Pulse/step-guide-studio",
@@ -13,7 +13,7 @@
     {
       "registryType": "npm",
       "identifier": "step-guide-studio",
-      "version": "0.5.0",
+      "version": "0.5.1",
       "transport": {
         "type": "stdio"
       },

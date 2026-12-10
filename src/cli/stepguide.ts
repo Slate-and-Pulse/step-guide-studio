@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { inflateRawSync } from 'node:zlib';
 import { STARTER_DEMOS } from '../core/demos.js';
 import {
   type AnnotationColor,
@@ -13,23 +12,20 @@ import {
   type RedactionMode,
   type StepAnnotation,
   type StepCallout,
-  type StepChoice,
   type StepCodeBlock,
   type StepGuideV1,
   type StepItem,
   type StepKind,
-  type StepMetadata,
-  type StepWidget,
   type ViewMode,
   createEmptyGuide,
   nextAnnotationId,
   nextStepId,
-  nextWidgetId,
   serializeStepGuide,
 } from '../core/schema.js';
 import {
   createCompactDigest,
   createFullDigest,
+  lintStepGuide,
   sanitizeSvgMarkup,
   validateStepGuide,
 } from '../core/validate.js';
@@ -53,13 +49,16 @@ import { exportGuideToMarkdown } from '../export/markdownExporter.js';
 import { runStdioMcpServer } from '../mcp/mcpServer.js';
 import { readImageDimensionsFromBuffer } from '../media/imageDimensions.js';
 export { readImageDimensionsFromBuffer };
+import {
+  type ImportManifestEntry,
+  importImagesBundleSync,
+} from '../media/nodeBundleImport.js';
 import { bakeStepGuideRedactionsInNode } from '../media/nodeRedactionBaker.js';
 import {
-  compareNaturalPaths,
-  detectBundleAssetMime,
-  filenameToStepTitle,
-  readImageBundleFromZip,
-} from '../media/zipReader.js';
+  type LmEditOp,
+  applyLmEditOps,
+  findMissingSidecarAssets,
+} from '../vscode/lmOps.js';
 
 declare const __APP_VERSION__: string | undefined;
 
@@ -227,7 +226,7 @@ function parseCalloutArg(raw: string): StepCallout {
 }
 
 function printHelp(): void {
-  const version = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.5.0';
+  const version = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.5.1';
   console.log(`Step Guide Studio CLI v${version}
 
 Usage:
@@ -241,237 +240,14 @@ Usage:
             [--code "<Snippet>"] [--code-file ./snippet.sh] [--lang bash] [--caption "..."]
             [--svg "<svg>...</svg>"] [--svg-file ./diagram.svg]
   stepguide edit <file.stepguide> --ops <ops.json>
-  stepguide import-images <dir-or-zip> --guide <file.stepguide> [--create] [--title "<Title>"] [--theme paper-light] [--inline] [--svg-as-image]
-  stepguide validate <file.stepguide> [--fix]
+  stepguide import-images <dir-or-zip> --guide <file.stepguide> [--create] [--overwrite] [--title "<Title>"] [--theme paper-light] [--inline] [--svg-as-image] [--manifest <manifest.json>]
+  stepguide validate <file.stepguide> [--fix] [--lint]
   stepguide export-html <file.stepguide> -o <out.html> [--mode tour|guide] [--password <pw>] [--var KEY=VALUE]... [--watermark "<Text>"] [--compliance-receipt <out.json>] [--bake] [--allow-unbaked]
   stepguide export-docx <file.stepguide> -o <out.docx> [--var KEY=VALUE]... [--watermark "<Text>"] [--compliance-receipt <out.json>] [--bake] [--allow-unbaked]
   stepguide export-pptx <file.stepguide> -o <out.pptx> [--var KEY=VALUE]... [--watermark "<Text>"] [--compliance-receipt <out.json>] [--bake] [--allow-unbaked]
   stepguide export-md <file.stepguide> -o <out.md> [--assets-dir ./assets] [--inline] [--var KEY=VALUE]... [--bake] [--allow-unbaked]
   stepguide demo <demo-configure-2fa|demo-checkout-bug|demo-client-onboarding> -o <out.stepguide>
 `);
-}
-
-function applyBatchOps(
-  guide: StepGuideV1,
-  ops: Array<Record<string, unknown>>
-): StepGuideV1 {
-  const next: StepGuideV1 = structuredClone(guide);
-  for (const op of ops) {
-    const type = op.op;
-    if (type === 'updateMeta') {
-      if (typeof op.title === 'string') next.title = op.title;
-      if (typeof op.subtitle === 'string') next.subtitle = op.subtitle;
-      else if (op.subtitle === null) delete next.subtitle;
-      if (typeof op.author === 'string') next.author = op.author;
-      else if (op.author === null) delete next.author;
-      if (typeof op.theme === 'string') next.theme = op.theme as GuideThemeId;
-      if (typeof op.frameStyle === 'string') next.frameStyle = op.frameStyle as FrameStyle;
-      if (typeof op.defaultViewMode === 'string') {
-        next.defaultViewMode = op.defaultViewMode as ViewMode;
-      }
-      if (op.brand === null) {
-        delete next.brand;
-      } else if (op.brand && typeof op.brand === 'object' && !Array.isArray(op.brand)) {
-        const b = op.brand as Record<string, unknown>;
-        next.brand = {
-          ...next.brand,
-          ...(typeof b.accentColor === 'string' ? { accentColor: b.accentColor } : {}),
-          ...(typeof b.logoSrc === 'string' ? { logoSrc: b.logoSrc } : {}),
-          ...(typeof b.footerText === 'string' ? { footerText: b.footerText } : {}),
-          ...(typeof b.hideAttribution === 'boolean'
-            ? { hideAttribution: b.hideAttribution }
-            : {}),
-        };
-      }
-    } else if (type === 'addStep') {
-      const id =
-        typeof op.id === 'string' && op.id.trim() ? op.id.trim() : nextStepId(next.steps);
-      const kind: StepKind =
-        op.kind === 'image' || op.kind === 'code' || op.kind === 'diagram'
-          ? op.kind
-          : 'note';
-      const newStep: StepItem = {
-        id,
-        kind,
-        title: typeof op.title === 'string' ? op.title : `Step ${next.steps.length + 1}`,
-        bodyMarkdown: typeof op.bodyMarkdown === 'string' ? op.bodyMarkdown : undefined,
-        callout:
-          op.callout && typeof op.callout === 'object' && !Array.isArray(op.callout)
-            ? (op.callout as StepCallout)
-            : undefined,
-        annotations: Array.isArray(op.annotations)
-          ? (op.annotations as StepAnnotation[])
-          : [],
-        codeBlock:
-          op.codeBlock && typeof op.codeBlock === 'object' && !Array.isArray(op.codeBlock)
-            ? (op.codeBlock as StepCodeBlock)
-            : undefined,
-        diagramSvg: typeof op.diagramSvg === 'string' ? op.diagramSvg : undefined,
-        choices: Array.isArray(op.choices)
-          ? (op.choices as StepChoice[])
-          : undefined,
-        widgets: Array.isArray(op.widgets)
-          ? (op.widgets as Record<string, unknown>[]).reduce<StepWidget[]>((acc, raw) => {
-              if (!raw || typeof raw !== 'object') return acc;
-              const wid =
-                typeof raw.id === 'string' && raw.id.trim()
-                  ? raw.id.trim()
-                  : nextWidgetId(acc, 'wdg');
-              acc.push({ ...(raw as unknown as StepWidget), id: wid });
-              return acc;
-            }, [])
-          : undefined,
-        metadata:
-          op.metadata && typeof op.metadata === 'object' && !Array.isArray(op.metadata)
-            ? (op.metadata as StepMetadata)
-            : { source: 'agent' },
-      };
-      if (typeof op.index === 'number' && Number.isFinite(op.index)) {
-        const insertAt = Math.max(0, Math.min(next.steps.length, Math.trunc(op.index)));
-        next.steps.splice(insertAt, 0, newStep);
-      } else {
-        next.steps.push(newStep);
-      }
-    } else if (type === 'updateStep' && typeof op.id === 'string') {
-      const target = next.steps.find(s => s.id === op.id);
-      if (target) {
-        if (
-          op.kind === 'image' ||
-          op.kind === 'note' ||
-          op.kind === 'code' ||
-          op.kind === 'diagram'
-        ) {
-          target.kind = op.kind;
-        }
-        if (typeof op.title === 'string') target.title = op.title;
-        if (typeof op.bodyMarkdown === 'string') target.bodyMarkdown = op.bodyMarkdown;
-        else if (op.bodyMarkdown === null) delete target.bodyMarkdown;
-
-        if (op.callout === null) {
-          delete target.callout;
-        } else if (op.callout && typeof op.callout === 'object' && !Array.isArray(op.callout)) {
-          target.callout = op.callout as StepCallout;
-        }
-
-        if (op.codeBlock === null) {
-          delete target.codeBlock;
-        } else if (
-          op.codeBlock &&
-          typeof op.codeBlock === 'object' &&
-          !Array.isArray(op.codeBlock)
-        ) {
-          target.codeBlock = op.codeBlock as StepCodeBlock;
-        }
-
-        if (op.diagramSvg === null) {
-          delete target.diagramSvg;
-        } else if (typeof op.diagramSvg === 'string') {
-          target.diagramSvg = op.diagramSvg;
-        }
-
-        if (op.metadata === null) {
-          delete target.metadata;
-        } else if (op.metadata && typeof op.metadata === 'object' && !Array.isArray(op.metadata)) {
-          target.metadata = {
-            ...target.metadata,
-            ...(op.metadata as StepMetadata),
-          };
-        }
-
-        if (Array.isArray(op.annotations)) {
-          target.annotations = op.annotations as StepAnnotation[];
-        }
-        if (op.choices === null) {
-          delete target.choices;
-        } else if (Array.isArray(op.choices)) {
-          target.choices = op.choices as StepChoice[];
-        }
-        if (op.widgets === null) {
-          delete target.widgets;
-        } else if (Array.isArray(op.widgets)) {
-          target.widgets = (op.widgets as Record<string, unknown>[]).reduce<StepWidget[]>(
-            (acc, raw) => {
-              if (!raw || typeof raw !== 'object') return acc;
-              const wid =
-                typeof raw.id === 'string' && raw.id.trim()
-                  ? raw.id.trim()
-                  : nextWidgetId(acc, 'wdg');
-              acc.push({ ...(raw as unknown as StepWidget), id: wid });
-              return acc;
-            },
-            []
-          );
-        }
-      }
-    } else if (type === 'deleteStep' && typeof op.id === 'string') {
-      next.steps = next.steps.filter(s => s.id !== op.id);
-    } else if (type === 'reorderSteps' && Array.isArray(op.order)) {
-      const byId = new Map(next.steps.map(s => [s.id, s]));
-      const seen = new Set<string>();
-      const reordered: StepItem[] = [];
-      for (const rawId of op.order) {
-        if (typeof rawId !== 'string' || seen.has(rawId)) continue;
-        const found = byId.get(rawId);
-        if (found) {
-          reordered.push(found);
-          seen.add(rawId);
-        }
-      }
-      for (const step of next.steps) {
-        if (!seen.has(step.id)) {
-          reordered.push(step);
-        }
-      }
-      next.steps = reordered;
-    } else if (type === 'addAnnotation' && typeof op.stepId === 'string' && op.annotation) {
-      const target = next.steps.find(s => s.id === op.stepId);
-      if (target && typeof op.annotation === 'object') {
-        target.annotations.push(op.annotation as StepAnnotation);
-      }
-    } else if (
-      type === 'deleteAnnotation' &&
-      typeof op.stepId === 'string' &&
-      typeof op.annotationId === 'string'
-    ) {
-      const target = next.steps.find(s => s.id === op.stepId);
-      if (target) {
-        target.annotations = target.annotations.filter(a => a.id !== op.annotationId);
-      }
-    } else if (type === 'addWidget' && typeof op.stepId === 'string' && op.widget) {
-      const target = next.steps.find(s => s.id === op.stepId);
-      if (target && typeof op.widget === 'object' && !Array.isArray(op.widget)) {
-        const existing = target.widgets ?? [];
-        const raw = op.widget as Record<string, unknown>;
-        const wid =
-          typeof raw.id === 'string' && raw.id.trim()
-            ? raw.id.trim()
-            : nextWidgetId(existing, 'wdg');
-        target.widgets = [...existing, { ...(raw as unknown as StepWidget), id: wid }];
-      }
-    } else if (
-      type === 'deleteWidget' &&
-      typeof op.stepId === 'string' &&
-      typeof op.widgetId === 'string'
-    ) {
-      const target = next.steps.find(s => s.id === op.stepId);
-      if (target && Array.isArray(target.widgets)) {
-        const remaining = target.widgets.filter(w => w.id !== op.widgetId);
-        if (remaining.length > 0) {
-          target.widgets = remaining;
-        } else {
-          delete target.widgets;
-        }
-      }
-    }
-  }
-  const validated = validateStepGuide(next, { fix: true });
-  if (!validated.guide || !validated.valid) {
-    const detail = validated.issues
-      .map(i => `${i.path} [${i.code}]: ${i.message}`)
-      .join('; ');
-    throw new Error(`Batch edit produced an invalid guide${detail ? `: ${detail}` : '.'}`);
-  }
-  return validated.guide;
 }
 
 export async function runCli(argv: string[]): Promise<number> {
@@ -730,13 +506,19 @@ export async function runCli(argv: string[]): Promise<number> {
       if (!filePath || !values.ops) {
         throw new Error('Usage: stepguide edit <file.stepguide> --ops <ops.json>');
       }
-      const guide = loadGuideFile(filePath);
+      const absGuide = path.resolve(filePath);
+      const guide = loadGuideFile(absGuide);
       const rawOps = JSON.parse(fs.readFileSync(path.resolve(values.ops), 'utf8')) as unknown;
       if (!Array.isArray(rawOps)) {
         throw new Error('Operations JSON must be an array.');
       }
-      const updated = applyBatchOps(guide, rawOps as Array<Record<string, unknown>>);
-      saveGuideFile(filePath, updated);
+      const updated = applyLmEditOps(
+        guide,
+        rawOps as LmEditOp[],
+        new Date().toISOString(),
+        path.dirname(absGuide)
+      );
+      saveGuideFile(absGuide, updated);
       console.log(JSON.stringify({ ok: true, stepCount: updated.steps.length }));
       return 0;
     }
@@ -747,27 +529,45 @@ export async function runCli(argv: string[]): Promise<number> {
         allowPositionals: true,
         options: {
           fix: { type: 'boolean', default: false },
+          lint: { type: 'boolean', default: false },
         },
       });
       const filePath = positionals[0];
       if (!filePath) throw new Error('Missing .stepguide file path.');
-      const raw = JSON.parse(fs.readFileSync(path.resolve(filePath), 'utf8')) as unknown;
+      const absGuide = path.resolve(filePath);
+      const raw = JSON.parse(fs.readFileSync(absGuide, 'utf8')) as unknown;
       const result = validateStepGuide(raw, { fix: values.fix });
       if (values.fix && result.guide) {
-        saveGuideFile(filePath, result.guide);
+        saveGuideFile(absGuide, result.guide);
+      }
+      const lintPayload: Record<string, unknown> = {};
+      let lintHasError = false;
+      if (values.lint) {
+        const lintGuide =
+          result.guide ?? validateStepGuide(raw, { fix: true }).guide;
+        const missingSidecarAssets = lintGuide
+          ? findMissingSidecarAssets(lintGuide, path.dirname(absGuide))
+          : [];
+        const lintReport = lintGuide
+          ? lintStepGuide(lintGuide, { rawInput: raw, missingSidecarAssets })
+          : { issues: [], counts: { error: 0, warning: 0, info: 0 } };
+        lintPayload.lintIssues = lintReport.issues;
+        lintPayload.lintCounts = lintReport.counts;
+        lintHasError = lintReport.counts.error > 0;
       }
       console.log(
         JSON.stringify(
           {
-            valid: result.valid,
+            valid: result.valid && !lintHasError,
             fixed: Boolean(values.fix && result.guide),
             issues: result.issues,
+            ...lintPayload,
           },
           null,
           2
         )
       );
-      return result.valid ? 0 : 1;
+      return result.valid && !lintHasError ? 0 : 1;
     }
 
     if (command === 'export-html') {
@@ -1054,189 +854,57 @@ export async function runCli(argv: string[]): Promise<number> {
           guide: { type: 'string', short: 'g' },
           output: { type: 'string', short: 'o' },
           create: { type: 'boolean', default: false },
+          overwrite: { type: 'boolean', default: false },
           title: { type: 'string' },
           theme: { type: 'string' },
           inline: { type: 'boolean', default: false },
           'svg-as-image': { type: 'boolean', default: false },
+          manifest: { type: 'string' },
         },
       });
       const sourcePath = positionals[0];
       const guidePath = values.guide || values.output;
       if (!sourcePath || !guidePath) {
         throw new Error(
-          'Usage: stepguide import-images <dir-or-zip> --guide <file.stepguide> [--create] [--title "<Title>"] [--inline] [--svg-as-image]'
+          'Usage: stepguide import-images <dir-or-zip> --guide <file.stepguide> [--create] [--overwrite] [--title "<Title>"] [--inline] [--svg-as-image] [--manifest <manifest.json>]'
         );
       }
 
       const absSource = path.resolve(sourcePath);
-      if (!fs.existsSync(absSource)) {
-        throw new Error(`Source path not found: ${absSource}`);
-      }
-
-      const svgAsImage = Boolean(values['svg-as-image']);
-      const stat = fs.statSync(absSource);
-      const isZip = stat.isFile() && /\.zip$/i.test(absSource);
-      if (!stat.isDirectory() && !isZip) {
-        throw new Error(
-          `Unsupported source "${sourcePath}". Expected a directory of images/SVGs or a .zip archive.`
-        );
-      }
-
-      type CliImportAsset = {
-        filename: string;
-        title: string;
-        mimeType: MediaMimeType;
-        kind: 'image' | 'diagram';
-        data: Uint8Array;
-        diskPath?: string;
-      };
-
-      const assets: CliImportAsset[] = [];
-      const warnings: string[] = [];
-
-      if (isZip) {
-        const zipBytes = new Uint8Array(fs.readFileSync(absSource));
-        const bundle = await readImageBundleFromZip(zipBytes, {
-          svgAsImage,
-          inflateRaw: (compressed, maxBytes) =>
-            new Uint8Array(inflateRawSync(compressed, { maxOutputLength: maxBytes })),
-        });
-        warnings.push(...bundle.warnings);
-        for (const item of bundle.assets) {
-          assets.push({
-            filename: item.filename,
-            title: item.title,
-            mimeType: item.mimeType,
-            kind: item.kind,
-            data: item.data,
-          });
-        }
-      } else {
-        const dirEntries = fs
-          .readdirSync(absSource, { withFileTypes: true })
-          .filter(entry => entry.isFile() && !entry.name.startsWith('.'))
-          .map(entry => entry.name)
-          .filter(name => detectBundleAssetMime(name) !== null)
-          .sort(compareNaturalPaths);
-
-        for (let i = 0; i < dirEntries.length; i += 1) {
-          const name = dirEntries[i]!;
-          const full = path.join(absSource, name);
-          const mimeType = detectBundleAssetMime(name) ?? 'image/png';
-          const isSvg = mimeType === 'image/svg+xml';
-          assets.push({
-            filename: name,
-            title: filenameToStepTitle(name, i + 1),
-            mimeType,
-            kind: isSvg && !svgAsImage ? 'diagram' : 'image',
-            data: new Uint8Array(fs.readFileSync(full)),
-            diskPath: full,
-          });
-        }
-      }
-
-      if (assets.length === 0) {
-        throw new Error(
-          `No supported images or SVGs (.png, .jpg, .jpeg, .webp, .svg) found in "${sourcePath}".`
-        );
-      }
-
       const absGuide = path.resolve(guidePath);
-      let guide: StepGuideV1;
-      if (values.create || !fs.existsSync(absGuide)) {
-        if (!values.create && !fs.existsSync(absGuide)) {
-          throw new Error(
-            `Guide file not found: ${absGuide}. Pass --create to create a new .stepguide file.`
-          );
+      let manifest: ImportManifestEntry[] | undefined;
+      if (values.manifest) {
+        const parsedManifest = JSON.parse(
+          fs.readFileSync(path.resolve(values.manifest), 'utf8')
+        ) as unknown;
+        if (!Array.isArray(parsedManifest)) {
+          throw new Error('Manifest JSON must be an array of { image, title?, bodyMarkdown?, targets?, ... }.');
         }
-        const defaultTitle =
-          values.title?.trim() || filenameToStepTitle(path.basename(absSource), 1);
-        guide = createEmptyGuide({
-          title: defaultTitle,
-          theme: (values.theme as GuideThemeId) || 'paper-light',
-        });
-      } else {
-        guide = loadGuideFile(absGuide);
+        manifest = parsedManifest as ImportManifestEntry[];
       }
 
-      // Replace a single untouched placeholder step cleanly
-      if (
-        guide.steps.length === 1 &&
-        !guide.steps[0]!.media &&
-        !guide.steps[0]!.diagramSvg?.trim() &&
-        !guide.steps[0]!.codeBlock?.code?.trim() &&
-        !guide.steps[0]!.bodyMarkdown?.trim() &&
-        guide.steps[0]!.annotations.length === 0 &&
-        (!guide.steps[0]!.widgets || guide.steps[0]!.widgets.length === 0)
-      ) {
-        guide.steps = [];
-      }
+      const imported = importImagesBundleSync({
+        sourceAbsPath: absSource,
+        guideAbsPath: absGuide,
+        create: Boolean(values.create),
+        overwrite: Boolean(values.overwrite),
+        title: values.title,
+        theme: values.theme as GuideThemeId | undefined,
+        inline: Boolean(values.inline),
+        svgAsImage: Boolean(values['svg-as-image']),
+        manifest,
+      });
 
-      const guideDir = path.dirname(absGuide);
-      const decoder = new TextDecoder('utf-8', { fatal: false });
-      let imageCount = 0;
-      let diagramCount = 0;
-
-      for (const asset of assets) {
-        const id = nextStepId(guide.steps);
-        if (asset.kind === 'diagram') {
-          const safeSvg = sanitizeSvgMarkup(decoder.decode(asset.data)).svg;
-          if (!/<svg\b/i.test(safeSvg)) {
-            warnings.push(`Skipped invalid SVG "${asset.filename}".`);
-            continue;
-          }
-          diagramCount += 1;
-          guide.steps.push({
-            id,
-            kind: 'diagram',
-            title: asset.title,
-            diagramSvg: safeSvg,
-            annotations: [],
-            metadata: { source: 'manual' },
-          });
-        } else {
-          const buf = Buffer.from(asset.data);
-          const dims = readImageDimensionsFromBuffer(buf, asset.mimeType);
-          let src: string;
-          if (isZip || values.inline || !asset.diskPath) {
-            if (asset.mimeType === 'image/svg+xml') {
-              const safeSvg = sanitizeSvgMarkup(buf.toString('utf8')).svg;
-              src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(safeSvg)}`;
-            } else {
-              src = `data:${asset.mimeType};base64,${buf.toString('base64')}`;
-            }
-          } else {
-            const rel = path.relative(guideDir, asset.diskPath).split(path.sep).join('/');
-            src = rel.startsWith('.') ? rel : `./${rel}`;
-          }
-          imageCount += 1;
-          guide.steps.push({
-            id,
-            kind: 'image',
-            title: asset.title,
-            media: {
-              src,
-              mimeType: asset.mimeType,
-              width: dims.width,
-              height: dims.height,
-              alt: asset.title,
-            },
-            annotations: [],
-            metadata: { source: 'manual' },
-          });
-        }
-      }
-
-      saveGuideFile(absGuide, guide);
+      saveGuideFile(absGuide, imported.guide);
       console.log(
         JSON.stringify({
           ok: true,
           file: absGuide,
-          imported: imageCount + diagramCount,
-          images: imageCount,
-          diagrams: diagramCount,
-          totalSteps: guide.steps.length,
-          warnings,
+          imported: imported.imageCount + imported.diagramCount,
+          images: imported.imageCount,
+          diagrams: imported.diagramCount,
+          totalSteps: imported.guide.steps.length,
+          warnings: imported.warnings,
         })
       );
       return 0;

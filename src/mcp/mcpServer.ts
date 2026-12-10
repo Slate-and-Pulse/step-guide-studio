@@ -5,33 +5,32 @@ import { fileURLToPath } from 'node:url';
 import {
   type FrameStyle,
   type GuideThemeId,
-  type StepChoice,
-  type StepFileRef,
   type StepGuideV1,
-  type StepItem,
-  type StepKind,
   type ViewMode,
   createEmptyGuide,
-  nextStepId,
   serializeStepGuide,
 } from '../core/schema.js';
 import {
   createCompactDigest,
   createFullDigest,
+  lintStepGuide,
   validateStepGuide,
 } from '../core/validate.js';
 import { exportGuideToDocxBytes } from '../export/docxExporter.js';
 import { exportGuideToInteractiveHtml } from '../export/htmlExporter.js';
 import { exportGuideToMarkdown } from '../export/markdownExporter.js';
 import { exportGuideToPptxBytes } from '../export/pptxExporter.js';
-import { importImagesBundleSync } from '../media/nodeBundleImport.js';
+import {
+  type ImportManifestEntry,
+  importImagesBundleSync,
+} from '../media/nodeBundleImport.js';
 import { bakeStepGuideRedactionsInNode } from '../media/nodeRedactionBaker.js';
 import {
   type LmEditOp,
   applyLmEditOps,
-  buildStepMediaFromPath,
-  normalizeRawAnnotations,
-  normalizeRawWidgets,
+  buildStepFromAgentInput,
+  collectChangedStepIds,
+  findMissingSidecarAssets,
   resolveWorkspaceFilePath,
 } from '../vscode/lmOps.js';
 import {
@@ -68,14 +67,34 @@ export interface McpToolDefinition {
 const MCP_PROTOCOL_VERSION = '2024-11-05';
 
 const ANNOTATION_SCHEMA_DESC =
-  'Normalized integer permille coordinates (0..10000 where 0=left/top edge, 5000=center, 10000=right/bottom edge; scales cleanly across any screenshot size). ' +
+  'Normalized integer permille coordinates (0..10000 where 0=left/top edge, 5000=center, 10000=right/bottom edge) OR pass unit:"px" (auto-converted from natural screenshot dimensions, with optional viewport:{width,height} for DPR-scaled screenshots). ' +
   'Examples: ' +
-  'hotspot: {"type":"hotspot","x":5000,"y":4200,"label":"Click Install","advanceOnClick":true}; ' +
+  'hotspot: {"type":"hotspot","x":5000,"y":4200,"label":"Click Install","stepBadge":"1","advanceOnClick":true}; ' +
   'highlight: {"type":"highlight","x":2000,"y":3000,"w":2400,"h":800,"color":"amber"}; ' +
   'arrow: {"type":"arrow","x1":2000,"y1":2000,"x2":4800,"y2":4100,"color":"accent"}; ' +
   'callout: {"type":"callout","x":6200,"y":2800,"text":"Restart after install"}; ' +
   'redaction: {"type":"redaction","x":1500,"y":6000,"w":3000,"h":500,"mode":"pixelate","strength":6}; ' +
   'zoomLoupe: {"type":"zoomLoupe","x":4000,"y":3500,"w":1800,"h":1200,"zoomFactor":2}.';
+
+const TARGETS_SCHEMA_DESC =
+  'Shorthand array [{box:{x,y,w,h},unit?:"px"|"permille",viewport?:{width,height},label?,badge?,color?}] that auto-creates BOTH a highlight box and a centered numbered hotspot ("1","2",...) in one pass.';
+
+const REDACT_BOXES_SCHEMA_DESC =
+  'Shorthand array [{x,y,w,h,unit?:"px"|"permille",viewport?:{width,height},mode?:"pixelate"|"blur"|"solid",strength?}] that creates redaction annotations.';
+
+const EDIT_OPS_EXAMPLE_DESC =
+  'Strict per-op fields (unknown fields throw an actionable error; always prefer stepId): ' +
+  'updateMeta {op,title?,subtitle?,author?,theme?,frameStyle?,defaultViewMode?,brand?}; ' +
+  'addStep {op,stepId?,index?,kind?,title,bodyMarkdown?,imagePath?,callout?,codeBlock?,diagramSvg?,fileRef?,unit?,viewport?,annotations?,targets?,redactBoxes?,choices?,widgets?}; ' +
+  'updateStep {op,stepId,title?,kind?,bodyMarkdown?,imagePath?,callout?,codeBlock?,diagramSvg?,fileRef?,unit?,viewport?,annotations?,targets?,redactBoxes?,choices?,widgets?}; ' +
+  'duplicateStep {op,stepId,newStepId?,title?,index?,copyAnnotations?,copyWidgets?} (shares imagePath without copying files); ' +
+  'deleteStep {op,stepId}; ' +
+  'reorderSteps {op,order:[stepId...]}; ' +
+  'addAnnotation {op,stepId,unit?,viewport?,annotation:{...}}; ' +
+  'deleteAnnotation {op,stepId,annotationId}; ' +
+  'addWidget {op,stepId,widget:{...}}; ' +
+  'deleteWidget {op,stepId,widgetId}. ' +
+  'Example: [{"op":"updateStep","stepId":"step-01","title":"Open Settings","bodyMarkdown":"Click the gear icon.","targets":[{"box":{"x":920,"y":40,"w":36,"h":36},"unit":"px","label":"Settings"}]}].';
 
 const WIDGET_SCHEMA_DESC =
   'Optional offline interactive step widgets. Supported types: ' +
@@ -251,7 +270,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: 'stepguide_create',
     description:
-      'Use when explaining a multi-step setup, onboarding flow, codebase/PR walkthrough, bug reproduction, or UI SOP to a human so they receive a clickable offline HTML guide instead of a long wall of text. Screenshots are optional: build rich visual guides directly from note, code, inline SVG diagram steps, interactive widgets (checklist, quiz, templateText, accordion, links, attachment), branching choices, and clickable fileRef links. Pass exportHtmlPath to create the .stepguide and export a ready-to-open single-file .html in one call.',
+      'Use when explaining a multi-step setup, onboarding flow, codebase/PR walkthrough, bug reproduction, or UI SOP to a human so they receive a clickable offline HTML guide instead of a long wall of text. Screenshots are optional: build rich visual guides directly from note, code, inline SVG diagram steps, interactive widgets, branching choices, and fileRef links. For image steps, use targets:[{box:{x,y,w,h},unit:"px",label:"Click Save"}] to auto-create highlight + numbered hotspot pairs from pixel coordinates (auto-scaled via screenshot natural dimensions or viewport:{width,height}), or pass permille 0..10000 annotations. Unknown fields throw explicit errors. Pass exportHtmlPath to write both .stepguide and standalone .html in one call.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -273,6 +292,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
           items: {
             type: 'object',
             properties: {
+              stepId: { type: 'string', description: 'Optional step ID (alias: id).' },
               id: { type: 'string' },
               kind: { type: 'string', enum: ['image', 'note', 'code', 'diagram'] },
               title: { type: 'string' },
@@ -282,9 +302,33 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
                 description:
                   'Guide-relative or workspace-relative path to a PNG/WebP/JPEG/SVG image. Actual pixel dimensions are auto-detected.',
               },
+              unit: {
+                type: 'string',
+                enum: ['permille', 'px'],
+                description: 'Default coordinate unit for annotations/targets/redactBoxes on this step.',
+              },
+              viewport: {
+                type: 'object',
+                description: 'Optional CSS viewport {width,height} when unit:"px" coordinates use CSS pixels instead of natural image pixels.',
+                properties: {
+                  width: { type: 'number' },
+                  height: { type: 'number' },
+                },
+                required: ['width', 'height'],
+              },
               annotations: {
                 type: 'array',
                 description: ANNOTATION_SCHEMA_DESC,
+                items: { type: 'object' },
+              },
+              targets: {
+                type: 'array',
+                description: TARGETS_SCHEMA_DESC,
+                items: { type: 'object' },
+              },
+              redactBoxes: {
+                type: 'array',
+                description: REDACT_BOXES_SCHEMA_DESC,
                 items: { type: 'object' },
               },
               choices: {
@@ -340,6 +384,10 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
           type: 'boolean',
           description: 'Allow one-shot HTML export even when redactions are not baked.',
         },
+        returnDigest: {
+          type: 'boolean',
+          description: 'When false, omit the full compact digest and return only stepCount/stepIds/summary.',
+        },
       },
       required: ['filePath', 'title'],
     },
@@ -347,7 +395,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: 'stepguide_edit',
     description:
-      'Use to apply structured batch edits (updateMeta, addStep, updateStep, deleteStep, reorderSteps, addAnnotation, deleteAnnotation, addWidget, deleteWidget) to an existing .stepguide file. Passing imagePath in updateStep replaces a screenshot while preserving all existing 0..10000 normalized annotations.',
+      `Apply strict batch edits (updateMeta, addStep, updateStep, duplicateStep, deleteStep, reorderSteps, addAnnotation, deleteAnnotation, addWidget, deleteWidget) to an existing .stepguide file. Unknown fields and missing stepIds throw explicit errors. ${EDIT_OPS_EXAMPLE_DESC}`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -356,9 +404,13 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
           type: 'array',
           items: {
             type: 'object',
-            description: `${ANNOTATION_SCHEMA_DESC} ${WIDGET_SCHEMA_DESC}`,
+            description: `${EDIT_OPS_EXAMPLE_DESC} ${ANNOTATION_SCHEMA_DESC} ${WIDGET_SCHEMA_DESC}`,
           },
-          description: 'Ordered list of edit operations.',
+          description: 'Ordered list of strict edit operations.',
+        },
+        returnDigest: {
+          type: 'boolean',
+          description: 'When false, omit the full digest and return only stepCount and changedStepIds.',
         },
       },
       required: ['filePath', 'operations'],
@@ -367,7 +419,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: 'stepguide_import_images',
     description:
-      'Use when turning a directory or .zip bundle of screenshots, Canva slides, or Figma PNG/SVG exports into ordered steps inside a new or existing .stepguide file (natural numeric order, auto-detected dimensions, SVGs imported as diagrams). Optionally pass exportHtmlPath for a one-shot offline HTML walkthrough.',
+      'Turn a directory or .zip bundle of screenshots, Canva slides, or Figma PNG/SVG exports into ordered steps inside a new or existing .stepguide file (natural numeric order, auto-detected dimensions, SVGs imported as diagrams). With create:true, fails if filePath already exists unless overwrite:true is passed. Optionally pass manifest:[{image,title,bodyMarkdown,callout,targets,redactBoxes,unit,viewport}] for single-pass annotated imports, and exportHtmlPath for one-shot HTML export.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -381,7 +433,11 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
         },
         create: {
           type: 'boolean',
-          description: 'When true, create a new .stepguide file (or overwrite existing when starting fresh).',
+          description: 'When true, create a new .stepguide file (fails if filePath exists unless overwrite:true).',
+        },
+        overwrite: {
+          type: 'boolean',
+          description: 'When true with create:true, replace an existing .stepguide file at filePath.',
         },
         title: { type: 'string', description: 'Optional guide title when creating a new guide.' },
         subtitle: { type: 'string' },
@@ -398,13 +454,39 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
           type: 'boolean',
           description: 'Import .svg files as image steps (so hotspots can be placed on them) instead of diagram steps.',
         },
+        manifest: {
+          type: 'array',
+          description:
+            'Optional per-image metadata [{image:"01-login.png",title:"Sign In",bodyMarkdown:"...",callout?,targets?,redactBoxes?,unit?,viewport?}] applied in a single pass.',
+          items: { type: 'object' },
+        },
         exportHtmlPath: {
           type: 'string',
           description: 'Optional path to immediately export a single-file interactive HTML walkthrough.',
         },
         exportViewMode: { type: 'string', enum: ['tour', 'guide'] },
+        returnDigest: {
+          type: 'boolean',
+          description: 'When false, omit the compact digest and return only counts, addedStepIds, and warnings.',
+        },
       },
       required: ['sourcePath', 'filePath'],
+    },
+  },
+  {
+    name: 'stepguide_validate',
+    description:
+      'Validate a .stepguide file against Schema v1 AND run blind-agent quality lint checks: flags tiny annotation boxes (<10 permille), out-of-bounds coordinates, steps still titled like raw filenames, image steps with 0 annotations, duplicate image paths, missing sidecar images, and unbaked redactions. Pass fix:true to repair schema issues in place.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        filePath: { type: 'string', description: 'Path to the .stepguide file to validate and lint.' },
+        fix: {
+          type: 'boolean',
+          description: 'When true, canonicalize and repair fixable schema issues back to disk.',
+        },
+      },
+      required: ['filePath'],
     },
   },
   {
@@ -552,68 +634,14 @@ export function executeMcpToolCall(
       const rawSteps = Array.isArray(args.steps)
         ? (args.steps as Array<Record<string, unknown>>)
         : [];
-      for (const rawStep of rawSteps) {
-        const id =
-          typeof rawStep.id === 'string' && rawStep.id.trim()
-            ? rawStep.id.trim()
-            : nextStepId(guide.steps);
-        const title =
-          typeof rawStep.title === 'string' && rawStep.title.trim()
-            ? rawStep.title.trim()
-            : `Step ${guide.steps.length + 1}`;
-        const imagePath =
-          typeof rawStep.imagePath === 'string' && rawStep.imagePath.trim()
-            ? rawStep.imagePath.trim()
-            : undefined;
-        const media = imagePath
-          ? buildStepMediaFromPath(imagePath, guideDir, title, roots[0])
-          : undefined;
-        const kind: StepKind =
-          (rawStep.kind as StepKind | undefined) ??
-          (media
-            ? 'image'
-            : rawStep.codeBlock
-              ? 'code'
-              : rawStep.diagramSvg
-                ? 'diagram'
-                : 'note');
-        const fileRef =
-          rawStep.fileRef && typeof rawStep.fileRef === 'object'
-            ? (rawStep.fileRef as StepFileRef)
-            : undefined;
-        const annotations = Array.isArray(rawStep.annotations)
-          ? normalizeRawAnnotations(rawStep.annotations as Record<string, unknown>[])
-          : [];
-
-        const step: StepItem = {
-          id,
-          kind,
-          title,
-          ...(typeof rawStep.bodyMarkdown === 'string'
-            ? { bodyMarkdown: rawStep.bodyMarkdown }
-            : {}),
-          ...(rawStep.callout && typeof rawStep.callout === 'object'
-            ? { callout: rawStep.callout as StepItem['callout'] }
-            : {}),
-          ...(media ? { media } : {}),
-          ...(rawStep.codeBlock && typeof rawStep.codeBlock === 'object'
-            ? { codeBlock: rawStep.codeBlock as StepItem['codeBlock'] }
-            : {}),
-          ...(typeof rawStep.diagramSvg === 'string'
-            ? { diagramSvg: rawStep.diagramSvg }
-            : {}),
-          annotations,
-          ...(Array.isArray(rawStep.choices) && rawStep.choices.length > 0
-            ? { choices: rawStep.choices as StepChoice[] }
-            : {}),
-          ...(Array.isArray(rawStep.widgets) && rawStep.widgets.length > 0
-            ? { widgets: normalizeRawWidgets(rawStep.widgets as Record<string, unknown>[]) }
-            : {}),
-          metadata: {
-            source: 'agent',
-            ...(fileRef ? { fileRef } : {}),
-          },
-        };
+      for (let i = 0; i < rawSteps.length; i += 1) {
+        const step = buildStepFromAgentInput(
+          rawSteps[i]!,
+          guide.steps,
+          guideDir,
+          roots[0],
+          `steps[${i}]`
+        );
         guide.steps.push(step);
       }
 
@@ -634,6 +662,9 @@ export function executeMcpToolCall(
           })
         : undefined;
       const stepCount = validated.guide.steps.length;
+      const unbakedRedactionStepIds = validated.guide.steps
+        .filter(s => s.annotations.some(a => a.type === 'redaction') && !s.media?.redactionsBaked)
+        .map(s => s.id);
       const summary = exportHtml
         ? `Created "${validated.guide.title}" (${stepCount} steps) at ${absPath} and exported offline HTML (${Math.round(exportHtml.bytes / 1024)} KB) to ${exportHtml.absolutePath}.`
         : `Created "${validated.guide.title}" (${stepCount} steps) at ${absPath}.`;
@@ -641,10 +672,12 @@ export function executeMcpToolCall(
         created: rawPath,
         absolutePath: absPath,
         stepCount,
+        stepIds: validated.guide.steps.map(s => s.id),
+        unbakedRedactionStepIds,
         bytes,
         ...(exportHtml ? { exportHtml } : {}),
         summary,
-        digest: createCompactDigest(validated.guide),
+        ...(args.returnDigest === false ? {} : { digest: createCompactDigest(validated.guide) }),
       };
     }
 
@@ -657,12 +690,16 @@ export function executeMcpToolCall(
         sourceAbsPath,
         guideAbsPath,
         create: Boolean(args.create),
+        overwrite: Boolean(args.overwrite),
         title: typeof args.title === 'string' ? args.title : undefined,
         subtitle: typeof args.subtitle === 'string' ? args.subtitle : undefined,
         author: typeof args.author === 'string' ? args.author : undefined,
         theme: args.theme as GuideThemeId | undefined,
         inline: Boolean(args.inline),
         svgAsImage: Boolean(args.svgAsImage),
+        manifest: Array.isArray(args.manifest)
+          ? (args.manifest as ImportManifestEntry[])
+          : undefined,
       });
       const bytes = writeGuide(guideAbsPath, imported.guide);
       const exportHtmlPathRaw =
@@ -690,7 +727,7 @@ export function executeMcpToolCall(
         warnings: imported.warnings,
         ...(exportHtml ? { exportHtml } : {}),
         summary,
-        digest: createCompactDigest(imported.guide),
+        ...(args.returnDigest === false ? {} : { digest: createCompactDigest(imported.guide) }),
       };
     }
 
@@ -711,9 +748,45 @@ export function executeMcpToolCall(
         roots[0]
       );
       writeGuide(absPath, updated);
+      const changedStepIds = collectChangedStepIds(guide, updated);
+      const unbakedRedactionStepIds = updated.steps
+        .filter(s => s.annotations.some(a => a.type === 'redaction') && !s.media?.redactionsBaked)
+        .map(s => s.id);
       return {
         updated: rawPath,
-        digest: createCompactDigest(updated),
+        stepCount: updated.steps.length,
+        changedStepIds,
+        unbakedRedactionStepIds,
+        ...(args.returnDigest === false ? {} : { digest: createCompactDigest(updated) }),
+      };
+    }
+
+    case 'stepguide_validate': {
+      const rawPath = String(args.filePath ?? args.path ?? '');
+      const { absPath } = resolveWorkspaceFilePath(rawPath, roots);
+      const rawParsed: unknown = JSON.parse(fs.readFileSync(absPath, 'utf8'));
+      const fix = Boolean(args.fix);
+      const validated = validateStepGuide(rawParsed, { fix });
+      if (fix && validated.guide) {
+        writeGuide(absPath, validated.guide);
+      }
+      const lintGuide =
+        validated.guide ?? validateStepGuide(rawParsed, { fix: true }).guide;
+      const missingSidecarAssets = lintGuide
+        ? findMissingSidecarAssets(lintGuide, path.dirname(absPath))
+        : [];
+      const lintReport = lintGuide
+        ? lintStepGuide(lintGuide, { rawInput: rawParsed, missingSidecarAssets })
+        : { issues: [], counts: { error: 0, warning: 0, info: 0 } };
+      return {
+        filePath: rawPath,
+        valid: validated.valid && lintReport.counts.error === 0,
+        schemaValid: validated.valid,
+        fixed: Boolean(fix && validated.guide),
+        schemaIssues: validated.issues,
+        lintIssues: lintReport.issues,
+        lintCounts: lintReport.counts,
+        summary: `Validation ${validated.valid ? 'passed' : 'failed'} (${validated.issues.length} schema issue(s), ${lintReport.issues.length} quality lint issue(s)).`,
       };
     }
 
@@ -867,7 +940,7 @@ export function handleMcpRequest(
             },
             serverInfo: {
               name: 'step-guide-studio',
-              version: typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.5.0',
+              version: typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.5.1',
             },
           },
         };

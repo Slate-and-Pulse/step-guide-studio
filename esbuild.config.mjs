@@ -38,11 +38,15 @@ function copyAssets() {
 
   for (const webFile of [
     'index.html',
+    'privacy.html',
+    'robots.txt',
+    'sitemap.xml',
     'manifest.webmanifest',
     'sw.js',
     'CNAME',
     'llms.txt',
     'schema-v1.json',
+    '.well-known/security.txt',
   ]) {
     const srcWeb = path.resolve('src/web', webFile);
     if (fs.existsSync(srcWeb)) {
@@ -58,9 +62,22 @@ function copyAssets() {
           .replace(
             /href="\.\/manifest\.webmanifest(?:\?v=[^"]*)?"/,
             `href="./manifest.webmanifest?v=${v}"`
+          )
+          .replace(
+            /"softwareVersion":\s*"[^"]*"/,
+            `"softwareVersion": ${JSON.stringify(pkg.version)}`
           );
       }
-      fs.writeFileSync(path.join(webOutDir, webFile), contents, 'utf8');
+      const destWeb = path.join(webOutDir, webFile);
+      fs.mkdirSync(path.dirname(destWeb), { recursive: true });
+      fs.writeFileSync(destWeb, contents, 'utf8');
+    }
+  }
+
+  if (webOnly) {
+    const webMapPath = path.join(webOutDir, 'web.js.map');
+    if (fs.existsSync(webMapPath)) {
+      fs.rmSync(webMapPath, { force: true });
     }
   }
 
@@ -124,7 +141,7 @@ const webAppConfig = {
   format: 'iife',
   target: 'es2022',
   outfile: 'dist/web/web.js',
-  sourcemap: true,
+  sourcemap: !webOnly,
   jsx: 'automatic',
   jsxImportSource: 'preact',
   define: {

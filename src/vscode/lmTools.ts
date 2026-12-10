@@ -4,33 +4,33 @@ import * as vscode from 'vscode';
 import {
   type FrameStyle,
   type GuideThemeId,
-  type StepChoice,
-  type StepFileRef,
   type StepGuideV1,
-  type StepItem,
-  type StepKind,
   type ViewMode,
   createEmptyGuide,
-  nextStepId,
   serializeStepGuide,
 } from '../core/schema.js';
 import {
   createCompactDigest,
   createFullDigest,
+  lintStepGuide,
   validateStepGuide,
 } from '../core/validate.js';
 import { exportGuideToDocxBytes } from '../export/docxExporter.js';
 import { exportGuideToInteractiveHtml } from '../export/htmlExporter.js';
 import { exportGuideToMarkdown } from '../export/markdownExporter.js';
 import { exportGuideToPptxBytes } from '../export/pptxExporter.js';
-import { importImagesBundleSync } from '../media/nodeBundleImport.js';
+import {
+  type ImportManifestEntry,
+  importImagesBundleSync,
+} from '../media/nodeBundleImport.js';
 import { bakeStepGuideRedactionsInNode } from '../media/nodeRedactionBaker.js';
 import {
+  type AgentStepInput,
   type LmEditOp,
   applyLmEditOps,
-  buildStepMediaFromPath,
-  normalizeRawAnnotations,
-  normalizeRawWidgets,
+  buildStepFromAgentInput,
+  collectChangedStepIds,
+  findMissingSidecarAssets,
   resolveWorkspaceFilePath,
 } from './lmOps.js';
 import {
@@ -70,6 +70,12 @@ async function writeGuideFile(absPath: string, guide: StepGuideV1): Promise<void
   await vscode.workspace.fs.writeFile(vscode.Uri.file(absPath), Buffer.from(json, 'utf8'));
 }
 
+function listUnbakedStepIds(guide: StepGuideV1): string[] {
+  return guide.steps
+    .filter(s => s.annotations.some(a => a.type === 'redaction') && !s.media?.redactionsBaked)
+    .map(s => s.id);
+}
+
 interface ReadToolInput {
   filePath?: string;
   path?: string;
@@ -87,26 +93,14 @@ interface CreateToolInput {
   theme?: GuideThemeId;
   frameStyle?: FrameStyle;
   defaultViewMode?: ViewMode;
-  steps?: Array<{
-    id?: string;
-    kind?: StepKind;
-    title: string;
-    bodyMarkdown?: string;
-    imagePath?: string;
-    callout?: StepItem['callout'];
-    codeBlock?: StepItem['codeBlock'];
-    diagramSvg?: string;
-    fileRef?: StepFileRef;
-    annotations?: Array<Record<string, unknown>>;
-    choices?: StepChoice[];
-    widgets?: Array<Record<string, unknown>>;
-  }>;
+  steps?: AgentStepInput[];
   overwrite?: boolean;
   openInEditor?: boolean;
   exportHtmlPath?: string;
   exportViewMode?: ViewMode;
   bakeRedactions?: boolean;
   allowUnbaked?: boolean;
+  returnDigest?: boolean;
 }
 
 interface ImportImagesToolInput {
@@ -115,15 +109,18 @@ interface ImportImagesToolInput {
   filePath?: string;
   path?: string;
   create?: boolean;
+  overwrite?: boolean;
   title?: string;
   subtitle?: string;
   author?: string;
   theme?: GuideThemeId;
   inline?: boolean;
   svgAsImage?: boolean;
+  manifest?: ImportManifestEntry[];
   openInEditor?: boolean;
   exportHtmlPath?: string;
   exportViewMode?: ViewMode;
+  returnDigest?: boolean;
 }
 
 interface EditToolInput {
@@ -131,6 +128,13 @@ interface EditToolInput {
   path?: string;
   operations?: LmEditOp[];
   ops?: LmEditOp[];
+  returnDigest?: boolean;
+}
+
+interface ValidateToolInput {
+  filePath?: string;
+  path?: string;
+  fix?: boolean;
 }
 
 interface ExportToolInput {
@@ -200,44 +204,15 @@ export function registerStepGuideLmTools(
 
         if (Array.isArray(options.input.steps)) {
           const guideDir = path.dirname(absPath);
-          for (const rawStep of options.input.steps) {
-            const id = rawStep.id?.trim() || nextStepId(guide.steps);
-            const stepTitle = rawStep.title || `Step ${guide.steps.length + 1}`;
-            const media = rawStep.imagePath
-              ? buildStepMediaFromPath(rawStep.imagePath, guideDir, stepTitle, rootDir)
-              : undefined;
-            const kind: StepKind =
-              rawStep.kind ??
-              (media
-                ? 'image'
-                : rawStep.codeBlock
-                  ? 'code'
-                  : rawStep.diagramSvg
-                    ? 'diagram'
-                    : 'note');
-            const step: StepItem = {
-              id,
-              kind,
-              title: stepTitle,
-              ...(rawStep.bodyMarkdown ? { bodyMarkdown: rawStep.bodyMarkdown } : {}),
-              ...(rawStep.callout ? { callout: rawStep.callout } : {}),
-              ...(rawStep.codeBlock ? { codeBlock: rawStep.codeBlock } : {}),
-              ...(rawStep.diagramSvg ? { diagramSvg: rawStep.diagramSvg } : {}),
-              ...(media ? { media } : {}),
-              annotations: Array.isArray(rawStep.annotations)
-                ? normalizeRawAnnotations(rawStep.annotations)
-                : [],
-              ...(Array.isArray(rawStep.choices) && rawStep.choices.length > 0
-                ? { choices: rawStep.choices }
-                : {}),
-              ...(Array.isArray(rawStep.widgets) && rawStep.widgets.length > 0
-                ? { widgets: normalizeRawWidgets(rawStep.widgets) }
-                : {}),
-              metadata: {
-                source: 'agent',
-                ...(rawStep.fileRef ? { fileRef: rawStep.fileRef } : {}),
-              },
-            };
+          for (let i = 0; i < options.input.steps.length; i += 1) {
+            const rawStep = options.input.steps[i] as unknown as Record<string, unknown>;
+            const step = buildStepFromAgentInput(
+              rawStep,
+              guide.steps,
+              guideDir,
+              rootDir,
+              `steps[${i}]`
+            );
             guide.steps.push(step);
           }
         }
@@ -318,9 +293,13 @@ export function registerStepGuideLmTools(
           created: rawPath,
           absolutePath: absPath,
           stepCount,
+          stepIds: validated.guide.steps.map(s => s.id),
+          unbakedRedactionStepIds: listUnbakedStepIds(validated.guide),
           ...(exportHtml ? { exportHtml } : {}),
           summary,
-          digest: createCompactDigest(validated.guide),
+          ...(options.input.returnDigest === false
+            ? {}
+            : { digest: createCompactDigest(validated.guide) }),
         });
       },
     })
@@ -344,12 +323,14 @@ export function registerStepGuideLmTools(
           sourceAbsPath,
           guideAbsPath,
           create: Boolean(options.input.create),
+          overwrite: Boolean(options.input.overwrite),
           title: options.input.title,
           subtitle: options.input.subtitle,
           author: options.input.author,
           theme: options.input.theme,
           inline: Boolean(options.input.inline),
           svgAsImage: Boolean(options.input.svgAsImage),
+          manifest: options.input.manifest,
         });
         await writeGuideFile(guideAbsPath, imported.guide);
 
@@ -408,7 +389,9 @@ export function registerStepGuideLmTools(
           stepCount: imported.guide.steps.length,
           warnings: imported.warnings,
           ...(exportHtml ? { exportHtml } : {}),
-          digest: createCompactDigest(imported.guide),
+          ...(options.input.returnDigest === false
+            ? {}
+            : { digest: createCompactDigest(imported.guide) }),
         });
       },
     })
@@ -433,9 +416,57 @@ export function registerStepGuideLmTools(
           rootDir
         );
         await writeGuideFile(absPath, updated);
+        const changedStepIds = collectChangedStepIds(guide, updated);
         return textResult({
           updated: rawPath,
-          digest: createCompactDigest(updated),
+          stepCount: updated.steps.length,
+          changedStepIds,
+          unbakedRedactionStepIds: listUnbakedStepIds(updated),
+          ...(options.input.returnDigest === false
+            ? {}
+            : { digest: createCompactDigest(updated) }),
+        });
+      },
+    })
+  );
+
+  disposables.push(
+    vscode.lm.registerTool<ValidateToolInput>('stepguide_validate', {
+      prepareInvocation(options) {
+        const target = options.input.filePath || options.input.path || '.stepguide';
+        return { invocationMessage: `Validating & linting Step Guide ${target}` };
+      },
+      async invoke(options) {
+        const rawPath = options.input.filePath || options.input.path || '';
+        const { absPath } = resolveWorkspaceFilePath(rawPath, getWorkspaceRootPaths());
+        const bytes = await vscode.workspace.fs.readFile(vscode.Uri.file(absPath));
+        const rawParsed: unknown = JSON.parse(Buffer.from(bytes).toString('utf8'));
+        const fix = Boolean(options.input.fix);
+        const validated = validateStepGuide(rawParsed, { fix });
+
+        if (fix && validated.guide) {
+          await writeGuideFile(absPath, validated.guide);
+        }
+
+        const lintGuide =
+          validated.guide ?? validateStepGuide(rawParsed, { fix: true }).guide;
+        const missingSidecarAssets = lintGuide
+          ? findMissingSidecarAssets(lintGuide, path.dirname(absPath))
+          : [];
+        const lintReport = lintGuide
+          ? lintStepGuide(lintGuide, { rawInput: rawParsed, missingSidecarAssets })
+          : { issues: [], counts: { error: 0, warning: 0, info: 0 } };
+
+        const summary = `Validation ${validated.valid ? 'passed' : 'failed'} (${validated.issues.length} schema issue(s), ${lintReport.issues.length} quality lint issue(s)).`;
+        return textResult({
+          filePath: rawPath,
+          valid: validated.valid && lintReport.counts.error === 0,
+          schemaValid: validated.valid,
+          fixed: Boolean(fix && validated.guide),
+          schemaIssues: validated.issues,
+          lintIssues: lintReport.issues,
+          lintCounts: lintReport.counts,
+          summary,
         });
       },
     })

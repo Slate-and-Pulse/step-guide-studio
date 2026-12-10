@@ -1137,18 +1137,30 @@ export function createCompactDigest(guide: StepGuideV1): CompactGuideDigest {
 
     const annotationSummary = step.annotations.map(ann => {
       switch (ann.type) {
-        case 'hotspot':
-          return `hotspot(${ann.x},${ann.y}${ann.label ? `:"${ann.label}"` : ''})`;
-        case 'highlight':
-          return `highlight(${ann.x},${ann.y},${ann.w}x${ann.h})`;
-        case 'arrow':
-          return `arrow(${ann.x1},${ann.y1}->${ann.x2},${ann.y2})`;
+        case 'hotspot': {
+          const badge = ann.stepBadge ? `,badge="${ann.stepBadge}"` : '';
+          const label = ann.label ? `:"${ann.label}"` : '';
+          return `hotspot#${ann.id}(${ann.x},${ann.y}${badge}${label})`;
+        }
+        case 'highlight': {
+          const color = ann.color ? `,${ann.color}` : '';
+          const tiny = ann.w < 10 || ann.h < 10 ? ' [TINY]' : '';
+          return `highlight#${ann.id}(${ann.x},${ann.y},${ann.w}x${ann.h}${color})${tiny}`;
+        }
+        case 'arrow': {
+          const color = ann.color ? `,${ann.color}` : '';
+          return `arrow#${ann.id}(${ann.x1},${ann.y1}->${ann.x2},${ann.y2}${color})`;
+        }
         case 'callout':
-          return `callout(${ann.x},${ann.y}:"${ann.text.slice(0, 48)}")`;
-        case 'redaction':
-          return `redaction[${ann.mode}](${ann.x},${ann.y},${ann.w}x${ann.h})`;
-        case 'zoomLoupe':
-          return `zoomLoupe[${ann.zoomFactor}x](${ann.x},${ann.y},${ann.w}x${ann.h})`;
+          return `callout#${ann.id}(${ann.x},${ann.y}:"${ann.text.slice(0, 48)}")`;
+        case 'redaction': {
+          const tiny = ann.w < 10 || ann.h < 10 ? ' [TINY]' : '';
+          return `redaction#${ann.id}[${ann.mode}](${ann.x},${ann.y},${ann.w}x${ann.h})${tiny}`;
+        }
+        case 'zoomLoupe': {
+          const tiny = ann.w < 10 || ann.h < 10 ? ' [TINY]' : '';
+          return `zoomLoupe#${ann.id}[${ann.zoomFactor}x](${ann.x},${ann.y},${ann.w}x${ann.h})${tiny}`;
+        }
       }
     });
 
@@ -1329,4 +1341,254 @@ export function createFullDigest(guide: StepGuideV1, stepId?: string): FullGuide
     };
   }
   return out;
+}
+
+export interface QualityLintIssue {
+  severity: 'error' | 'warning' | 'info';
+  code:
+    | 'TINY_ANNOTATION_BOX'
+    | 'TINY_ARROW'
+    | 'OUT_OF_BOUNDS_ANNOTATION'
+    | 'RAW_FILENAME_TITLE'
+    | 'UNANNOTATED_IMAGE_STEP'
+    | 'DUPLICATE_IMAGE_PATH'
+    | 'UNBAKED_REDACTION'
+    | 'MISSING_SIDECAR_IMAGE';
+  stepId?: string;
+  annotationId?: string;
+  path: string;
+  message: string;
+}
+
+export interface StepGuideLintOptions {
+  /** Optional raw un-clamped JSON object to detect out-of-bounds coordinates before clamping. */
+  rawInput?: unknown;
+  /** Optional list of steps whose sidecar media files are missing on disk (checked by Node callers). */
+  missingSidecarAssets?: readonly { stepId: string; src: string }[];
+  /** Minimum permille width/height threshold before flagging a box as tiny (default: 10). */
+  minBoxPermille?: number;
+}
+
+export interface StepGuideLintReport {
+  issues: QualityLintIssue[];
+  counts: {
+    error: number;
+    warning: number;
+    info: number;
+  };
+}
+
+const RAW_FILENAME_EXT_RE = /\.(png|jpe?g|webp|svg|gif|bmp)$/i;
+const RAW_FILENAME_PREFIX_RE = /^(?:(?:step|img|image|screen|screenshot|capture|slide|frame)[-_ ]*\d+|\d{1,3}[-_][a-z0-9])/i;
+
+function looksLikeRawFilenameTitle(title: string): boolean {
+  const trimmed = title.trim();
+  if (!trimmed) return true;
+  if (RAW_FILENAME_EXT_RE.test(trimmed)) return true;
+  if (trimmed.includes('_')) return true;
+  if (RAW_FILENAME_PREFIX_RE.test(trimmed)) return true;
+  if (/^[a-z0-9]+(?:-[a-z0-9]+){2,}$/.test(trimmed)) return true;
+  return false;
+}
+
+/**
+ * Quality linter tailored for blind AI agents and automated QA checks.
+ * Flags tiny boxes (< 10 permille), out-of-bounds coordinates, filename-like titles,
+ * unannotated image steps, duplicate image paths, and unbaked redactions.
+ */
+export function lintStepGuide(
+  guide: StepGuideV1,
+  options?: StepGuideLintOptions
+): StepGuideLintReport {
+  const issues: QualityLintIssue[] = [];
+  const minBox = options?.minBoxPermille ?? 10;
+
+  // 1. Detect out-of-bounds raw coordinates prior to clamping (if rawInput provided)
+  const rawOobKeys = new Set<string>();
+  if (isRecord(options?.rawInput) && Array.isArray(options.rawInput.steps)) {
+    for (let si = 0; si < options.rawInput.steps.length; si += 1) {
+      const rawStep = options.rawInput.steps[si];
+      if (!isRecord(rawStep) || !Array.isArray(rawStep.annotations)) continue;
+      const stepId = typeof rawStep.id === 'string' ? rawStep.id : `step[${si}]`;
+      for (let ai = 0; ai < rawStep.annotations.length; ai += 1) {
+        const ann = rawStep.annotations[ai];
+        if (!isRecord(ann)) continue;
+        const annId = typeof ann.id === 'string' ? ann.id : `ann[${ai}]`;
+        const type = typeof ann.type === 'string' ? ann.type : 'unknown';
+        const oobReasons: string[] = [];
+        const checkPt = (name: string, val: unknown) => {
+          if (typeof val === 'number' && Number.isFinite(val) && (val < 0 || val > COORD_MAX)) {
+            oobReasons.push(`${name}=${val}`);
+          }
+        };
+        checkPt('x', ann.x);
+        checkPt('y', ann.y);
+        checkPt('x1', ann.x1);
+        checkPt('y1', ann.y1);
+        checkPt('x2', ann.x2);
+        checkPt('y2', ann.y2);
+        if (
+          typeof ann.x === 'number' &&
+          typeof ann.w === 'number' &&
+          Number.isFinite(ann.x) &&
+          Number.isFinite(ann.w) &&
+          (ann.w <= 0 || ann.x + ann.w > COORD_MAX)
+        ) {
+          oobReasons.push(`x+w=${ann.x + ann.w}`);
+        }
+        if (
+          typeof ann.y === 'number' &&
+          typeof ann.h === 'number' &&
+          Number.isFinite(ann.y) &&
+          Number.isFinite(ann.h) &&
+          (ann.h <= 0 || ann.y + ann.h > COORD_MAX)
+        ) {
+          oobReasons.push(`y+h=${ann.y + ann.h}`);
+        }
+        if (oobReasons.length > 0) {
+          rawOobKeys.add(`${stepId}:${annId}`);
+          issues.push({
+            severity: 'warning',
+            code: 'OUT_OF_BOUNDS_ANNOTATION',
+            stepId,
+            annotationId: annId,
+            path: `$.steps[${si}].annotations[${ai}]`,
+            message: `${type} "${annId}" on ${stepId} has out-of-bounds coordinates (${oobReasons.join(', ')}; valid permille range is 0..${COORD_MAX}).`,
+          });
+        }
+      }
+    }
+  }
+
+  // Track shared image paths across steps
+  const stepsByMediaSrc = new Map<string, string[]>();
+
+  for (let si = 0; si < guide.steps.length; si += 1) {
+    const step = guide.steps[si]!;
+
+    // 2. Filename-like step title
+    if (looksLikeRawFilenameTitle(step.title)) {
+      issues.push({
+        severity: 'warning',
+        code: 'RAW_FILENAME_TITLE',
+        stepId: step.id,
+        path: `$.steps[${si}].title`,
+        message: `Step "${step.id}" title ("${step.title}") looks like a raw filename. Replace it with a clear action title (e.g. "Click Save Changes").`,
+      });
+    }
+
+    // 3. Unannotated image step
+    if (step.kind === 'image' && step.annotations.length === 0) {
+      issues.push({
+        severity: 'warning',
+        code: 'UNANNOTATED_IMAGE_STEP',
+        stepId: step.id,
+        path: `$.steps[${si}].annotations`,
+        message: `Image step "${step.id}" ("${step.title}") has 0 annotations. Add targets, a highlight, or a hotspot to guide the reader.`,
+      });
+    }
+
+    // 4. Track duplicate image paths
+    if (step.media?.src && !step.media.src.startsWith('data:')) {
+      const normalized = step.media.src.trim();
+      const list = stepsByMediaSrc.get(normalized) ?? [];
+      list.push(step.id);
+      stepsByMediaSrc.set(normalized, list);
+    }
+
+    // 5. Inspect annotations (tiny boxes, tiny arrows, out-of-bounds, unbaked redactions)
+    let hasRedaction = false;
+    for (let ai = 0; ai < step.annotations.length; ai += 1) {
+      const ann = step.annotations[ai]!;
+      if (ann.type === 'redaction') hasRedaction = true;
+
+      if (ann.type === 'highlight' || ann.type === 'redaction' || ann.type === 'zoomLoupe') {
+        if (ann.w < minBox || ann.h < minBox) {
+          issues.push({
+            severity: 'warning',
+            code: 'TINY_ANNOTATION_BOX',
+            stepId: step.id,
+            annotationId: ann.id,
+            path: `$.steps[${si}].annotations[${ai}]`,
+            message: `${ann.type} "${ann.id}" on "${step.id}" is tiny (${ann.w}x${ann.h} permille, < ${minBox}). Check if pixel or fractional coordinates were passed without unit: "px".`,
+          });
+        }
+        if (
+          !rawOobKeys.has(`${step.id}:${ann.id}`) &&
+          (ann.x < 0 ||
+            ann.y < 0 ||
+            ann.x + ann.w > COORD_MAX ||
+            ann.y + ann.h > COORD_MAX)
+        ) {
+          issues.push({
+            severity: 'warning',
+            code: 'OUT_OF_BOUNDS_ANNOTATION',
+            stepId: step.id,
+            annotationId: ann.id,
+            path: `$.steps[${si}].annotations[${ai}]`,
+            message: `${ann.type} "${ann.id}" on "${step.id}" extends outside 0..${COORD_MAX} bounds.`,
+          });
+        }
+      } else if (ann.type === 'arrow') {
+        const dist = Math.hypot(ann.x2 - ann.x1, ann.y2 - ann.y1);
+        if (dist < minBox) {
+          issues.push({
+            severity: 'warning',
+            code: 'TINY_ARROW',
+            stepId: step.id,
+            annotationId: ann.id,
+            path: `$.steps[${si}].annotations[${ai}]`,
+            message: `arrow "${ann.id}" on "${step.id}" is nearly zero length (${Math.round(dist)} permille).`,
+          });
+        }
+      }
+    }
+
+    if (hasRedaction && !step.media?.redactionsBaked) {
+      issues.push({
+        severity: 'warning',
+        code: 'UNBAKED_REDACTION',
+        stepId: step.id,
+        path: `$.steps[${si}].media.redactionsBaked`,
+        message: `Step "${step.id}" has unbaked redactions. Run bake or pass bakeRedactions: true when exporting.`,
+      });
+    }
+  }
+
+  // 6. Duplicate image paths
+  for (const [src, stepIds] of stepsByMediaSrc.entries()) {
+    if (stepIds.length > 1) {
+      issues.push({
+        severity: 'warning',
+        code: 'DUPLICATE_IMAGE_PATH',
+        stepId: stepIds[1],
+        path: '$.steps',
+        message: `Image "${src}" is reused across ${stepIds.length} steps (${stepIds.join(', ')}). Confirm this is intentional (e.g. multi-callout breakdown) and not a missed screenshot.`,
+      });
+    }
+  }
+
+  // 7. Missing sidecar images passed by Node callers
+  if (options?.missingSidecarAssets) {
+    for (const missing of options.missingSidecarAssets) {
+      issues.push({
+        severity: 'error',
+        code: 'MISSING_SIDECAR_IMAGE',
+        stepId: missing.stepId,
+        path: `$.steps`,
+        message: `Sidecar image "${missing.src}" referenced by step "${missing.stepId}" was not found on disk.`,
+      });
+    }
+  }
+
+  let error = 0;
+  let warning = 0;
+  let info = 0;
+  for (const issue of issues) {
+    if (issue.severity === 'error') error += 1;
+    else if (issue.severity === 'warning') warning += 1;
+    else info += 1;
+  }
+
+  return { issues, counts: { error, warning, info } };
 }

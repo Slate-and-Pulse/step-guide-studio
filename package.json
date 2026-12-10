@@ -1,7 +1,7 @@
 {
   "name": "step-guide-studio",
   "displayName": "Step Guide Studio",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Local-first, offline step-by-step guide and single-file interactive HTML walkthrough studio bridging humans and AI agents.",
   "publisher": "micstn",
   "license": "SEE LICENSE IN LICENSE",
@@ -107,7 +107,7 @@
         "toolReferenceName": "stepguideCreate",
         "canBeReferencedInPrompt": true,
         "displayName": "Create Step Guide",
-        "modelDescription": "Use when explaining a multi-step setup, onboarding flow, codebase/PR walkthrough, bug reproduction, or UI SOP to a human so they receive a clickable offline HTML guide instead of a long wall of text. Screenshots are optional: build rich visual guides directly from note, code, inline SVG diagram steps, offline step widgets (attachment, checklist, templateText, quiz, accordion, links), branching choices, and clickable workspace fileRef links. Pass exportHtmlPath to export a standalone single-file .html walkthrough in the same call, and openInEditor: true to open in Preview mode.",
+        "modelDescription": "Use when explaining a multi-step setup, onboarding flow, codebase/PR walkthrough, bug reproduction, or UI SOP to a human so they receive a clickable offline HTML guide instead of a long wall of text. Screenshots are optional: build rich visual guides from note, code, inline SVG diagram steps, offline widgets, branching choices, and fileRef links. For image steps, use targets:[{\"box\":{\"x\":920,\"y\":40,\"w\":36,\"h\":36},\"unit\":\"px\",\"label\":\"Settings\"}] to auto-create highlight + numbered hotspot pairs from pixel coordinates (auto-scaled from screenshot dimensions or viewport:{width,height}), or pass 0..10000 permille annotations. Unknown fields throw explicit errors. Pass exportHtmlPath for one-shot HTML export and returnDigest:false for a compact response.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -157,10 +157,14 @@
             },
             "steps": {
               "type": "array",
-              "description": "Optional initial steps to include in the guide.",
+              "description": "Optional initial steps. Each step accepts: stepId (or id), kind, title, bodyMarkdown, imagePath, unit ('permille'|'px'), viewport ({width,height}), annotations, targets, redactBoxes, choices, widgets, callout, codeBlock, diagramSvg, fileRef.",
               "items": {
                 "type": "object",
                 "properties": {
+                  "stepId": {
+                    "type": "string",
+                    "description": "Optional step ID (alias: id)."
+                  },
                   "id": {
                     "type": "string"
                   },
@@ -183,9 +187,47 @@
                     "type": "string",
                     "description": "Guide-relative or workspace-relative path to a PNG/WebP/JPEG/SVG image. Actual pixel dimensions are auto-detected and preserved."
                   },
+                  "unit": {
+                    "type": "string",
+                    "enum": [
+                      "permille",
+                      "px"
+                    ],
+                    "description": "Default coordinate unit for annotations, targets, and redactBoxes on this step."
+                  },
+                  "viewport": {
+                    "type": "object",
+                    "description": "Optional CSS viewport {width, height} when unit:'px' coordinates are CSS pixels on a DPR-scaled screenshot.",
+                    "properties": {
+                      "width": {
+                        "type": "number"
+                      },
+                      "height": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "width",
+                      "height"
+                    ]
+                  },
                   "annotations": {
                     "type": "array",
-                    "description": "Visual overlays using integer permille coordinates 0..10000 (0=left/top edge, 5000=center, 10000=right/bottom edge; scales across any screenshot resolution). Examples: hotspot={\"type\":\"hotspot\",\"x\":5000,\"y\":4200,\"label\":\"Click Install\",\"advanceOnClick\":true}; highlight={\"type\":\"highlight\",\"x\":2000,\"y\":3000,\"w\":2400,\"h\":800,\"color\":\"amber\"}; arrow={\"type\":\"arrow\",\"x1\":2000,\"y1\":2000,\"x2\":4800,\"y2\":4100,\"color\":\"accent\"}; callout={\"type\":\"callout\",\"x\":6200,\"y\":2800,\"text\":\"Restart VS Code\"}; redaction={\"type\":\"redaction\",\"x\":1500,\"y\":6000,\"w\":3000,\"h\":500,\"mode\":\"pixelate\",\"strength\":6}; zoomLoupe={\"type\":\"zoomLoupe\",\"x\":4000,\"y\":3500,\"w\":1800,\"h\":1200,\"zoomFactor\":2}.",
+                    "description": "Visual overlays using 0..10000 permille coordinates OR unit:'px' (auto-converted from image natural dimensions or viewport). Examples: hotspot={\"type\":\"hotspot\",\"x\":5000,\"y\":4200,\"label\":\"Click Install\",\"stepBadge\":\"1\",\"advanceOnClick\":true}; highlight={\"type\":\"highlight\",\"x\":2000,\"y\":3000,\"w\":2400,\"h\":800,\"color\":\"amber\"}; arrow={\"type\":\"arrow\",\"x1\":2000,\"y1\":2000,\"x2\":4800,\"y2\":4100,\"color\":\"accent\"}; callout={\"type\":\"callout\",\"x\":6200,\"y\":2800,\"text\":\"Restart VS Code\"}; redaction={\"type\":\"redaction\",\"x\":1500,\"y\":6000,\"w\":3000,\"h\":500,\"mode\":\"pixelate\",\"strength\":6}; zoomLoupe={\"type\":\"zoomLoupe\",\"x\":4000,\"y\":3500,\"w\":1800,\"h\":1200,\"zoomFactor\":2}.",
+                    "items": {
+                      "type": "object"
+                    }
+                  },
+                  "targets": {
+                    "type": "array",
+                    "description": "Shorthand [{box:{x,y,w,h},unit?:'px'|'permille',viewport?:{width,height},label?,badge?,color?}] that auto-creates BOTH a highlight rectangle and a centered numbered hotspot ('1','2',...).",
+                    "items": {
+                      "type": "object"
+                    }
+                  },
+                  "redactBoxes": {
+                    "type": "array",
+                    "description": "Shorthand [{x,y,w,h,unit?:'px'|'permille',viewport?:{width,height},mode?:'pixelate'|'blur'|'solid',strength?}] for redaction boxes.",
                     "items": {
                       "type": "object"
                     }
@@ -199,7 +241,7 @@
                   },
                   "widgets": {
                     "type": "array",
-                    "description": "Optional offline interactive step widgets. Examples: attachment={\"type\":\"attachment\",\"filename\":\"template.csv\",\"mimeType\":\"text/csv\",\"sizeBytes\":244,\"dataUrl\":\"./assets/template.csv\",\"description\":\"Offline template\"}; checklist={\"type\":\"checklist\",\"heading\":\"Before submit\",\"items\":[{\"id\":\"c1\",\"text\":\"Verify fields\",\"checked\":false}]}; templateText={\"type\":\"templateText\",\"title\":\"Approval Note\",\"body\":\"Hi {{Manager}}, ...\",\"placeholders\":[\"Manager\"]}; quiz={\"type\":\"quiz\",\"question\":\"Which option?\",\"options\":[{\"id\":\"a\",\"label\":\"Option A\"},{\"id\":\"b\",\"label\":\"Option B\"}],\"correctOptionId\":\"a\",\"explanation\":\"Why A is right.\"}; accordion={\"type\":\"accordion\",\"items\":[{\"id\":\"q1\",\"title\":\"Need help?\",\"bodyMarkdown\":\"Contact IT.\"}]}; links={\"type\":\"links\",\"heading\":\"Quick Links\",\"items\":[{\"id\":\"l1\",\"label\":\"Open Portal\",\"url\":\"https://example.com\"}]}.",
+                    "description": "Optional offline interactive step widgets (attachment, checklist, templateText, quiz, accordion, links).",
                     "items": {
                       "type": "object"
                     }
@@ -270,6 +312,10 @@
             "allowUnbaked": {
               "type": "boolean",
               "description": "Allow one-shot HTML export even when redactions are not baked."
+            },
+            "returnDigest": {
+              "type": "boolean",
+              "description": "When false, omit the full digest and return only stepCount, stepIds, and summary."
             }
           },
           "required": [
@@ -283,7 +329,7 @@
         "toolReferenceName": "stepguideImportImages",
         "canBeReferencedInPrompt": true,
         "displayName": "Import Images or ZIP into Step Guide",
-        "modelDescription": "Use when turning a directory or .zip bundle of screenshots, Canva slides, or Figma PNG/SVG exports into ordered steps inside a new or existing .stepguide file (natural numeric order, auto-detected dimensions, SVGs imported as diagram steps). Optionally pass exportHtmlPath for a one-shot offline HTML walkthrough.",
+        "modelDescription": "Turn a directory or .zip bundle of screenshots, Canva slides, or Figma PNG/SVG exports into ordered steps inside a new or existing .stepguide file (natural numeric order, auto-detected dimensions, SVGs imported as diagram steps). With create:true, fails if filePath already exists unless overwrite:true is passed. Optionally pass manifest:[{image,title,bodyMarkdown,callout,targets,redactBoxes,unit,viewport}] for single-pass annotated imports and exportHtmlPath for one-shot offline HTML.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -297,7 +343,11 @@
             },
             "create": {
               "type": "boolean",
-              "description": "When true, create a new .stepguide file instead of appending to an existing one."
+              "description": "When true, create a new .stepguide file (fails if filePath exists unless overwrite:true)."
+            },
+            "overwrite": {
+              "type": "boolean",
+              "description": "When true with create:true, replace an existing .stepguide file at filePath."
             },
             "title": {
               "type": "string",
@@ -320,6 +370,13 @@
               "type": "boolean",
               "description": "Import .svg files as image steps instead of diagram steps."
             },
+            "manifest": {
+              "type": "array",
+              "description": "Optional per-image metadata [{image:'01-login.png',title:'Sign In',bodyMarkdown:'...',callout?,targets?,redactBoxes?,unit?,viewport?}] applied during import.",
+              "items": {
+                "type": "object"
+              }
+            },
             "exportHtmlPath": {
               "type": "string",
               "description": "Optional path to export a single-file interactive HTML walkthrough right away."
@@ -334,6 +391,10 @@
             "openInEditor": {
               "type": "boolean",
               "description": "When true, open the updated .stepguide file in Step Guide Studio."
+            },
+            "returnDigest": {
+              "type": "boolean",
+              "description": "When false, omit the full digest and return only counts, addedStepIds, and warnings."
             }
           },
           "required": [
@@ -347,7 +408,7 @@
         "toolReferenceName": "stepguideEdit",
         "canBeReferencedInPrompt": true,
         "displayName": "Edit Step Guide",
-        "modelDescription": "Apply structured edit operations (updateMeta, addStep, updateStep, deleteStep, reorderSteps, addAnnotation, deleteAnnotation, addWidget, deleteWidget) to an existing .stepguide file and validate the result. Passing imagePath in updateStep replaces a step's screenshot (auto-detecting actual pixel dimensions) while preserving all existing 0..10000 normalized annotations.",
+        "modelDescription": "Apply strict batch edit operations to an existing .stepguide file. Unknown fields and missing stepIds throw explicit errors. Standardize on stepId (id also accepted). Valid ops & fields: updateMeta {op,title?,subtitle?,author?,theme?,frameStyle?,defaultViewMode?,brand?}; addStep {op,stepId?,index?,kind?,title,bodyMarkdown?,imagePath?,callout?,codeBlock?,diagramSvg?,fileRef?,unit?,viewport?,annotations?,targets?,redactBoxes?,choices?,widgets?}; updateStep {op,stepId,title?,kind?,bodyMarkdown?,imagePath?,callout?,codeBlock?,diagramSvg?,fileRef?,unit?,viewport?,annotations?,targets?,redactBoxes?,choices?,widgets?}; duplicateStep {op,stepId,newStepId?,title?,index?,copyAnnotations?,copyWidgets?} (shares imagePath without copying files); deleteStep {op,stepId}; reorderSteps {op,order:[stepId...]}; addAnnotation {op,stepId,unit?,viewport?,annotation:{...}}; deleteAnnotation {op,stepId,annotationId}; addWidget {op,stepId,widget:{...}}; deleteWidget {op,stepId,widgetId}. Example: [{\"op\":\"updateStep\",\"stepId\":\"step-01\",\"title\":\"Open Settings\",\"bodyMarkdown\":\"Click the gear icon.\",\"targets\":[{\"box\":{\"x\":920,\"y\":40,\"w\":36,\"h\":36},\"unit\":\"px\",\"label\":\"Settings\"}]}]. Pass returnDigest:false for a tiny changedStepIds response.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -355,9 +416,13 @@
               "type": "string",
               "description": "Path to the .stepguide file to edit (workspace-relative or absolute)."
             },
+            "returnDigest": {
+              "type": "boolean",
+              "description": "When false, omit the full digest and return only stepCount and changedStepIds."
+            },
             "operations": {
               "type": "array",
-              "description": "Ordered list of batch edit operations to apply.",
+              "description": "Ordered list of strict batch edit operations to apply.",
               "items": {
                 "type": "object",
                 "properties": {
@@ -367,6 +432,7 @@
                       "updateMeta",
                       "addStep",
                       "updateStep",
+                      "duplicateStep",
                       "deleteStep",
                       "reorderSteps",
                       "addAnnotation",
@@ -376,13 +442,25 @@
                     ],
                     "description": "Operation type."
                   },
-                  "id": {
-                    "type": "string",
-                    "description": "Step ID for addStep, updateStep, or deleteStep."
-                  },
                   "stepId": {
                     "type": "string",
-                    "description": "Target step ID for addAnnotation, deleteAnnotation, addWidget, or deleteWidget."
+                    "description": "Target step ID for addStep, updateStep, duplicateStep, deleteStep, addAnnotation, deleteAnnotation, addWidget, or deleteWidget."
+                  },
+                  "id": {
+                    "type": "string",
+                    "description": "Backwards-compatible alias for stepId."
+                  },
+                  "newStepId": {
+                    "type": "string",
+                    "description": "Optional ID for the cloned step in duplicateStep."
+                  },
+                  "copyAnnotations": {
+                    "type": "boolean",
+                    "description": "For duplicateStep: set false to clear annotations on the cloned step (default true)."
+                  },
+                  "copyWidgets": {
+                    "type": "boolean",
+                    "description": "For duplicateStep: set false to omit widgets on the cloned step (default true)."
                   },
                   "annotationId": {
                     "type": "string",
@@ -458,7 +536,31 @@
                   },
                   "imagePath": {
                     "type": "string",
-                    "description": "Guide-relative or workspace-relative PNG/WebP/JPEG/SVG path. In updateStep, replaces the screenshot and refreshes actual pixel dimensions while keeping all existing 0..10000 annotations aligned."
+                    "description": "Guide-relative or workspace-relative PNG/WebP/JPEG/SVG path. Multiple steps can share the same imagePath without copying files."
+                  },
+                  "unit": {
+                    "type": "string",
+                    "enum": [
+                      "permille",
+                      "px"
+                    ],
+                    "description": "Default coordinate unit ('permille' 0..10000 or 'px' auto-converted from screenshot dimensions or viewport)."
+                  },
+                  "viewport": {
+                    "type": "object",
+                    "description": "Optional CSS viewport {width, height} when unit:'px' coordinates use CSS pixels on a DPR-scaled screenshot.",
+                    "properties": {
+                      "width": {
+                        "type": "number"
+                      },
+                      "height": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "width",
+                      "height"
+                    ]
                   },
                   "fileRef": {
                     "type": "object",
@@ -466,14 +568,28 @@
                   },
                   "annotations": {
                     "type": "array",
-                    "description": "Full replacement list of annotations using integer permille coordinates 0..10000 (0=left/top, 5000=center, 10000=right/bottom).",
+                    "description": "Full replacement list of annotations (0..10000 permille or unit:'px').",
                     "items": {
                       "type": "object"
                     }
                   },
                   "annotation": {
                     "type": "object",
-                    "description": "Single annotation for addAnnotation using integer permille coordinates 0..10000 (0=left/top, 5000=center, 10000=right/bottom). Examples: hotspot={\"type\":\"hotspot\",\"x\":5000,\"y\":4200,\"label\":\"Click Install\",\"advanceOnClick\":true}; highlight={\"type\":\"highlight\",\"x\":2000,\"y\":3000,\"w\":2400,\"h\":800,\"color\":\"amber\"}; arrow={\"type\":\"arrow\",\"x1\":2000,\"y1\":2000,\"x2\":4800,\"y2\":4100,\"color\":\"accent\"}; callout={\"type\":\"callout\",\"x\":6200,\"y\":2800,\"text\":\"Note text\"}; redaction={\"type\":\"redaction\",\"x\":1500,\"y\":6000,\"w\":3000,\"h\":500,\"mode\":\"pixelate\",\"strength\":6}; zoomLoupe={\"type\":\"zoomLoupe\",\"x\":4000,\"y\":3500,\"w\":1800,\"h\":1200,\"zoomFactor\":2}."
+                    "description": "Single annotation for addAnnotation (0..10000 permille or unit:'px'). Examples: hotspot={\"type\":\"hotspot\",\"x\":5000,\"y\":4200,\"label\":\"Click Install\",\"stepBadge\":\"1\",\"advanceOnClick\":true}; highlight={\"type\":\"highlight\",\"x\":2000,\"y\":3000,\"w\":2400,\"h\":800,\"color\":\"amber\"}; arrow={\"type\":\"arrow\",\"x1\":2000,\"y1\":2000,\"x2\":4800,\"y2\":4100,\"color\":\"accent\"}; callout={\"type\":\"callout\",\"x\":6200,\"y\":2800,\"text\":\"Note text\"}; redaction={\"type\":\"redaction\",\"x\":1500,\"y\":6000,\"w\":3000,\"h\":500,\"mode\":\"pixelate\",\"strength\":6}; zoomLoupe={\"type\":\"zoomLoupe\",\"x\":4000,\"y\":3500,\"w\":1800,\"h\":1200,\"zoomFactor\":2}."
+                  },
+                  "targets": {
+                    "type": "array",
+                    "description": "Shorthand [{box:{x,y,w,h},unit?:'px'|'permille',viewport?:{width,height},label?,badge?,color?}] that appends highlight + centered numbered hotspot pairs.",
+                    "items": {
+                      "type": "object"
+                    }
+                  },
+                  "redactBoxes": {
+                    "type": "array",
+                    "description": "Shorthand [{x,y,w,h,unit?:'px'|'permille',viewport?:{width,height},mode?:'pixelate'|'blur'|'solid',strength?}] that appends redaction boxes.",
+                    "items": {
+                      "type": "object"
+                    }
                   },
                   "choices": {
                     "type": "array",
@@ -491,7 +607,7 @@
                   },
                   "widget": {
                     "type": "object",
-                    "description": "Single offline widget for addWidget. Examples: checklist={\"type\":\"checklist\",\"heading\":\"Checks\",\"items\":[{\"id\":\"c1\",\"text\":\"Done\",\"checked\":false}]}; templateText={\"type\":\"templateText\",\"title\":\"Approval Note\",\"body\":\"Hi {{Name}}\",\"placeholders\":[\"Name\"]}; quiz={\"type\":\"quiz\",\"question\":\"Which?\",\"options\":[{\"id\":\"a\",\"label\":\"A\"},{\"id\":\"b\",\"label\":\"B\"}],\"correctOptionId\":\"a\",\"explanation\":\"Because A.\"}; accordion={\"type\":\"accordion\",\"items\":[{\"id\":\"q1\",\"title\":\"FAQ\",\"bodyMarkdown\":\"Answer\"}]}; links={\"type\":\"links\",\"items\":[{\"id\":\"l1\",\"label\":\"Docs\",\"url\":\"https://example.com\"}]}; attachment={\"type\":\"attachment\",\"filename\":\"form.csv\",\"mimeType\":\"text/csv\",\"sizeBytes\":120,\"dataUrl\":\"./assets/form.csv\"}."
+                    "description": "Single offline widget for addWidget (checklist, templateText, quiz, accordion, links, attachment)."
                   }
                 },
                 "required": [
@@ -503,6 +619,29 @@
           "required": [
             "filePath",
             "operations"
+          ]
+        }
+      },
+      {
+        "name": "stepguide_validate",
+        "toolReferenceName": "stepguideValidate",
+        "canBeReferencedInPrompt": true,
+        "displayName": "Validate & Lint Step Guide",
+        "modelDescription": "Validate a .stepguide file against Schema v1 AND run blind-agent quality lint checks: flags tiny annotation boxes (<10 permille), out-of-bounds coordinates, steps still titled like raw filenames, image steps with 0 annotations, duplicate image paths, missing sidecar images, and unbaked redactions. Pass fix:true to repair schema issues in place.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "filePath": {
+              "type": "string",
+              "description": "Path to the .stepguide file to validate and lint."
+            },
+            "fix": {
+              "type": "boolean",
+              "description": "When true, canonicalize and repair fixable schema issues back to disk."
+            }
+          },
+          "required": [
+            "filePath"
           ]
         }
       },
@@ -568,7 +707,10 @@
     "test:unit": "node --test dist/test/unit.test.js",
     "test:e2e": "node --test test/e2e.test.mjs",
     "test": "npm run build && npm run typecheck && npm run test:unit",
-    "test:all": "npm test && npm run test:e2e"
+    "test:all": "npm test && npm run test:e2e",
+    "qa:static": "node scripts/qa-static.mjs",
+    "qa:visual": "node scripts/qa-visual.mjs",
+    "qa:package": "node scripts/qa-package.mjs"
   },
   "dependencies": {
     "preact": "^10.25.4"

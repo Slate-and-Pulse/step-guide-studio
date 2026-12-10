@@ -22,9 +22,10 @@ Guides do **not** require screenshots. You can immediately build clear, visual w
 
 ## Core Rules for Agents
 1. **Inspect with `--compact` first, then `--full` / `--step` as needed:** Never `cat` a `.stepguide` file with inline screenshots or embedded attachments directly into your context window. Start with `npx -y step-guide-studio inspect <file.stepguide> --compact` (or `stepguide_read` in MCP) to see titles, normalized coordinates (`0..10000`), hotspot labels, selectors, widget counts, choice counts, and redaction flags. Fetch details for a single step with `stepId` / `--step <id>` or `--full`.
-2. **Use normalized integer permille coordinates (`0..10000`):** Every image annotation (`hotspot`, `highlight`, `arrow`, `callout`, `redaction`, `zoomLoupe`) uses integers from `0` to `10000` relative to natural image width and height (`0`=left/top, `5000`=center, `10000`=right/bottom).
+2. **Use permille (`0..10000`) OR `unit: "px"` + `targets` shorthand:** Every persisted image annotation uses integer permille coordinates (`0..10000`: `0`=left/top, `5000`=center, `10000`=right/bottom). In `stepguide_create`, `stepguide_edit`, and `stepguide_import_images` (`manifest`), you may also pass `unit: "px"` (auto-converted from natural screenshot dimensions, or CSS pixels via `viewport: { width, height }`), `targets: [{ box: { x, y, w, h }, unit: "px", label: "Click Save" }]` (auto-creates a highlight + centered numbered hotspot), and `redactBoxes`.
 3. **Never bypass PII redaction:** If a `.stepguide` contains unbaked `type: "redaction"` annotations, exporters refuse by default. Run `npx -y step-guide-studio bake <file.stepguide>` or pass `--bake` (`bakeRedactions: true` in MCP / VS Code LM tools) to destructively pixel-bake PNG redactions in Node before exporting.
-4. **Deliver a ready-to-open `.html` in 1 call:** In MCP or VS Code Copilot LM tools, pass `exportHtmlPath` to `stepguide_create` (or `stepguide_import_images`) to write both the `.stepguide` source and the standalone offline `.html` walkthrough in a single tool call.
+4. **Lint before exporting:** Run `stepguide_validate` (or `stepguide validate <file.stepguide> --lint`) to catch tiny annotation boxes (`< 10` permille), out-of-bounds boxes, raw filename titles, unannotated screenshots, duplicate image paths, and unbaked redactions.
+5. **Deliver a ready-to-open `.html` in 1 call:** In MCP or VS Code Copilot LM tools, pass `exportHtmlPath` to `stepguide_create` (or `stepguide_import_images`) to write both the `.stepguide` source and the standalone offline `.html` walkthrough in a single tool call. Pass `returnDigest: false` on large batches for a compact response.
 
 ## MCP Server & VS Code Copilot LM Tools
 
@@ -36,9 +37,10 @@ npx -y step-guide-studio mcp --root /path/to/workspace
 
 ### Exposed MCP Tools
 - `stepguide_read`: Returns compact digest by default (or `includeFull: true` + optional singular `stepId` for full `bodyMarkdown`, `choices`, and redacted `widgets`).
-- `stepguide_create`: Creates a guide with `image`, `code`, `diagram`, or `note` steps, optional `choices`, and any of the 6 `widgets`. Pass `exportHtmlPath` (and optional `exportViewMode`, `bakeRedactions`) to generate the standalone `.html` in one call.
-- `stepguide_edit`: Applies atomic batch ops (`updateMeta`, `addStep`, `updateStep`, `deleteStep`, `reorderSteps`, `addAnnotation`, `deleteAnnotation`, `addWidget`, `deleteWidget`).
-- `stepguide_import_images`: Turns a folder or `.zip` bundle of screenshots/slides into ordered steps (natural numeric order, SVG -> diagram) with optional one-shot `exportHtmlPath`.
+- `stepguide_create`: Creates a guide with `image`, `code`, `diagram`, or `note` steps, optional `targets`, `redactBoxes`, `unit: "px"`, `viewport`, `choices`, and any of the 6 `widgets`. Unknown fields throw explicit errors. Pass `exportHtmlPath` (and optional `exportViewMode`, `bakeRedactions`, `returnDigest`) to generate the standalone `.html` in one call.
+- `stepguide_edit`: Applies strict atomic batch ops (`updateMeta`, `addStep`, `updateStep`, `duplicateStep`, `deleteStep`, `reorderSteps`, `addAnnotation`, `deleteAnnotation`, `addWidget`, `deleteWidget`). Always standardize on `stepId` (`id` is accepted for backwards compatibility). Multiple steps can share the same `imagePath` without copying files.
+- `stepguide_import_images`: Turns a folder or `.zip` bundle of screenshots/slides into ordered steps (natural numeric order, SVG -> diagram). With `create: true`, refuses to overwrite existing files unless `overwrite: true` is passed. Supports single-pass `manifest` metadata (`[{ image, title, bodyMarkdown, callout, targets, redactBoxes, unit, viewport }]`) and one-shot `exportHtmlPath`.
+- `stepguide_validate`: Validates Schema v1 and runs blind-agent quality lint checks (tiny boxes `< 10` permille, out-of-bounds coordinates, filename-like titles, 0-annotation image steps, duplicate image paths, missing sidecar assets, unbaked redactions). Pass `fix: true` to repair schema issues in place.
 - `stepguide_export`: Exports to `html`, `markdown`, `docx` (Word), or `pptx` (PowerPoint) with optional `bakeRedactions: true`.
 
 ### Exposed MCP Prompts & Resources
@@ -88,9 +90,9 @@ npx -y step-guide-studio add-step ./walkthrough.stepguide \
 npx -y step-guide-studio inspect ./walkthrough.stepguide --compact
 npx -y step-guide-studio inspect ./walkthrough.stepguide --full --step step-01
 
-# 7. Apply batch edits and validate
+# 7. Apply batch edits and validate + lint
 npx -y step-guide-studio edit ./walkthrough.stepguide --ops ./ops.json
-npx -y step-guide-studio validate ./walkthrough.stepguide --fix
+npx -y step-guide-studio validate ./walkthrough.stepguide --fix --lint
 
 # 8. Destructively bake PNG PII redactions and export offline HTML, Markdown, Word, or PowerPoint
 npx -y step-guide-studio bake ./walkthrough.stepguide
@@ -102,17 +104,25 @@ npx -y step-guide-studio export-pptx ./walkthrough.stepguide -o ./walkthrough.pp
 
 ### Batch Operations (`edit --ops <ops.json>`)
 
-Pass a JSON array of deterministic operations:
+Pass a JSON array of deterministic operations (strictly validated; standardize on `stepId`):
 
 ```json
 [
   { "op": "updateMeta", "frameStyle": "window", "defaultViewMode": "tour", "author": "Coding Agent" },
   {
     "op": "updateStep",
-    "id": "step-01",
+    "stepId": "step-01",
     "callout": { "tone": "tip", "text": "Use test mode keys while verifying locally." },
+    "targets": [{ "box": { "x": 320, "y": 140, "w": 180, "h": 42 }, "unit": "px", "label": "Open Webhooks" }],
     "choices": [{ "id": "ch-1", "label": "Already configured?", "targetStepId": "step-03" }],
     "metadata": { "selector": "[data-testid='webhooks-link']", "source": "agent" }
+  },
+  {
+    "op": "duplicateStep",
+    "stepId": "step-01",
+    "newStepId": "step-01b",
+    "title": "Verify signing secret",
+    "copyAnnotations": false
   },
   {
     "op": "addWidget",

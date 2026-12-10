@@ -7,6 +7,7 @@ dist/web/
 dist/vscode/
 dist/test/
 dist/vsix/
+dist/qa-visual/
 dist/extension.cjs
 dist/app.css
 *.map

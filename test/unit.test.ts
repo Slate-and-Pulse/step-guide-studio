@@ -24,6 +24,7 @@ import { WORKFLOW_TEMPLATES } from '../src/core/templates.js';
 import {
   createCompactDigest,
   createFullDigest,
+  lintStepGuide,
   sanitizeSvgMarkup,
   validateStepGuide,
 } from '../src/core/validate.js';
@@ -1210,6 +1211,7 @@ describe('Phase 3: StepFileRef, pure-Node PNG redaction baking, and stdio MCP se
           'stepguide_create',
           'stepguide_edit',
           'stepguide_import_images',
+          'stepguide_validate',
           'stepguide_export',
         ]
       );
@@ -2746,11 +2748,14 @@ describe('v0.4.0 Agent Discoverability, MCP Ergonomics & Distribution Manifests'
       bin: Record<string, string>;
       contributes: { languageModelTools: Array<{ name: string }> };
     };
-    assert.equal(pkg.version, '0.5.0');
+    assert.equal(pkg.version, '0.5.1');
     assert.equal(serverJson.version, pkg.version);
     assert.equal(pkg.bin['step-guide-studio'], './dist/cli.js');
     assert.ok(
       pkg.contributes.languageModelTools.some(t => t.name === 'stepguide_import_images')
+    );
+    assert.ok(
+      pkg.contributes.languageModelTools.some(t => t.name === 'stepguide_validate')
     );
   });
 
@@ -3067,5 +3072,386 @@ describe('v0.5.0 Parameterized Runbooks, Reusable Redaction Masks, Watermarks, C
 
     const picked = selectSceneChangeIndices([1, 0.01, 0.02, 0.25, 0.01, 0.18, 0.005], 0.055, 8);
     assert.deepEqual(picked, [0, 3, 5]);
+  });
+});
+
+describe('v0.5.1: Agent ergonomics, strict validation, unit:px, targets, lint & trust assets', () => {
+  it('strictly rejects unknown ops, unknown fields with typo hints, and missing stepIds', () => {
+    const base = applyLmEditOps(createEmptyGuide({ title: 'Strict Test' }), [
+      { op: 'addStep', stepId: 'step-01', title: 'First Step', bodyMarkdown: 'Hello' },
+    ]);
+
+    // Unknown field "body" suggests "bodyMarkdown"
+    assert.throws(
+      () =>
+        applyLmEditOps(base, [
+          { op: 'updateStep', stepId: 'step-01', body: 'oops' } as unknown as Parameters<
+            typeof applyLmEditOps
+          >[1][number],
+        ]),
+      /Unknown field "body" on updateStep.*did you mean "bodyMarkdown"\?/
+    );
+
+    // Unknown field "width" on highlight suggests "w"
+    assert.throws(
+      () =>
+        applyLmEditOps(base, [
+          {
+            op: 'addAnnotation',
+            stepId: 'step-01',
+            annotation: { type: 'highlight', x: 1000, y: 1000, width: 500, h: 500 },
+          },
+        ]),
+      /Unknown field "width" on highlight annotation.*did you mean "w"\?/
+    );
+
+    // Unknown op name throws explicitly
+    assert.throws(
+      () =>
+        applyLmEditOps(base, [
+          { op: 'renameStep', stepId: 'step-01', title: 'X' } as unknown as Parameters<
+            typeof applyLmEditOps
+          >[1][number],
+        ]),
+      /Unknown op "renameStep"/
+    );
+
+    // Unknown stepId throws explicitly listing available step IDs
+    assert.throws(
+      () =>
+        applyLmEditOps(base, [
+          { op: 'updateStep', stepId: 'step-99', title: 'Missing' },
+        ]),
+      /Unknown stepId "step-99".*Available step IDs: step-01/
+    );
+
+    // Missing annotation object throws explicitly
+    assert.throws(
+      () =>
+        applyLmEditOps(base, [
+          { op: 'addAnnotation', stepId: 'step-01' },
+        ]),
+      /Missing or invalid "annotation"/
+    );
+  });
+
+  it('converts unit:"px" using natural dimensions or viewport, expands targets & redactBoxes, supports duplicateStep & returnDigest:false', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stepguide-v051-px-'));
+    try {
+      // Write a 1000x500 PNG screenshot to disk
+      const rgba = new Uint8ClampedArray(1000 * 500 * 4).fill(240);
+      fs.writeFileSync(path.join(tmpDir, 'dashboard.png'), encodeRgbaToPng(rgba, 1000, 500));
+
+      // Create via MCP with targets (unit:"px" using natural 1000x500 dimensions) + redactBoxes + returnDigest:false
+      const createResp = handleMcpRequest(
+        {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: {
+            name: 'stepguide_create',
+            arguments: {
+              filePath: 'guide.stepguide',
+              title: 'Dashboard Walkthrough',
+              returnDigest: false,
+              steps: [
+                {
+                  title: 'Click Export Button',
+                  imagePath: './dashboard.png',
+                  targets: [
+                    {
+                      box: { x: 200, y: 100, w: 100, h: 50 },
+                      unit: 'px',
+                      label: 'Export CSV',
+                      color: 'amber',
+                    },
+                  ],
+                  redactBoxes: [
+                    { x: 500, y: 250, w: 200, h: 50, unit: 'px', mode: 'solid' },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        tmpDir
+      );
+      const createText = (createResp?.result as { content: Array<{ text: string }> }).content[0]!.text;
+      const createData = JSON.parse(createText) as Record<string, unknown>;
+      assert.equal(createData.stepCount, 1);
+      assert.equal(createData.digest, undefined, 'returnDigest:false should omit full digest');
+
+      const saved = JSON.parse(
+        fs.readFileSync(path.join(tmpDir, 'guide.stepguide'), 'utf8')
+      ) as StepGuideV1;
+      const anns = saved.steps[0]!.annotations;
+      assert.equal(anns.length, 3, 'targets produces highlight + hotspot, redactBoxes adds redaction');
+      // Highlight: x=200/1000=2000, y=100/500=2000, w=100/1000=1000, h=50/500=1000
+      assert.deepEqual(
+        { type: anns[0]!.type, x: (anns[0] as { x: number }).x, y: (anns[0] as { y: number }).y, w: (anns[0] as { w: number }).w, h: (anns[0] as { h: number }).h },
+        { type: 'highlight', x: 2000, y: 2000, w: 1000, h: 1000 }
+      );
+      // Centered numbered hotspot: x=2500, y=2500, stepBadge="1"
+      assert.deepEqual(
+        {
+          type: anns[1]!.type,
+          x: (anns[1] as { x: number }).x,
+          y: (anns[1] as { y: number }).y,
+          stepBadge: (anns[1] as { stepBadge?: string }).stepBadge,
+          label: (anns[1] as { label?: string }).label,
+        },
+        { type: 'hotspot', x: 2500, y: 2500, stepBadge: '1', label: 'Export CSV' }
+      );
+      // Redaction: x=5000, y=5000, w=2000, h=1000, mode='solid'
+      assert.equal(anns[2]!.type, 'redaction');
+      assert.equal((anns[2] as RedactionAnnotation).x, 5000);
+      assert.equal((anns[2] as RedactionAnnotation).w, 2000);
+
+      // Edit via MCP: duplicateStep sharing imagePath + addAnnotation with DPR viewport override + returnDigest:false
+      const editResp = handleMcpRequest(
+        {
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'tools/call',
+          params: {
+            name: 'stepguide_edit',
+            arguments: {
+              filePath: 'guide.stepguide',
+              returnDigest: false,
+              operations: [
+                {
+                  op: 'duplicateStep',
+                  stepId: 'step-01',
+                  newStepId: 'step-02',
+                  title: 'Review Filter Bar',
+                  copyAnnotations: false,
+                },
+                {
+                  op: 'addAnnotation',
+                  stepId: 'step-02',
+                  annotation: {
+                    type: 'hotspot',
+                    x: 250,
+                    y: 125,
+                    unit: 'px',
+                    viewport: { width: 500, height: 250 },
+                    label: 'DPR Center',
+                  },
+                },
+              ],
+            },
+          },
+        },
+        tmpDir
+      );
+      const editText = (editResp?.result as { content: Array<{ text: string }> }).content[0]!.text;
+      const editData = JSON.parse(editText) as {
+        stepCount: number;
+        changedStepIds: { added: string[]; modified: string[]; removed: string[] };
+        digest?: unknown;
+      };
+      assert.equal(editData.stepCount, 2);
+      assert.deepEqual(editData.changedStepIds.added, ['step-02']);
+      assert.equal(editData.digest, undefined);
+
+      const edited = JSON.parse(
+        fs.readFileSync(path.join(tmpDir, 'guide.stepguide'), 'utf8')
+      ) as StepGuideV1;
+      assert.equal(edited.steps[1]!.media?.src, './dashboard.png');
+      assert.equal(edited.steps[1]!.annotations.length, 1);
+      assert.equal((edited.steps[1]!.annotations[0] as { x: number }).x, 5000);
+      assert.equal((edited.steps[1]!.annotations[0] as { y: number }).y, 5000);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('protects existing files on stepguide_import_images create:true unless overwrite:true and supports single-pass manifest', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stepguide-v051-import-'));
+    try {
+      const imgDir = path.join(tmpDir, 'shots');
+      fs.mkdirSync(imgDir, { recursive: true });
+      const pngBuf = encodeRgbaToPng(new Uint8ClampedArray(200 * 100 * 4).fill(220), 200, 100);
+      fs.writeFileSync(path.join(imgDir, '01-login.png'), pngBuf);
+      fs.writeFileSync(path.join(imgDir, '02-settings.png'), pngBuf);
+
+      // Initial import with manifest
+      const firstResp = handleMcpRequest(
+        {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: {
+            name: 'stepguide_import_images',
+            arguments: {
+              sourcePath: './shots',
+              filePath: './imported.stepguide',
+              create: true,
+              title: 'Manifest Import',
+              returnDigest: false,
+              manifest: [
+                {
+                  image: '01-login.png',
+                  title: 'Sign in with SSO',
+                  bodyMarkdown: 'Enter your corporate email.',
+                  targets: [
+                    { box: { x: 40, y: 20, w: 80, h: 20 }, unit: 'px', label: 'Continue' },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        tmpDir
+      );
+      assert.ok(!((firstResp?.result as { isError?: boolean }).isError));
+      const importedGuide = JSON.parse(
+        fs.readFileSync(path.join(tmpDir, 'imported.stepguide'), 'utf8')
+      ) as StepGuideV1;
+      assert.equal(importedGuide.steps[0]!.title, 'Sign in with SSO');
+      assert.equal(importedGuide.steps[0]!.bodyMarkdown, 'Enter your corporate email.');
+      assert.equal(importedGuide.steps[0]!.annotations.length, 2);
+
+      // Calling create:true again WITHOUT overwrite:true must fail
+      const blockedResp = handleMcpRequest(
+        {
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'tools/call',
+          params: {
+            name: 'stepguide_import_images',
+            arguments: {
+              sourcePath: './shots',
+              filePath: './imported.stepguide',
+              create: true,
+            },
+          },
+        },
+        tmpDir
+      );
+      assert.equal((blockedResp?.result as { isError?: boolean }).isError, true);
+      const errText = (blockedResp?.result as { content: Array<{ text: string }> }).content[0]!.text;
+      assert.match(errText, /overwrite: true/i);
+
+      // With overwrite:true it succeeds
+      const overwriteResp = handleMcpRequest(
+        {
+          jsonrpc: '2.0',
+          id: 3,
+          method: 'tools/call',
+          params: {
+            name: 'stepguide_import_images',
+            arguments: {
+              sourcePath: './shots',
+              filePath: './imported.stepguide',
+              create: true,
+              overwrite: true,
+              returnDigest: false,
+            },
+          },
+        },
+        tmpDir
+      );
+      assert.ok(!((overwriteResp?.result as { isError?: boolean }).isError));
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('flags blind-agent lint issues via stepguide_validate, lintStepGuide, CLI validate --lint, and enhanced annotationSummary', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stepguide-v051-lint-'));
+    try {
+      const pngBuf = encodeRgbaToPng(new Uint8ClampedArray(100 * 100 * 4).fill(200), 100, 100);
+      fs.writeFileSync(path.join(tmpDir, 'screen.png'), pngBuf);
+
+      const rawGuide = {
+        schemaVersion: 1,
+        id: 'lint-demo',
+        title: 'Lint Demo',
+        createdAt: '2026-12-10T00:00:00.000Z',
+        updatedAt: '2026-12-10T00:00:00.000Z',
+        theme: 'paper-light',
+        frameStyle: 'browser',
+        defaultViewMode: 'tour',
+        steps: [
+          {
+            id: 'step-01',
+            kind: 'image',
+            title: '01_raw_screenshot.png',
+            media: { src: './screen.png', mimeType: 'image/png', width: 100, height: 100, alt: 's1' },
+            annotations: [
+              { id: 'hl-01', type: 'highlight', x: 500, y: 500, w: 4, h: 5 },
+              { id: 'rd-01', type: 'redaction', x: 9500, y: 1000, w: 1200, h: 500, mode: 'pixelate' },
+            ],
+          },
+          {
+            id: 'step-02',
+            kind: 'image',
+            title: 'Second View',
+            media: { src: './screen.png', mimeType: 'image/png', width: 100, height: 100, alt: 's2' },
+            annotations: [],
+          },
+        ],
+      };
+
+      const guidePath = path.join(tmpDir, 'lint.stepguide');
+      fs.writeFileSync(guidePath, JSON.stringify(rawGuide, null, 2));
+
+      // MCP stepguide_validate
+      const valResp = handleMcpRequest(
+        {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: {
+            name: 'stepguide_validate',
+            arguments: { filePath: 'lint.stepguide' },
+          },
+        },
+        tmpDir
+      );
+      const valData = JSON.parse(
+        (valResp?.result as { content: Array<{ text: string }> }).content[0]!.text
+      ) as { lintIssues: Array<{ code: string }> };
+      const codes = new Set(valData.lintIssues.map(i => i.code));
+      assert.ok(codes.has('TINY_ANNOTATION_BOX'));
+      assert.ok(codes.has('OUT_OF_BOUNDS_ANNOTATION'));
+      assert.ok(codes.has('RAW_FILENAME_TITLE'));
+      assert.ok(codes.has('UNANNOTATED_IMAGE_STEP'));
+      assert.ok(codes.has('DUPLICATE_IMAGE_PATH'));
+      assert.ok(codes.has('UNBAKED_REDACTION'));
+
+      // Enhanced annotationSummary includes #id and [TINY]
+      const parsedGuide = validateStepGuide(rawGuide, { fix: true }).guide!;
+      const digest = createCompactDigest(parsedGuide);
+      assert.ok(digest.steps[0]!.annotationSummary[0]!.includes('highlight#hl-01'));
+      assert.ok(digest.steps[0]!.annotationSummary[0]!.includes('[TINY]'));
+      assert.ok(lintStepGuide(parsedGuide).issues.length >= 4);
+
+      // CLI validate --lint returns lintIssues cleanly
+      const cliOut = execFileSync(
+        process.execPath,
+        [path.resolve('dist/cli.js'), 'validate', guidePath, '--fix', '--lint'],
+        { encoding: 'utf8' }
+      );
+      const cliJson = JSON.parse(cliOut) as { valid: boolean; lintIssues: Array<{ code: string }> };
+      assert.equal(cliJson.valid, true);
+      assert.ok(cliJson.lintIssues.some(i => i.code === 'TINY_ANNOTATION_BOX'));
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('publishes pre-rendered semantic HTML, JSON-LD SoftwareApplication, and static trust files in dist/web/', () => {
+    const webDir = path.resolve('dist/web');
+    const indexHtml = fs.readFileSync(path.join(webDir, 'index.html'), 'utf8');
+    assert.ok(indexHtml.includes('<h1>Step Guide Studio</h1>'));
+    assert.ok(indexHtml.includes('application/ld+json'));
+    assert.ok(indexHtml.includes('"SoftwareApplication"'));
+    assert.ok(indexHtml.includes('privacy.html'));
+    assert.ok(fs.existsSync(path.join(webDir, 'privacy.html')));
+    assert.ok(fs.existsSync(path.join(webDir, 'robots.txt')));
+    assert.ok(fs.existsSync(path.join(webDir, 'sitemap.xml')));
+    assert.ok(fs.existsSync(path.join(webDir, '.well-known', 'security.txt')));
   });
 });

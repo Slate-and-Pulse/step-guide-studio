@@ -34,8 +34,14 @@ jobs:
       - name: Build, typecheck, and run unit tests
         run: npm test
 
+      - name: Run QA static & policy gate
+        run: npm run qa:static
+
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
 
       - name: Run Playwright E2E tests (Web Editor & Exported HTML Viewer)
         run: npm run test:e2e
+
+      - name: Validate npm package & CLI smoke test
+        run: npm run qa:package

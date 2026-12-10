@@ -1,0 +1,6 @@
+Contact: https://github.com/Slate-and-Pulse/step-guide-studio/security/advisories/new
+Contact: https://github.com/Slate-and-Pulse/step-guide-studio/issues
+Expires: 2027-12-31T23:59:59.000Z
+Preferred-Languages: en
+Canonical: https://stepguide.studio/.well-known/security.txt
+Policy: https://stepguide.studio/privacy.html

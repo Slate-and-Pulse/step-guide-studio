@@ -2,6 +2,24 @@
 
 All notable changes to Step Guide Studio are documented in this file.
 
+## [0.5.1] - 2026-12-10
+
+### Added
+- **Enterprise Web Filter & Zscaler Trust Assets (`src/web/` + `esbuild.config.mjs`):**
+  - Pre-rendered semantic HTML fallback inside `<div id="app">` in `src/web/index.html` (cleanly replaced via `replaceChildren()` on Preact mount) plus structured JSON-LD `SoftwareApplication` metadata so enterprise URL-categorization crawlers see rich B2B documentation context without executing JS.
+  - Added static trust & crawlability pages: `/privacy.html`, `/robots.txt`, `/sitemap.xml`, and `/.well-known/security.txt`, and omitted `web.js.map` (1.65 MB) from production `--web-only` builds.
+- **QA Strategy Phase 1 Automation (`scripts/qa-static.mjs`, `scripts/qa-visual.mjs`, `scripts/qa-package.mjs`):**
+  - `npm run qa:static`: verifies CSS custom properties across all 4 themes, manifest version parity across 7 files, bundle size ceilings, zero em-dashes, zero unsafe DOM sinks, and static trust assets.
+  - `npm run qa:visual`: captures standardized Playwright screenshots across all 4 themes and 2 viewports (`1360x860`, `1024x768`) plus overflow and zero-pageerror checks.
+  - `npm run qa:package`: validates VSIX archive entries, `npm pack --dry-run` tarball hygiene, and clean-directory `dist/cli.js --help` + stdio MCP boot.
+  - Wired QA static, visual, and package checks into `.github/workflows/ci.yml` and `.github/workflows/release.yml`.
+- **Agent & VS Code Language Model Tool Ergonomics (`lmOps.ts`, `lmTools.ts`, `mcpServer.ts`, `validate.ts`, `nodeBundleImport.ts`, `stepguide.ts`):**
+  - **Strict Op & Field Validation:** Rejects unknown op names, unknown fields (with typo suggestions like `"body" -> "bodyMarkdown"` and `"width" -> "w"`), missing/unknown `stepId`/`annotationId`/`widgetId`, and invalid coordinates instead of silently dropping edits.
+  - **Pixel Coordinates (`unit: "px"`) & Shorthands:** Accepts `unit: "px"` (auto-converted from natural screenshot dimensions or optional `viewport: { width, height }`) on annotations, `targets` (auto-creating highlight + centered numbered hotspot pairs), and `redactBoxes`.
+  - **Blind-Agent Quality Linter (`stepguide_validate` + CLI `validate --lint`):** Exposes `#stepguideValidate` / MCP `stepguide_validate` and CLI `validate --lint` flagging tiny boxes (`< 10` permille), out-of-bounds boxes, raw filename step titles, unannotated image steps, duplicate image paths, missing sidecar images, and unbaked redactions; enhanced compact `annotationSummary` with IDs, badges, and `[TINY]` tags.
+  - **Safer Import, `duplicateStep` & Compact Responses:** `stepguide_import_images` with `create: true` now refuses to overwrite existing files unless `overwrite: true` is passed and supports single-pass `manifest` metadata; added `duplicateStep` op (sharing `imagePath` without copying files) and `returnDigest: false` on `stepguide_create`, `stepguide_edit`, and `stepguide_import_images`.
+  - **Self-Documenting Tool Schemas:** Embedded copy-paste `operations` examples and per-op field lists directly into `package.json`, `mcpServer.ts`, and `skills/step-guide-studio/SKILL.md`, standardized around `stepId`.
+
 ## [0.5.0] - 2026-12-10
 
 ### Added

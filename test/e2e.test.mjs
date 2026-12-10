@@ -79,8 +79,13 @@ describe('Playwright E2E - Web Editor & Exported Standalone HTML Viewer', () => 
 
     await page.goto(baseUrl, { waitUntil: 'networkidle' });
 
-    // First visit shows the Welcome / Starting Screen instead of silently dropping into a demo
+    // First visit shows the Welcome / Starting Screen and cleanly replaces static HTML fallback
     await page.waitForSelector('[data-testid="welcome-screen"]');
+    assert.equal(
+      await page.locator('.sg-static-fallback').count(),
+      0,
+      'Preact mount must replace static HTML fallback inside #app'
+    );
     await page.getByRole('button', { name: /Explore Interactive Demo/i }).click();
 
     // Starter demo loads with 8 steps (Submit a Travel Expense Report)
