@@ -1,5 +1,5 @@
 import type { JSX } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { StepItem, StepKind } from '../core/schema.js';
 import {
   IconCardsGrid,
@@ -59,6 +59,8 @@ export function StepSidebar({
   const selectedIdsRef = useRef<Set<string>>(selectedIds);
   const anchorIdRef = useRef<string | null>(selectedStepId);
   const activeStepIdRef = useRef<string | null>(selectedStepId);
+  const prevPropSelectedIdRef = useRef<string | null>(selectedStepId);
+  const pendingInternalSelectIdsRef = useRef<string[]>([]);
   const shouldFocusSelectedRef = useRef<boolean>(false);
   const stepListRef = useRef<HTMLOListElement | null>(null);
 
@@ -67,13 +69,20 @@ export function StepSidebar({
     setSelectedIds(next);
   };
 
+  const emitSelectStep = (id: string) => {
+    const queue = pendingInternalSelectIdsRef.current;
+    queue.push(id);
+    if (queue.length > 20) queue.splice(0, queue.length - 20);
+    onSelectStep(id);
+  };
+
   useEffect(() => {
     if (!newlyCreatedStepId) return;
     setFilterQuery('');
   }, [newlyCreatedStepId]);
 
-  // Prune deleted step IDs without ever wiping a valid multi-selection
-  useEffect(() => {
+  // Synchronously prune deleted step IDs without ever wiping a valid multi-selection
+  useLayoutEffect(() => {
     const validIds = new Set(steps.map(s => s.id));
     const current = selectedIdsRef.current;
     let changed = false;
@@ -91,9 +100,13 @@ export function StepSidebar({
     }
   }, [steps, selectedStepId]);
 
-  // Sync only when selectedStepId changes externally to a step outside the current selection
-  useEffect(() => {
+  // Synchronously reconcile truly external selectedStepId changes (ignoring our own rapid keyboard/click transitions)
+  useLayoutEffect(() => {
+    if (selectedStepId === prevPropSelectedIdRef.current) return;
+    prevPropSelectedIdRef.current = selectedStepId;
+
     if (!selectedStepId) {
+      pendingInternalSelectIdsRef.current = [];
       activeStepIdRef.current = null;
       anchorIdRef.current = null;
       if (selectedIdsRef.current.size > 0) {
@@ -101,6 +114,14 @@ export function StepSidebar({
       }
       return;
     }
+
+    const queue = pendingInternalSelectIdsRef.current;
+    const matchIdx = queue.indexOf(selectedStepId);
+    if (matchIdx >= 0) {
+      queue.splice(0, matchIdx + 1);
+      return;
+    }
+
     if (!selectedIdsRef.current.has(selectedStepId)) {
       activeStepIdRef.current = selectedStepId;
       anchorIdRef.current = selectedStepId;
@@ -169,7 +190,7 @@ export function StepSidebar({
       updateSelectedIds(new Set(visibleStepIds.slice(lo, hi + 1)));
     }
     activeStepIdRef.current = targetId;
-    onSelectStep(targetId);
+    emitSelectStep(targetId);
   };
 
   const handleStepClick = (stepId: string, e: MouseEvent) => {
@@ -189,13 +210,13 @@ export function StepSidebar({
       updateSelectedIds(next);
       anchorIdRef.current = stepId;
       activeStepIdRef.current = stepId;
-      onSelectStep(stepId);
+      emitSelectStep(stepId);
       return;
     }
     anchorIdRef.current = stepId;
     activeStepIdRef.current = stepId;
     updateSelectedIds(new Set([stepId]));
-    onSelectStep(stepId);
+    emitSelectStep(stepId);
   };
 
   const triggerDeleteSelected = () => {
@@ -262,7 +283,7 @@ export function StepSidebar({
         anchorIdRef.current = nextId;
         activeStepIdRef.current = nextId;
         updateSelectedIds(new Set([nextId]));
-        onSelectStep(nextId);
+        emitSelectStep(nextId);
       }
       return;
     }
