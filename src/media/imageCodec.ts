@@ -96,6 +96,85 @@ export async function readImageFileAsMedia(
   };
 }
 
+function isVideoFrameBlank(video: HTMLVideoElement): boolean {
+  if (video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0) return true;
+  const probe = document.createElement('canvas');
+  probe.width = 32;
+  probe.height = 18;
+  const ctx = probe.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return false;
+  ctx.drawImage(video, 0, 0, 32, 18);
+  const data = ctx.getImageData(0, 0, 32, 18).data;
+  for (let i = 0; i < data.length; i += 4) {
+    const r = data[i] ?? 0;
+    const g = data[i + 1] ?? 0;
+    const b = data[i + 2] ?? 0;
+    const a = data[i + 3] ?? 0;
+    if (a > 0 && (r > 3 || g > 3 || b > 3)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function waitForDecodedVideoFrame(video: HTMLVideoElement, maxWaitMs = 2000): Promise<void> {
+  return new Promise(resolve => {
+    const startedAt = Date.now();
+    const waitFrameCallback = (cb: () => void) => {
+      const rvfc = (
+        video as HTMLVideoElement & {
+          requestVideoFrameCallback?: (fn: () => void) => number;
+        }
+      ).requestVideoFrameCallback;
+      if (typeof rvfc === 'function') {
+        let called = false;
+        const done = () => {
+          if (called) return;
+          called = true;
+          window.clearTimeout(timer);
+          cb();
+        };
+        const timer = window.setTimeout(done, 260);
+        try {
+          rvfc.call(video, done);
+        } catch {
+          done();
+        }
+      } else {
+        window.setTimeout(cb, 140);
+      }
+    };
+
+    const poll = () => {
+      if (!isVideoFrameBlank(video) || Date.now() - startedAt >= maxWaitMs) {
+        resolve();
+        return;
+      }
+      waitFrameCallback(() => {
+        if (!isVideoFrameBlank(video) || Date.now() - startedAt >= maxWaitMs) {
+          resolve();
+          return;
+        }
+        window.setTimeout(poll, 140);
+      });
+    };
+
+    if (video.readyState >= 2 && video.videoWidth > 0) {
+      waitFrameCallback(poll);
+    } else {
+      let started = false;
+      const onReady = () => {
+        if (started) return;
+        started = true;
+        waitFrameCallback(poll);
+      };
+      video.addEventListener('loadeddata', onReady, { once: true });
+      video.addEventListener('playing', onReady, { once: true });
+      window.setTimeout(onReady, 500);
+    }
+  });
+}
+
 /**
  * Captures a single crisp frame from a user-selected browser tab or window
  * via getDisplayMedia and immediately stops all tracks.
@@ -111,22 +190,23 @@ export async function captureBrowserTabFrame(options?: {
   const stream = await navigator.mediaDevices.getDisplayMedia({
     video: true,
     audio: false,
-  });
+    preferCurrentTab: false,
+    selfBrowserSurface: 'exclude',
+  } as DisplayMediaStreamOptions);
+
+  const video = document.createElement('video');
+  video.srcObject = stream;
+  video.muted = true;
+  video.playsInline = true;
+  video.setAttribute('aria-hidden', 'true');
+  // Keep video attached offscreen while decoding so Linux/Wayland & Chromium GPU compositors upload frames
+  video.style.cssText =
+    'position:fixed;left:-9999px;top:0;width:2px;height:2px;opacity:0.01;pointer-events:none;';
+  document.body.appendChild(video);
 
   try {
-    const video = document.createElement('video');
-    video.srcObject = stream;
-    video.muted = true;
     await video.play();
-
-    // Wait one animation frame so video dimensions and first frame are decoded
-    await new Promise<void>(resolve => {
-      if (video.readyState >= 2 && video.videoWidth > 0) {
-        requestAnimationFrame(() => resolve());
-      } else {
-        video.onloadeddata = () => requestAnimationFrame(() => resolve());
-      }
-    });
+    await waitForDecodedVideoFrame(video, 2200);
 
     const naturalWidth = Math.max(1, video.videoWidth);
     const naturalHeight = Math.max(1, video.videoHeight);
@@ -160,6 +240,9 @@ export async function captureBrowserTabFrame(options?: {
       alt: 'Captured browser tab',
     };
   } finally {
+    video.pause();
+    video.srcObject = null;
+    video.remove();
     for (const track of stream.getTracks()) {
       track.stop();
     }

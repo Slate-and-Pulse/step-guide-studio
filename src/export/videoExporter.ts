@@ -1,19 +1,28 @@
 /**
  * 100% local, zero-dependency animated Video Step-Reel exporter (Canvas + MediaRecorder).
  * Renders each baked step onto a 1280x720 HD canvas with smooth progress bar,
- * annotations, and animated pulsing hotspot rings, exporting a .webm or .mp4 video locally.
+ * full visual annotations (hotspots, arrows, highlights, callouts, zoom loupes),
+ * rasterized SVG diagrams, and animated pulsing hotspot rings.
  */
 
 import { stripMarkdownToPlainText } from '../core/safeMarkdown.js';
-import { COORD_MAX, type StepGuideV1, type StepItem } from '../core/schema.js';
-import { GUIDE_THEMES, getThemeCssVars, isHexColor } from '../core/themes.js';
+import type { StepGuideV1, StepItem } from '../core/schema.js';
+import { GUIDE_THEMES, getThemeCssVars } from '../core/themes.js';
+import {
+  drawExportWatermarkOnCanvas,
+  drawRoundedRect,
+  drawStepAnnotationsOnCanvas,
+  rasterizeSvgToPngDataUrl,
+} from '../media/annotationRenderer.js';
 
 export interface VideoReelOptions {
   secondsPerStep?: number;
   width?: number;
   height?: number;
   fps?: number;
-  onProgress?: (currentStep: number, totalSteps: number) => void;
+  watermarkText?: string;
+  signal?: AbortSignal;
+  onProgress?: (currentStep: number, totalSteps: number, progress?: number) => void;
 }
 
 export interface VideoReelResult {
@@ -45,40 +54,6 @@ function loadImg(src: string): Promise<HTMLImageElement | null> {
     img.onerror = () => resolve(null);
     img.src = src;
   });
-}
-
-function resolveCanvasColor(
-  color: string | undefined,
-  vars: Record<string, string>,
-  fallbackKey = '--sg-accent'
-): string {
-  if (!color) return vars[fallbackKey] ?? '#ea580c';
-  if (isHexColor(color)) return color;
-  if (color === 'amber') return vars['--sg-amber'] ?? '#d97706';
-  if (color === 'green') return vars['--sg-green'] ?? '#047857';
-  if (color === 'red') return vars['--sg-red'] ?? '#dc2626';
-  return vars['--sg-accent'] ?? '#2563eb';
-}
-
-function drawRoundedRect(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number
-): void {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.lineTo(x + w - r, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-  ctx.lineTo(x + w, y + h - r);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  ctx.lineTo(x + r, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-  ctx.lineTo(x, y + r);
-  ctx.quadraticCurveTo(x, y, x + r, y);
-  ctx.closePath();
 }
 
 function drawWrappedText(
@@ -123,8 +98,10 @@ function drawStepFrame(
   stepIndex: number,
   totalSteps: number,
   img: HTMLImageElement | null,
-  phase: number, // 0..1 animation progress within this step
-  vars: Record<string, string>
+  logoImg: HTMLImageElement | null,
+  phase: number,
+  vars: Record<string, string>,
+  watermarkText?: string
 ): void {
   const bg = vars['--sg-bg'] ?? '#f6f7f9';
   const surface = vars['--sg-surface'] ?? '#ffffff';
@@ -159,9 +136,19 @@ function drawStepFrame(
   ctx.textBaseline = 'middle';
   ctx.fillText(`Step ${stepIndex + 1} of ${totalSteps}`, padX + 16, 43);
 
+  const logoReserve = logoImg && logoImg.naturalWidth > 0 ? 150 : 0;
   ctx.fillStyle = muted;
   ctx.font = '600 15px system-ui, -apple-system, sans-serif';
-  ctx.fillText(guide.title, padX + 144, 43);
+  ctx.fillText(guide.title, padX + 144, 43, Math.max(120, w - padX * 2 - 150 - logoReserve));
+
+  if (logoImg && logoImg.naturalWidth > 0 && logoImg.naturalHeight > 0) {
+    const maxLogoH = 30;
+    const maxLogoW = 130;
+    const lScale = Math.min(maxLogoW / logoImg.naturalWidth, maxLogoH / logoImg.naturalHeight);
+    const lw = logoImg.naturalWidth * lScale;
+    const lh = logoImg.naturalHeight * lScale;
+    ctx.drawImage(logoImg, w - padX - lw, 28 + (maxLogoH - lh) / 2, lw, lh);
+  }
 
   ctx.fillStyle = text;
   ctx.font = '700 28px system-ui, -apple-system, sans-serif';
@@ -193,72 +180,20 @@ function drawStepFrame(
 
     ctx.drawImage(img, drawX, drawY, drawW, drawH);
 
-    // Draw vector annotations over baked image
-    for (const ann of step.annotations) {
-      if (ann.type === 'highlight') {
-        const c = resolveCanvasColor(ann.color, vars);
-        const rx = drawX + (ann.x / COORD_MAX) * drawW;
-        const ry = drawY + (ann.y / COORD_MAX) * drawH;
-        const rw = (ann.w / COORD_MAX) * drawW;
-        const rh = (ann.h / COORD_MAX) * drawH;
-        ctx.strokeStyle = c;
-        ctx.lineWidth = 3;
-        ctx.strokeRect(rx, ry, rw, rh);
-      } else if (ann.type === 'arrow') {
-        const c = resolveCanvasColor(ann.color, vars);
-        const x1 = drawX + (ann.x1 / COORD_MAX) * drawW;
-        const y1 = drawY + (ann.y1 / COORD_MAX) * drawH;
-        const x2 = drawX + (ann.x2 / COORD_MAX) * drawW;
-        const y2 = drawY + (ann.y2 / COORD_MAX) * drawH;
-        ctx.strokeStyle = c;
-        ctx.lineWidth = 4;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(x1, y1);
-        ctx.lineTo(x2, y2);
-        ctx.stroke();
-        const angle = Math.atan2(y2 - y1, x2 - x1);
-        const head = 14;
-        ctx.fillStyle = c;
-        ctx.beginPath();
-        ctx.moveTo(x2, y2);
-        ctx.lineTo(x2 - head * Math.cos(angle - Math.PI / 6), y2 - head * Math.sin(angle - Math.PI / 6));
-        ctx.lineTo(x2 - head * Math.cos(angle + Math.PI / 6), y2 - head * Math.sin(angle + Math.PI / 6));
-        ctx.closePath();
-        ctx.fill();
-      } else if (ann.type === 'hotspot') {
-        const c = resolveCanvasColor(ann.color, vars, '--sg-hotspot');
-        const cx = drawX + (ann.x / COORD_MAX) * drawW;
-        const cy = drawY + (ann.y / COORD_MAX) * drawH;
-        const pulse = (phase * 2) % 1;
-        // Expanding pulse ring
-        ctx.save();
-        ctx.globalAlpha = alpha * (1 - pulse) * 0.7;
-        ctx.strokeStyle = c;
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.arc(cx, cy, 14 + pulse * 24, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.restore();
-        // Core badge
-        ctx.fillStyle = c;
-        ctx.beginPath();
-        ctx.arc(cx, cy, 15, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 2.5;
-        ctx.stroke();
-        ctx.fillStyle = '#ffffff';
-        ctx.font = '700 13px system-ui, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(ann.stepBadge || String(stepIndex + 1), cx, cy + 0.5);
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'top';
-      }
-    }
+    drawStepAnnotationsOnCanvas(ctx, step.annotations, {
+      drawX,
+      drawY,
+      drawW,
+      drawH,
+      sourceImage: img,
+      stepNumber: stepIndex + 1,
+      themeVars: vars,
+      pulsePhase: phase,
+      baseAlpha: alpha,
+      showHotspotLabels: true,
+    });
   } else {
-    // Note / Code / Diagram text card
+    // Note / Code text card
     let curY = stageY + 34;
     if (step.callout) {
       ctx.fillStyle = accent;
@@ -290,7 +225,14 @@ function drawStepFrame(
     }
     if (step.codeBlock?.code) {
       ctx.fillStyle = vars['--sg-code-bg'] ?? '#f1f5f9';
-      drawRoundedRect(ctx, stageX + 36, curY, stageW - 72, Math.min(260, stageY + stageH - curY - 24), 10);
+      drawRoundedRect(
+        ctx,
+        stageX + 36,
+        curY,
+        stageW - 72,
+        Math.min(260, stageY + stageH - curY - 24),
+        10
+      );
       ctx.fill();
       ctx.fillStyle = text;
       ctx.font = '500 16px ui-monospace, SFMono-Regular, Menlo, monospace';
@@ -310,6 +252,11 @@ function drawStepFrame(
     (guide.brand?.hideAttribution ? '' : 'Created offline with Step Guide Studio (stepguide.studio)');
   if (footerText) {
     ctx.fillText(footerText, padX, h - 26);
+  }
+
+  // Optional diagonal compliance or Pro-preview watermark
+  if (watermarkText?.trim()) {
+    drawExportWatermarkOnCanvas(ctx, w, h, watermarkText.trim());
   }
 
   ctx.restore();
@@ -333,7 +280,7 @@ export async function exportGuideToVideoReel(
   const width = options.width ?? 1280;
   const height = options.height ?? 720;
   const fps = options.fps ?? 24;
-  const secondsPerStep = Math.max(1.2, options.secondsPerStep ?? 2.4);
+  const secondsPerStep = Math.max(1.2, Math.min(8, options.secondsPerStep ?? 2.2));
   const framesPerStep = Math.round(fps * secondsPerStep);
 
   const canvas = document.createElement('canvas');
@@ -349,10 +296,27 @@ export async function exportGuideToVideoReel(
     bakedGuide.brand?.accentColor
   );
 
-  // Preload all baked step images
-  const images = await Promise.all(
-    bakedGuide.steps.map(step => (step.media?.src ? loadImg(step.media.src) : Promise.resolve(null)))
-  );
+  // Preload step images (including rasterized SVG diagrams) and optional brand logo
+  const [images, logoImg] = await Promise.all([
+    Promise.all(
+      bakedGuide.steps.map(async step => {
+        if (step.media?.src) return loadImg(step.media.src);
+        if (step.kind === 'diagram' && step.diagramSvg) {
+          const rasterized = await rasterizeSvgToPngDataUrl(step.diagramSvg, {
+            width: 1180,
+            bgHex: themeVars['--sg-surface'] ?? '#ffffff',
+          });
+          if (rasterized) return loadImg(rasterized.dataUrl);
+        }
+        return null;
+      })
+    ),
+    bakedGuide.brand?.logoSrc ? loadImg(bakedGuide.brand.logoSrc) : Promise.resolve(null),
+  ]);
+
+  if (options.signal?.aborted) {
+    throw new Error('Video export cancelled.');
+  }
 
   const stream = canvas.captureStream(fps);
   const recorder = new MediaRecorder(stream, {
@@ -370,32 +334,46 @@ export async function exportGuideToVideoReel(
   });
 
   const frameDelayMs = Math.round(1000 / fps);
+  const totalFrames = Math.max(1, bakedGuide.steps.length * framesPerStep);
   recorder.start();
 
-  for (let s = 0; s < bakedGuide.steps.length; s += 1) {
-    options.onProgress?.(s + 1, bakedGuide.steps.length);
-    const step = bakedGuide.steps[s]!;
-    const img = images[s] ?? null;
-    for (let f = 0; f < framesPerStep; f += 1) {
-      const phase = framesPerStep > 1 ? f / (framesPerStep - 1) : 1;
-      drawStepFrame(
-        ctx,
-        width,
-        height,
-        bakedGuide,
-        step,
-        s,
-        bakedGuide.steps.length,
-        img,
-        phase,
-        themeVars
-      );
-      await new Promise<void>(r => window.setTimeout(r, frameDelayMs));
+  try {
+    for (let s = 0; s < bakedGuide.steps.length; s += 1) {
+      const step = bakedGuide.steps[s]!;
+      const img = images[s] ?? null;
+      for (let f = 0; f < framesPerStep; f += 1) {
+        if (options.signal?.aborted) {
+          throw new Error('Video export cancelled.');
+        }
+        if (f === 0 || f === framesPerStep - 1 || f % 4 === 0) {
+          const fraction = Math.min(1, (s * framesPerStep + f + 1) / totalFrames);
+          options.onProgress?.(s + 1, bakedGuide.steps.length, fraction);
+        }
+        const phase = framesPerStep > 1 ? f / (framesPerStep - 1) : 1;
+        drawStepFrame(
+          ctx,
+          width,
+          height,
+          bakedGuide,
+          step,
+          s,
+          bakedGuide.steps.length,
+          img,
+          logoImg,
+          phase,
+          themeVars,
+          options.watermarkText
+        );
+        await new Promise<void>(r => window.setTimeout(r, frameDelayMs));
+      }
     }
+  } finally {
+    if (recorder.state !== 'inactive') {
+      recorder.stop();
+    }
+    stream.getTracks().forEach(t => t.stop());
   }
 
-  recorder.stop();
-  stream.getTracks().forEach(t => t.stop());
   const blob = await stoppedPromise;
 
   return {

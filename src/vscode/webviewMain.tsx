@@ -45,14 +45,19 @@ const hostAdapter: StudioHostAdapter = {
       externalListeners.delete(listener);
     };
   },
-  async exportHtml(bakedGuide: StepGuideV1, defaultMode: ViewMode, password?: string) {
-    vscodeApi.postMessage({ type: 'exportHtml', bakedGuide, defaultMode, password });
+  async exportHtml(
+    bakedGuide: StepGuideV1,
+    defaultMode: ViewMode,
+    password?: string,
+    watermarkText?: string
+  ) {
+    vscodeApi.postMessage({ type: 'exportHtml', bakedGuide, defaultMode, password, watermarkText });
   },
-  async exportDocx(bakedGuide: StepGuideV1) {
-    vscodeApi.postMessage({ type: 'exportDocx', bakedGuide });
+  async exportDocx(bakedGuide: StepGuideV1, watermarkText?: string) {
+    vscodeApi.postMessage({ type: 'exportDocx', bakedGuide, watermarkText });
   },
-  async exportPptx(bakedGuide: StepGuideV1) {
-    vscodeApi.postMessage({ type: 'exportPptx', bakedGuide });
+  async exportPptx(bakedGuide: StepGuideV1, watermarkText?: string) {
+    vscodeApi.postMessage({ type: 'exportPptx', bakedGuide, watermarkText });
   },
   async exportMarkdown(bakedGuide: StepGuideV1, inlineImages: boolean) {
     vscodeApi.postMessage({ type: 'exportMarkdown', bakedGuide, inlineImages });

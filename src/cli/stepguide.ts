@@ -34,6 +34,14 @@ import {
   validateStepGuide,
 } from '../core/validate.js';
 import { normalizeAnnotationColor } from '../core/themes.js';
+import {
+  type ComplianceExportFormat,
+  buildComplianceReceipt,
+} from '../core/complianceReceipt.js';
+import {
+  applyRunbookVariables,
+  parseKeyValueVariables,
+} from '../core/runbookVars.js';
 import { exportGuideToDocxBytes } from '../export/docxExporter.js';
 import { exportGuideToPptxBytes } from '../export/pptxExporter.js';
 import {
@@ -43,7 +51,8 @@ import {
 } from '../export/htmlExporter.js';
 import { exportGuideToMarkdown } from '../export/markdownExporter.js';
 import { runStdioMcpServer } from '../mcp/mcpServer.js';
-import { readImageDimensionsFromBuffer as readSharedImageDimensions } from '../media/imageDimensions.js';
+import { readImageDimensionsFromBuffer } from '../media/imageDimensions.js';
+export { readImageDimensionsFromBuffer };
 import { bakeStepGuideRedactionsInNode } from '../media/nodeRedactionBaker.js';
 import {
   compareNaturalPaths,
@@ -60,50 +69,6 @@ function detectMimeFromPath(filePath: string): MediaMimeType {
   if (ext === '.jpg' || ext === '.jpeg') return 'image/jpeg';
   if (ext === '.svg') return 'image/svg+xml';
   return 'image/png';
-}
-
-/**
- * Lightweight zero-dependency PNG/WebP/JPEG header dimension reader.
- */
-export function readImageDimensionsFromBuffer(
-  buf: Buffer,
-  mimeType: MediaMimeType
-): { width: number; height: number } {
-  if (mimeType === 'image/png' && buf.length >= 24 && buf.readUInt32BE(0) === 0x89504e47) {
-    return {
-      width: Math.max(1, buf.readUInt32BE(16)),
-      height: Math.max(1, buf.readUInt32BE(20)),
-    };
-  }
-  if (
-    mimeType === 'image/webp' &&
-    buf.length >= 30 &&
-    buf.toString('ascii', 0, 4) === 'RIFF' &&
-    buf.toString('ascii', 8, 12) === 'WEBP'
-  ) {
-    const chunk = buf.toString('ascii', 12, 16);
-    if (chunk === 'VP8X' && buf.length >= 30) {
-      const w = 1 + (buf[24]! | (buf[25]! << 8) | (buf[26]! << 16));
-      const h = 1 + (buf[27]! | (buf[28]! << 8) | (buf[29]! << 16));
-      return { width: Math.max(1, w), height: Math.max(1, h) };
-    }
-    if (chunk === 'VP8 ' && buf.length >= 30) {
-      const w = buf.readUInt16LE(26) & 0x3fff;
-      const h = buf.readUInt16LE(28) & 0x3fff;
-      return { width: Math.max(1, w), height: Math.max(1, h) };
-    }
-  }
-  if (mimeType === 'image/svg+xml') {
-    const text = buf.toString('utf8', 0, Math.min(buf.length, 2048));
-    const vb = /viewBox\s*=\s*["']\s*[\d.-]+\s+[\d.-]+\s+([\d.]+)\s+([\d.]+)\s*["']/i.exec(text);
-    if (vb && vb[1] && vb[2]) {
-      return {
-        width: Math.max(1, Math.round(Number(vb[1]))),
-        height: Math.max(1, Math.round(Number(vb[2]))),
-      };
-    }
-  }
-  return { width: 1280, height: 720 };
 }
 
 function loadGuideFile(filePath: string): StepGuideV1 {
@@ -262,7 +227,7 @@ function parseCalloutArg(raw: string): StepCallout {
 }
 
 function printHelp(): void {
-  const version = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.1.0';
+  const version = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.5.0';
   console.log(`Step Guide Studio CLI v${version}
 
 Usage:
@@ -278,10 +243,10 @@ Usage:
   stepguide edit <file.stepguide> --ops <ops.json>
   stepguide import-images <dir-or-zip> --guide <file.stepguide> [--create] [--title "<Title>"] [--theme paper-light] [--inline] [--svg-as-image]
   stepguide validate <file.stepguide> [--fix]
-  stepguide export-html <file.stepguide> -o <out.html> [--mode tour|guide] [--password <pw>] [--bake] [--allow-unbaked]
-  stepguide export-docx <file.stepguide> -o <out.docx> [--bake] [--allow-unbaked]
-  stepguide export-pptx <file.stepguide> -o <out.pptx> [--bake] [--allow-unbaked]
-  stepguide export-md <file.stepguide> -o <out.md> [--assets-dir ./assets] [--inline] [--allow-unbaked]
+  stepguide export-html <file.stepguide> -o <out.html> [--mode tour|guide] [--password <pw>] [--var KEY=VALUE]... [--watermark "<Text>"] [--compliance-receipt <out.json>] [--bake] [--allow-unbaked]
+  stepguide export-docx <file.stepguide> -o <out.docx> [--var KEY=VALUE]... [--watermark "<Text>"] [--compliance-receipt <out.json>] [--bake] [--allow-unbaked]
+  stepguide export-pptx <file.stepguide> -o <out.pptx> [--var KEY=VALUE]... [--watermark "<Text>"] [--compliance-receipt <out.json>] [--bake] [--allow-unbaked]
+  stepguide export-md <file.stepguide> -o <out.md> [--assets-dir ./assets] [--inline] [--var KEY=VALUE]... [--bake] [--allow-unbaked]
   stepguide demo <demo-configure-2fa|demo-checkout-bug|demo-client-onboarding> -o <out.stepguide>
 `);
 }
@@ -813,6 +778,9 @@ export async function runCli(argv: string[]): Promise<number> {
           output: { type: 'string', short: 'o' },
           mode: { type: 'string' },
           password: { type: 'string' },
+          watermark: { type: 'string' },
+          'compliance-receipt': { type: 'string' },
+          var: { type: 'string', multiple: true },
           bake: { type: 'boolean', default: false },
           'allow-unbaked': { type: 'boolean', default: false },
         },
@@ -823,15 +791,19 @@ export async function runCli(argv: string[]): Promise<number> {
         throw new Error('Usage: stepguide export-html <file.stepguide> -o <out.html>');
       }
       const rawGuide = loadGuideFile(filePath);
+      const cliVars = parseKeyValueVariables(values.var ?? []);
+      const subRes = applyRunbookVariables(rawGuide, cliVars);
       let resolvedGuide = resolveSidecarMediaForExport(
-        rawGuide,
+        subRes.guide,
         path.dirname(path.resolve(filePath))
       );
+      const preBakeSource = resolvedGuide;
       if (values.bake) {
         resolvedGuide = bakeStepGuideRedactionsInNode(resolvedGuide).guide;
       }
       const viewerJs = resolveDistAsset('viewer.js');
       const viewerCss = resolveDistAsset('viewer.css');
+      const watermarkText = values.watermark?.trim() || undefined;
       const html = values.password?.trim()
         ? await exportGuideToEncryptedHtml(resolvedGuide, {
             viewerJs,
@@ -845,16 +817,36 @@ export async function runCli(argv: string[]): Promise<number> {
             viewerCss,
             defaultViewMode: values.mode as ViewMode | undefined,
             allowUnbakedRedactions: values['allow-unbaked'],
+            watermarkText,
           });
       const absOut = path.resolve(outPath);
       fs.mkdirSync(path.dirname(absOut), { recursive: true });
       fs.writeFileSync(absOut, html, 'utf8');
+      let receiptPath: string | undefined;
+      if (values['compliance-receipt']?.trim()) {
+        const format: ComplianceExportFormat = values.password?.trim() ? 'html-encrypted' : 'html';
+        const receipt = await buildComplianceReceipt({
+          sourceGuide: preBakeSource,
+          exportFormat: format,
+          outputFilename: path.basename(absOut),
+          outputPayload: html,
+          watermarkApplied: watermarkText,
+          variablesSubstituted: subRes.substitutedNames,
+        });
+        receiptPath = path.resolve(values['compliance-receipt'].trim());
+        fs.mkdirSync(path.dirname(receiptPath), { recursive: true });
+        fs.writeFileSync(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`, 'utf8');
+      }
       console.log(
         JSON.stringify({
           ok: true,
           output: absOut,
           encrypted: Boolean(values.password?.trim()),
           bytes: Buffer.byteLength(html, 'utf8'),
+          ...(subRes.substitutedNames.length > 0
+            ? { variablesSubstituted: subRes.substitutedNames }
+            : {}),
+          ...(receiptPath ? { complianceReceipt: receiptPath } : {}),
         })
       );
       return 0;
@@ -866,6 +858,9 @@ export async function runCli(argv: string[]): Promise<number> {
         allowPositionals: true,
         options: {
           output: { type: 'string', short: 'o' },
+          watermark: { type: 'string' },
+          'compliance-receipt': { type: 'string' },
+          var: { type: 'string', multiple: true },
           bake: { type: 'boolean', default: false },
           'allow-unbaked': { type: 'boolean', default: false },
         },
@@ -876,20 +871,49 @@ export async function runCli(argv: string[]): Promise<number> {
         throw new Error('Usage: stepguide export-docx <file.stepguide> -o <out.docx>');
       }
       const rawGuide = loadGuideFile(filePath);
+      const cliVars = parseKeyValueVariables(values.var ?? []);
+      const subRes = applyRunbookVariables(rawGuide, cliVars);
       let resolvedGuide = resolveSidecarMediaForExport(
-        rawGuide,
+        subRes.guide,
         path.dirname(path.resolve(filePath))
       );
+      const preBakeSource = resolvedGuide;
       if (values.bake) {
         resolvedGuide = bakeStepGuideRedactionsInNode(resolvedGuide).guide;
       }
+      const watermarkText = values.watermark?.trim() || undefined;
       const bytes = exportGuideToDocxBytes(resolvedGuide, {
         allowUnbakedRedactions: values['allow-unbaked'],
+        watermarkText,
       });
       const absOut = path.resolve(outPath);
       fs.mkdirSync(path.dirname(absOut), { recursive: true });
       fs.writeFileSync(absOut, Buffer.from(bytes));
-      console.log(JSON.stringify({ ok: true, output: absOut, bytes: bytes.byteLength }));
+      let receiptPath: string | undefined;
+      if (values['compliance-receipt']?.trim()) {
+        const receipt = await buildComplianceReceipt({
+          sourceGuide: preBakeSource,
+          exportFormat: 'docx',
+          outputFilename: path.basename(absOut),
+          outputPayload: bytes,
+          watermarkApplied: watermarkText,
+          variablesSubstituted: subRes.substitutedNames,
+        });
+        receiptPath = path.resolve(values['compliance-receipt'].trim());
+        fs.mkdirSync(path.dirname(receiptPath), { recursive: true });
+        fs.writeFileSync(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`, 'utf8');
+      }
+      console.log(
+        JSON.stringify({
+          ok: true,
+          output: absOut,
+          bytes: bytes.byteLength,
+          ...(subRes.substitutedNames.length > 0
+            ? { variablesSubstituted: subRes.substitutedNames }
+            : {}),
+          ...(receiptPath ? { complianceReceipt: receiptPath } : {}),
+        })
+      );
       return 0;
     }
 
@@ -899,6 +923,9 @@ export async function runCli(argv: string[]): Promise<number> {
         allowPositionals: true,
         options: {
           output: { type: 'string', short: 'o' },
+          watermark: { type: 'string' },
+          'compliance-receipt': { type: 'string' },
+          var: { type: 'string', multiple: true },
           bake: { type: 'boolean', default: false },
           'allow-unbaked': { type: 'boolean', default: false },
         },
@@ -909,20 +936,49 @@ export async function runCli(argv: string[]): Promise<number> {
         throw new Error('Usage: stepguide export-pptx <file.stepguide> -o <out.pptx>');
       }
       const rawGuide = loadGuideFile(filePath);
+      const cliVars = parseKeyValueVariables(values.var ?? []);
+      const subRes = applyRunbookVariables(rawGuide, cliVars);
       let resolvedGuide = resolveSidecarMediaForExport(
-        rawGuide,
+        subRes.guide,
         path.dirname(path.resolve(filePath))
       );
+      const preBakeSource = resolvedGuide;
       if (values.bake) {
         resolvedGuide = bakeStepGuideRedactionsInNode(resolvedGuide).guide;
       }
+      const watermarkText = values.watermark?.trim() || undefined;
       const bytes = exportGuideToPptxBytes(resolvedGuide, {
         allowUnbakedRedactions: values['allow-unbaked'],
+        watermarkText,
       });
       const absOut = path.resolve(outPath);
       fs.mkdirSync(path.dirname(absOut), { recursive: true });
       fs.writeFileSync(absOut, Buffer.from(bytes));
-      console.log(JSON.stringify({ ok: true, output: absOut, bytes: bytes.byteLength }));
+      let receiptPath: string | undefined;
+      if (values['compliance-receipt']?.trim()) {
+        const receipt = await buildComplianceReceipt({
+          sourceGuide: preBakeSource,
+          exportFormat: 'pptx',
+          outputFilename: path.basename(absOut),
+          outputPayload: bytes,
+          watermarkApplied: watermarkText,
+          variablesSubstituted: subRes.substitutedNames,
+        });
+        receiptPath = path.resolve(values['compliance-receipt'].trim());
+        fs.mkdirSync(path.dirname(receiptPath), { recursive: true });
+        fs.writeFileSync(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`, 'utf8');
+      }
+      console.log(
+        JSON.stringify({
+          ok: true,
+          output: absOut,
+          bytes: bytes.byteLength,
+          ...(subRes.substitutedNames.length > 0
+            ? { variablesSubstituted: subRes.substitutedNames }
+            : {}),
+          ...(receiptPath ? { complianceReceipt: receiptPath } : {}),
+        })
+      );
       return 0;
     }
 
@@ -934,6 +990,7 @@ export async function runCli(argv: string[]): Promise<number> {
           output: { type: 'string', short: 'o' },
           'assets-dir': { type: 'string' },
           inline: { type: 'boolean', default: false },
+          var: { type: 'string', multiple: true },
           bake: { type: 'boolean', default: false },
           'allow-unbaked': { type: 'boolean', default: false },
         },
@@ -944,8 +1001,10 @@ export async function runCli(argv: string[]): Promise<number> {
         throw new Error('Usage: stepguide export-md <file.stepguide> -o <out.md>');
       }
       const rawGuide = loadGuideFile(filePath);
+      const cliVars = parseKeyValueVariables(values.var ?? []);
+      const subRes = applyRunbookVariables(rawGuide, cliVars);
       let guide = resolveSidecarMediaForExport(
-        rawGuide,
+        subRes.guide,
         path.dirname(path.resolve(filePath))
       );
       if (values.bake) {
@@ -1137,7 +1196,7 @@ export async function runCli(argv: string[]): Promise<number> {
           });
         } else {
           const buf = Buffer.from(asset.data);
-          const dims = readSharedImageDimensions(buf, asset.mimeType);
+          const dims = readImageDimensionsFromBuffer(buf, asset.mimeType);
           let src: string;
           if (isZip || values.inline || !asset.diskPath) {
             if (asset.mimeType === 'image/svg+xml') {

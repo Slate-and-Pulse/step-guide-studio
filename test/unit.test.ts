@@ -62,6 +62,23 @@ import {
   exportGuideToEncryptedHtml,
   exportGuideToInteractiveHtml,
 } from '../src/export/htmlExporter.js';
+import {
+  buildComplianceReceipt,
+  sha256Hex,
+} from '../src/core/complianceReceipt.js';
+import {
+  BUILT_IN_REDACTION_MASKS,
+  applyRedactionMaskToGuide,
+} from '../src/core/redactionMasks.js';
+import {
+  applyRunbookVariables,
+  extractRunbookVariables,
+  parseKeyValueVariables,
+} from '../src/core/runbookVars.js';
+import {
+  computeFrameDiffScore,
+  selectSceneChangeIndices,
+} from '../src/media/screenCaptureSession.js';
 import { exportGuideToMarkdown } from '../src/export/markdownExporter.js';
 import {
   draftGuideFromOutline,
@@ -2729,7 +2746,7 @@ describe('v0.4.0 Agent Discoverability, MCP Ergonomics & Distribution Manifests'
       bin: Record<string, string>;
       contributes: { languageModelTools: Array<{ name: string }> };
     };
-    assert.equal(pkg.version, '0.4.1');
+    assert.equal(pkg.version, '0.5.0');
     assert.equal(serverJson.version, pkg.version);
     assert.equal(pkg.bin['step-guide-studio'], './dist/cli.js');
     assert.ok(
@@ -2788,5 +2805,267 @@ describe('v0.4.0 Agent Discoverability, MCP Ergonomics & Distribution Manifests'
     assert.equal(validated.guide?.steps[0]!.media?.displayScale, 60);
     assert.equal(validated.guide?.steps[1]!.media?.displayScale, 25);
     assert.equal(validated.guide?.steps[2]!.media?.displayScale, undefined);
+  });
+});
+
+describe('v0.4.2 Upgraded Pro DOCX/PPTX Exporters', () => {
+  it('embeds Word styles, native OOXML tables, and brand logo in .docx and theme colors + cover logo in .pptx', () => {
+    const tinyPng =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const guide = createEmptyGuide({
+      title: 'Branded Operations Playbook',
+      theme: 'midnight-slate',
+    });
+    guide.brand = {
+      accentColor: '#38bdf8',
+      logoSrc: tinyPng,
+      hideAttribution: true,
+    };
+    guide.steps.push({
+      id: 'step-01',
+      kind: 'note',
+      title: 'Escalation Matrix',
+      bodyMarkdown: '## Response SLA\n\n| Tier | Owner |\n| :--- | :--- |\n| P1 | On-Call SRE |',
+      annotations: [],
+    });
+
+    const docxAscii = Buffer.from(exportGuideToDocxBytes(guide)).toString('latin1');
+    assert.ok(docxAscii.includes('word/styles.xml'), 'DOCX must include word/styles.xml');
+    assert.ok(docxAscii.includes('<w:pStyle w:val="Heading1"/>'), 'DOCX must apply Heading1 style');
+    assert.ok(docxAscii.includes('<w:pStyle w:val="Heading2"/>'), 'DOCX must apply Heading2 style');
+    assert.ok(docxAscii.includes('<w:tbl>'), 'DOCX must render Markdown tables as native OOXML tables');
+    assert.ok(docxAscii.includes('word/media/brand-logo.png'), 'DOCX must embed brand logo');
+    assert.ok(
+      docxAscii.includes('cx="548640" cy="548640"'),
+      'DOCX must preserve square aspect ratio for 1x1 brand logo'
+    );
+
+    const pptxAscii = Buffer.from(exportGuideToPptxBytes(guide)).toString('latin1');
+    assert.ok(pptxAscii.includes('ppt/media/cover-logo.png'), 'PPTX must embed cover brand logo');
+    assert.ok(
+      pptxAscii.includes('cx="760000" cy="760000"'),
+      'PPTX must preserve square aspect ratio for 1x1 cover logo'
+    );
+    assert.ok(pptxAscii.includes('0f141c'), 'PPTX content slides must apply Midnight Slate dark background');
+    assert.ok(pptxAscii.includes('171e29'), 'PPTX cover/cards must apply Midnight Slate surface color');
+  });
+});
+
+describe('v0.5.0 Parameterized Runbooks, Reusable Redaction Masks, Watermarks, Compliance Receipts & Scene Detection', () => {
+  it('extracts and substitutes {{VAR}} placeholders across guide fields, annotations, and widgets without mutating the source', () => {
+    const template = createEmptyGuide({
+      title: 'VPN Setup for {{COMPANY_NAME}}',
+      subtitle: 'Connect to {{VPN_HOST}}',
+    });
+    template.brand = {
+      footerText: 'Support: {{SUPPORT_EMAIL}}',
+      ctaLabel: 'Open {{COMPANY_NAME}} Helpdesk',
+    };
+    template.steps.push({
+      id: 'step-01',
+      kind: 'code',
+      title: 'Connect to {{VPN_HOST}}',
+      bodyMarkdown: 'Sign in with your **{{COMPANY_NAME}}** account and contact {{UNFILLED_VAR}} if blocked.',
+      callout: { tone: 'tip', text: 'Use tenant {{TENANT_ID}}.' },
+      codeBlock: { language: 'bash', code: 'vpn connect {{VPN_HOST}} --tenant {{TENANT_ID}}' },
+      annotations: [
+        { id: 'hs-1', type: 'hotspot', x: 5000, y: 5000, label: 'Open {{COMPANY_NAME}} VPN', advanceOnClick: true },
+      ],
+      choices: [{ id: 'ch-1', label: 'Use {{VPN_HOST}} Backup', targetStepId: 'step-01' }],
+      widgets: [
+        {
+          id: 'w-1',
+          type: 'checklist',
+          heading: '{{COMPANY_NAME}} Checks',
+          items: [{ id: 'c1', text: 'Ping {{VPN_HOST}}', checked: false }],
+        },
+      ],
+    });
+
+    const detected = extractRunbookVariables(template);
+    assert.deepEqual(detected, [
+      'COMPANY_NAME',
+      'VPN_HOST',
+      'SUPPORT_EMAIL',
+      'UNFILLED_VAR',
+      'TENANT_ID',
+    ]);
+
+    const vars = parseKeyValueVariables([
+      'COMPANY_NAME=Acme Corp',
+      'VPN_HOST=vpn.acme.example',
+      'SUPPORT_EMAIL=it@acme.example',
+      'TENANT_ID=acme-01',
+    ]);
+    const { guide: rendered, substitutedNames } = applyRunbookVariables(template, vars);
+
+    assert.equal(rendered.title, 'VPN Setup for Acme Corp');
+    assert.equal(rendered.subtitle, 'Connect to vpn.acme.example');
+    assert.equal(rendered.brand?.footerText, 'Support: it@acme.example');
+    assert.equal(rendered.steps[0]?.codeBlock?.code, 'vpn connect vpn.acme.example --tenant acme-01');
+    assert.ok(rendered.steps[0]?.bodyMarkdown?.includes('{{UNFILLED_VAR}}'));
+    assert.deepEqual(substitutedNames, ['COMPANY_NAME', 'SUPPORT_EMAIL', 'TENANT_ID', 'VPN_HOST']);
+    // Source template remains untouched
+    assert.equal(template.title, 'VPN Setup for {{COMPANY_NAME}}');
+
+    // Brand Kit file serialization round-trips variables cleanly
+    const kitJson = serializeBrandKitFile(
+      'Acme Client Kit',
+      { accentColor: '#2563eb' },
+      'midnight-slate',
+      vars
+    );
+    const validatedKit = validateBrandKitImport(JSON.parse(kitJson));
+    assert.equal(validatedKit.valid, true);
+    assert.deepEqual(validatedKit.kit?.variables, vars);
+  });
+
+  it('batch-applies reusable redaction masks idempotently across image steps only', () => {
+    const guide = createEmptyGuide({ title: 'Tenant Portal Guide' });
+    guide.steps.push(
+      {
+        id: 'step-01',
+        kind: 'image',
+        title: 'Dashboard',
+        media: {
+          src: 'data:image/png;base64,AA==',
+          mimeType: 'image/png',
+          width: 1280,
+          height: 720,
+          alt: 'Dashboard',
+          redactionsBaked: true,
+        },
+        annotations: [],
+      },
+      {
+        id: 'step-02',
+        kind: 'note',
+        title: 'Summary Note',
+        annotations: [],
+      },
+      {
+        id: 'step-03',
+        kind: 'image',
+        title: 'Billing',
+        media: {
+          src: 'data:image/png;base64,AA==',
+          mimeType: 'image/png',
+          width: 1280,
+          height: 720,
+          alt: 'Billing',
+        },
+        annotations: [],
+      }
+    );
+
+    const headerMask = BUILT_IN_REDACTION_MASKS[0]!;
+    const firstPass = applyRedactionMaskToGuide(guide, headerMask);
+    assert.equal(firstPass.stepsUpdated, 2);
+    assert.equal(firstPass.regionsAdded, 2);
+    assert.equal(firstPass.guide.steps[0]?.annotations.length, 1);
+    assert.equal(Boolean(firstPass.guide.steps[0]?.media?.redactionsBaked), false);
+    assert.equal(firstPass.guide.steps[1]?.annotations.length, 0);
+    assert.equal(firstPass.guide.steps[2]?.annotations.length, 1);
+
+    // Re-applying the same mask is idempotent
+    const secondPass = applyRedactionMaskToGuide(firstPass.guide, headerMask);
+    assert.equal(secondPass.stepsUpdated, 0);
+    assert.equal(secondPass.regionsAdded, 0);
+  });
+
+  it('generates tamper-evident SHA-256 compliance receipts, watermarks exports, and supports CLI --var / --watermark / --compliance-receipt', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sgs-v050-cli-'));
+    try {
+      const guide = createEmptyGuide({ title: '{{COMPANY_NAME}} Onboarding' });
+      guide.steps.push({
+        id: 'step-01',
+        kind: 'note',
+        title: 'Sign in at {{PORTAL_URL}}',
+        bodyMarkdown: 'Welcome to **{{COMPANY_NAME}}**.',
+        annotations: [],
+      });
+      const guidePath = path.join(tmpDir, 'runbook.stepguide');
+      const htmlPath = path.join(tmpDir, 'out.html');
+      const receiptPath = path.join(tmpDir, 'out.compliance-receipt.json');
+      fs.writeFileSync(guidePath, serializeStepGuide(guide), 'utf8');
+
+      const stdout = execFileSync(
+        process.execPath,
+        [
+          path.resolve('dist/cli.js'),
+          'export-html',
+          guidePath,
+          '-o',
+          htmlPath,
+          '--var',
+          'COMPANY_NAME=Northwind Bio',
+          '--var',
+          'PORTAL_URL=https://portal.northwind.example',
+          '--watermark',
+          'CONFIDENTIAL - INTERNAL ONLY',
+          '--compliance-receipt',
+          receiptPath,
+        ],
+        { encoding: 'utf8' }
+      );
+      const cliRes = JSON.parse(stdout) as {
+        ok: boolean;
+        variablesSubstituted: string[];
+        complianceReceipt: string;
+      };
+      assert.equal(cliRes.ok, true);
+      assert.deepEqual(cliRes.variablesSubstituted, ['COMPANY_NAME', 'PORTAL_URL']);
+
+      const html = fs.readFileSync(htmlPath, 'utf8');
+      assert.ok(html.includes('Northwind Bio Onboarding'));
+      assert.ok(html.includes('CONFIDENTIAL - INTERNAL ONLY'));
+
+      const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8')) as {
+        schemaVersion: string;
+        outputSha256: string;
+        exifStripped: boolean;
+        zeroNetworkCspConfirmed: boolean;
+        watermarkApplied: string;
+        variablesSubstituted: string[];
+      };
+      assert.equal(receipt.schemaVersion, 'stepguide-compliance-receipt/1');
+      assert.equal(receipt.outputSha256, await sha256Hex(html));
+      assert.equal(receipt.exifStripped, true);
+      assert.equal(receipt.zeroNetworkCspConfirmed, true);
+      assert.equal(receipt.watermarkApplied, 'CONFIDENTIAL - INTERNAL ONLY');
+      assert.deepEqual(receipt.variablesSubstituted, ['COMPANY_NAME', 'PORTAL_URL']);
+      // Receipt never leaks substituted variable values
+      assert.ok(!JSON.stringify(receipt).includes('portal.northwind.example'));
+
+      // Also verify direct buildComplianceReceipt + DOCX/PPTX watermark embedding
+      const docxBytes = exportGuideToDocxBytes(guide, { watermarkText: 'STEP GUIDE STUDIO - PRO PREVIEW' });
+      assert.ok(Buffer.from(docxBytes).toString('latin1').includes('STEP GUIDE STUDIO - PRO PREVIEW'));
+      const pptxBytes = exportGuideToPptxBytes(guide, { watermarkText: 'STEP GUIDE STUDIO - PRO PREVIEW' });
+      assert.ok(Buffer.from(pptxBytes).toString('latin1').includes('STEP GUIDE STUDIO - PRO PREVIEW'));
+
+      const directReceipt = await buildComplianceReceipt({
+        sourceGuide: guide,
+        exportFormat: 'docx',
+        outputFilename: 'out.docx',
+        outputPayload: docxBytes,
+        watermarkApplied: 'CONFIDENTIAL - INTERNAL ONLY',
+      });
+      assert.equal(directReceipt.outputBytes, docxBytes.byteLength);
+      assert.equal(directReceipt.outputSha256, await sha256Hex(docxBytes));
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('computes deterministic visual scene-change scores and picks distinct keyframe indices', () => {
+    const dark = new Uint8ClampedArray([10, 10, 10, 255, 10, 10, 10, 255]);
+    const darkSame = new Uint8ClampedArray([10, 10, 10, 255, 10, 10, 10, 255]);
+    const bright = new Uint8ClampedArray([240, 240, 240, 255, 240, 240, 240, 255]);
+
+    assert.equal(computeFrameDiffScore(dark, darkSame), 0);
+    assert.ok(computeFrameDiffScore(dark, bright) > 0.85);
+
+    const picked = selectSceneChangeIndices([1, 0.01, 0.02, 0.25, 0.01, 0.18, 0.005], 0.055, 8);
+    assert.deepEqual(picked, [0, 3, 5]);
   });
 });

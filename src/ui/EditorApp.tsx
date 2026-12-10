@@ -9,9 +9,24 @@ import {
   validateBrandKitImport,
 } from '../core/brandKits.js';
 import {
-  type StyleTokenImportResult,
-  parseStyleTokensInput,
-} from '../core/styleImport.js';
+  type ComplianceExportFormat,
+  buildComplianceReceipt,
+} from '../core/complianceReceipt.js';
+import {
+  type SavedRedactionMask,
+  applyRedactionMaskToGuide,
+  deleteRedactionMask,
+  extractMaskRegionsFromStep,
+  loadSavedRedactionMasks,
+  saveRedactionMask,
+} from '../core/redactionMasks.js';
+import {
+  applyRunbookVariables,
+  extractRunbookVariables,
+  formatVariablesToLines,
+  parseKeyValueVariables,
+} from '../core/runbookVars.js';
+import { type StyleTokenImportResult } from '../core/styleImport.js';
 import {
   POLAR_LICENSE_PREFIX,
   type ProLicensePayload,
@@ -22,13 +37,11 @@ import {
   saveStoredLicensePayload,
   verifyProLicenseKey,
 } from '../core/license.js';
-import { STARTER_DEMOS } from '../core/demos.js';
 import { BUILT_IN_HELP_GUIDES } from '../core/helpGuides.js';
-import { type GuideTemplate, WORKFLOW_TEMPLATES } from '../core/templates.js';
+import { type GuideTemplate } from '../core/templates.js';
 import {
   type AnnotationColor,
   COORD_MAX,
-  type FrameStyle,
   type GuideThemeId,
   type RedactionAnnotation,
   type StepAnnotation,
@@ -60,6 +73,15 @@ import {
 import { exportGuideToMarkdown } from '../export/markdownExporter.js';
 import { exportGuideToPptxBytes } from '../export/pptxExporter.js';
 import { exportGuideToVideoReel } from '../export/videoExporter.js';
+import {
+  applyWatermarkToGuideMedia,
+  prepareStaticVisualsForOfficeExport,
+} from '../media/annotationRenderer.js';
+import {
+  type CapturedSnap,
+  FREE_CAPTURE_PREVIEW_LIMIT,
+  MultiShotCaptureSession,
+} from '../media/screenCaptureSession.js';
 import { sampleBrandColorFromImageSource } from '../media/colorSampler.js';
 import {
   captureBrowserTabFrame,
@@ -93,6 +115,19 @@ import {
   saveActiveGuideLocally,
 } from '../web/localStore.js';
 import { AiAssistDialog } from './AiAssistDialog.js';
+import {
+  type CaptureFloatingBarHandle,
+  CaptureOverlayDock,
+  supportsDocumentPiP,
+} from './CaptureOverlayDock.js';
+import { AboutDialog } from './dialogs/AboutDialog.js';
+import { ClearGuideDialog } from './dialogs/ClearGuideDialog.js';
+import { ExportDialog, type VideoExportProgressState } from './dialogs/ExportDialog.js';
+import { GuideSettingsDialog } from './dialogs/GuideSettingsDialog.js';
+import { KeyframeExtractorDialog } from './dialogs/KeyframeExtractorDialog.js';
+import { MyGuidesDialog } from './dialogs/MyGuidesDialog.js';
+import { ShortcutsDialog } from './dialogs/ShortcutsDialog.js';
+import { TemplatesDialog } from './dialogs/TemplatesDialog.js';
 import { BrandLogoMark } from './BrandLogoMark.js';
 import { attachDialogLightDismiss } from './dialogUtils.js';
 import {
@@ -304,6 +339,9 @@ export function EditorApp({
   const [statusMessage, setStatusMessage] = useState<string>('Ready - your guides stay private on your device.');
   const [busyKind, setBusyKind] = useState<BusyKind>('none');
   const [busyMessage, setBusyMessage] = useState<string | null>(null);
+  const [videoExportProgress, setVideoExportProgress] = useState<VideoExportProgressState | null>(null);
+  const [videoSecondsPerStep, setVideoSecondsPerStep] = useState<number>(2.2);
+  const videoAbortRef = useRef<AbortController | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(initialError);
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [savedGuides, setSavedGuides] = useState<SavedGuideSummary[]>([]);
@@ -323,6 +361,10 @@ export function EditorApp({
     host?.initialBrandKits !== undefined ? host.initialBrandKits : loadSavedBrandKits()
   );
   const [newKitName, setNewKitName] = useState<string>('');
+  const [newKitVariablesText, setNewKitVariablesText] = useState<string>('');
+  const [savedRedactionMasks, setSavedRedactionMasks] = useState<SavedRedactionMask[]>(() =>
+    loadSavedRedactionMasks()
+  );
   const [zipSvgAsImage, setZipSvgAsImage] = useState<boolean>(false);
   const [sampledLogoColor, setSampledLogoColor] = useState<string | null>(null);
   const [styleTokensText, setStyleTokensText] = useState<string>('');
@@ -334,10 +376,29 @@ export function EditorApp({
   );
   const [exportEncryptEnabled, setExportEncryptEnabled] = useState<boolean>(false);
   const [exportPassword, setExportPassword] = useState<string>('');
+  const [exportWatermarkEnabled, setExportWatermarkEnabled] = useState<boolean>(false);
+  const [exportWatermarkText, setExportWatermarkText] = useState<string>(
+    'CONFIDENTIAL - INTERNAL ONLY'
+  );
+  const [exportComplianceReceipt, setExportComplianceReceipt] = useState<boolean>(false);
+  const [proPreviewEnabled, setProPreviewEnabled] = useState<boolean>(false);
+  const [exportVarValues, setExportVarValues] = useState<Record<string, string>>({});
+  const [captureActive, setCaptureActive] = useState<boolean>(false);
+  const [captureStream, setCaptureStream] = useState<MediaStream | null>(null);
+  const [captureSurface, setCaptureSurface] = useState<string | undefined>(undefined);
+  const [capturePaused, setCapturePaused] = useState<boolean>(false);
+  const [captureRecordingClip, setCaptureRecordingClip] = useState<boolean>(false);
+  const [captureAutoSnap, setCaptureAutoSnap] = useState<boolean>(false);
+  const [capturedSnaps, setCapturedSnaps] = useState<CapturedSnap[]>([]);
+  const [keyframeClipUrl, setKeyframeClipUrl] = useState<string | null>(null);
+  const [keyframeClipDurationSec, setKeyframeClipDurationSec] = useState<number | undefined>(undefined);
+  const [keyframeAutoDetect, setKeyframeAutoDetect] = useState<boolean>(false);
   const [printGuide, setPrintGuide] = useState<StepGuideV1 | null>(null);
   const [saveState, setSaveState] = useState<'saved' | 'saving'>('saved');
   const [savedFileName, setSavedFileName] = useState<string | null>(null);
   const isPro = proLicense !== null;
+  const isProRef = useRef<boolean>(isPro);
+  isProRef.current = isPro;
 
   const guideRef = useRef<StepGuideV1>(initialGuide);
   const fileHandleRef = useRef<{
@@ -369,8 +430,14 @@ export function EditorApp({
   const helpGuidesDialogRef = useRef<HTMLDialogElement | null>(null);
   const proDialogRef = useRef<HTMLDialogElement | null>(null);
   const clearDialogRef = useRef<HTMLDialogElement | null>(null);
+  const keyframeDialogRef = useRef<HTMLDialogElement | null>(null);
+  const captureSessionRef = useRef<MultiShotCaptureSession | null>(null);
+  const capturedSnapsRef = useRef<CapturedSnap[]>([]);
+  const floatingBarHandleRef = useRef<CaptureFloatingBarHandle | null>(null);
+  const finishCaptureRef = useRef<() => Promise<void>>(async () => {});
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
+  const captureMenuRef = useRef<HTMLDivElement | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const printSheetRef = useRef<HTMLDivElement | null>(null);
   const stageWorkspaceRef = useRef<HTMLElement | null>(null);
@@ -532,9 +599,21 @@ export function EditorApp({
       attachDialogLightDismiss(helpGuidesDialogRef.current),
       attachDialogLightDismiss(proDialogRef.current),
       attachDialogLightDismiss(clearDialogRef.current),
+      attachDialogLightDismiss(keyframeDialogRef.current),
     ];
     return () => cleanups.forEach(fn => fn());
   }, []);
+
+  useEffect(() => {
+    return () => {
+      if (captureSessionRef.current?.isActive) {
+        void captureSessionRef.current.stop();
+      }
+      if (keyframeClipUrl) {
+        URL.revokeObjectURL(keyframeClipUrl);
+      }
+    };
+  }, [keyframeClipUrl]);
 
   useEffect(() => {
     const stored =
@@ -1262,6 +1341,10 @@ export function EditorApp({
 
   const handleImportBrandKitFile = useCallback(
     async (file: File) => {
+      if (!isPro) {
+        openProModal('Brand Kit JSON Export & Import');
+        return;
+      }
       setDialogError(null);
       setSettingsNotice(null);
       try {
@@ -1277,9 +1360,6 @@ export function EditorApp({
         }
         const importedKit = result.kit;
         const appliedBrand = structuredClone(importedKit.brand);
-        if (!isPro && appliedBrand.hideAttribution) {
-          delete appliedBrand.hideAttribution;
-        }
 
         commitGuide(prev => ({
           ...prev,
@@ -1287,10 +1367,17 @@ export function EditorApp({
           brand: Object.keys(appliedBrand).length > 0 ? appliedBrand : prev.brand,
         }));
 
-        if (isPro && Object.keys(appliedBrand).length > 0) {
-          const next = saveBrandKit(importedKit.name, appliedBrand, brandKits);
+        if (Object.keys(appliedBrand).length > 0 || importedKit.variables) {
+          const next = saveBrandKit(importedKit.name, appliedBrand, brandKits, {
+            theme: importedKit.theme,
+            variables: importedKit.variables,
+          });
           setBrandKits(next);
           host?.saveBrandKits?.(next);
+        }
+        if (importedKit.variables) {
+          setNewKitVariablesText(formatVariablesToLines(importedKit.variables));
+          setExportVarValues(prev => ({ ...prev, ...importedKit.variables }));
         }
 
         const warnNote =
@@ -1305,23 +1392,29 @@ export function EditorApp({
         setStatusMessage(msg);
       }
     },
-    [brandKits, commitGuide, host, isPro]
+    [brandKits, commitGuide, host, isPro, openProModal]
   );
 
   const handleExportBrandKitFile = useCallback(() => {
+    if (!isPro) {
+      openProModal('Brand Kit JSON Export & Import');
+      return;
+    }
     const kitName =
       newKitName.trim() || `${guideRef.current.title || 'Step Guide'} Brand Kit`;
+    const parsedVars = parseKeyValueVariables(newKitVariablesText.split('\n'));
     const json = serializeBrandKitFile(
       kitName,
       guideRef.current.brand ?? {},
-      guideRef.current.theme
+      guideRef.current.theme,
+      parsedVars
     );
     const filename = `${slugifyId(kitName, 'brand-kit')}.stepguide-kit.json`;
     downloadTextOrBlob(filename, json, 'application/json;charset=utf-8');
     const msg = `Exported Brand Kit (${filename}).`;
     setSettingsNotice(msg);
     setStatusMessage(msg);
-  }, [newKitName]);
+  }, [isPro, newKitName, newKitVariablesText, openProModal]);
 
   const handleLoadProjectFile = useCallback(
     async (file: File) => {
@@ -1394,6 +1487,7 @@ export function EditorApp({
           helpGuidesDialogRef.current?.open ||
           proDialogRef.current?.open ||
           clearDialogRef.current?.open ||
+          keyframeDialogRef.current?.open ||
           document.querySelector('dialog[open]')
       );
       const target = e.target as HTMLElement | null;
@@ -1546,6 +1640,279 @@ export function EditorApp({
     }
   };
 
+  const handleImportCapturedSnaps = useCallback(
+    (snaps: readonly CapturedSnap[]) => {
+      if (snaps.length === 0) return;
+      const entries = snaps.map(s => ({
+        kind: 'image' as const,
+        title: s.title,
+        media: s.media,
+        annotations: [],
+      }));
+      appendImportedStepsToGuide(entries, 'screen capture');
+    },
+    [appendImportedStepsToGuide]
+  );
+
+  const attachAutoSnapToSession = (session: MultiShotCaptureSession) => {
+    session.startAutoSnap(
+      () => {
+        const current = capturedSnapsRef.current;
+        if (!isProRef.current && current.length >= FREE_CAPTURE_PREVIEW_LIMIT) {
+          session.stopAutoSnap();
+          setCaptureAutoSnap(false);
+          floatingBarHandleRef.current?.focusFloatingBar();
+          setStatusMessage(
+            `Free preview limit reached (${FREE_CAPTURE_PREVIEW_LIMIT} / ${FREE_CAPTURE_PREVIEW_LIMIT} steps). Click Finish to open them in the editor, or Unlock Pro for unlimited capture.`
+          );
+          return;
+        }
+        try {
+          const snap = session.snap(current.length + 1);
+          const next = [...current, snap];
+          capturedSnapsRef.current = next;
+          setCapturedSnaps(next);
+          if (!isProRef.current && next.length >= FREE_CAPTURE_PREVIEW_LIMIT) {
+            session.stopAutoSnap();
+            setCaptureAutoSnap(false);
+            floatingBarHandleRef.current?.focusFloatingBar();
+            setStatusMessage(
+              `Free preview limit reached (${FREE_CAPTURE_PREVIEW_LIMIT} / ${FREE_CAPTURE_PREVIEW_LIMIT} steps). Click Finish to keep these steps, or Unlock Pro for unlimited capture.`
+            );
+          } else {
+            setStatusMessage(`Auto-snapped Step ${next.length}.`);
+          }
+        } catch {
+          // Ignore transient frame errors
+        }
+      },
+      {
+        skipWhenEditorFocused: true,
+        isFloatingBarFocused: () => Boolean(floatingBarHandleRef.current?.isFocused()),
+      }
+    );
+  };
+
+  const handleStartMultiShotCapture = async (options?: {
+    recordClip?: boolean;
+    autoSnap?: boolean;
+    mediaDevices?: MediaDevices;
+  }) => {
+    if (captureSessionRef.current?.isActive) return;
+    const recordClip = options?.recordClip ?? true;
+    const enableAutoSnap = options?.autoSnap ?? true;
+    setBannerError(null);
+    const session = new MultiShotCaptureSession();
+    try {
+      await session.start({
+        recordClip,
+        mediaDevices: options?.mediaDevices,
+        onStreamEnded: () => {
+          void finishCaptureRef.current();
+        },
+      });
+      captureSessionRef.current = session;
+      capturedSnapsRef.current = [];
+      setCapturedSnaps([]);
+      setCaptureStream(session.mediaStream);
+      setCaptureSurface(session.displaySurface);
+      setCapturePaused(false);
+      setCaptureRecordingClip(session.isRecordingClip);
+      setCaptureActive(true);
+      if (enableAutoSnap) {
+        attachAutoSnapToSession(session);
+        setCaptureAutoSnap(true);
+        setStatusMessage(
+          'Auto-Capture active! Switch to any other tab or app - new screens capture automatically (Step Guide Studio is skipped).'
+        );
+      } else {
+        setCaptureAutoSnap(false);
+        setStatusMessage(
+          'Live Capture active. Click Snap Step (or Pop Out Floating Bar) as you walk through the workflow.'
+        );
+      }
+    } catch (err) {
+      setStatusMessage(
+        err instanceof Error ? err.message : 'Screen capture was cancelled.'
+      );
+    }
+  };
+
+  const handleStartWithFloatingBar = async () => {
+    if (captureSessionRef.current?.isActive) {
+      await floatingBarHandleRef.current?.openFloatingBar();
+      return;
+    }
+    const opened = await floatingBarHandleRef.current?.openFloatingBar();
+    if (!opened) {
+      await handleStartMultiShotCapture({ recordClip: true, autoSnap: true });
+    }
+  };
+
+  const handleSnapMultiShot = () => {
+    const session = captureSessionRef.current;
+    if (!session || !session.isActive) return;
+    const current = capturedSnapsRef.current;
+    if (!isProRef.current && current.length >= FREE_CAPTURE_PREVIEW_LIMIT) {
+      openProModal('Unlimited Multi-Shot Screen Capture');
+      return;
+    }
+    try {
+      const snap = session.snap(current.length + 1);
+      const next = [...current, snap];
+      capturedSnapsRef.current = next;
+      setCapturedSnaps(next);
+      if (!isProRef.current && next.length >= FREE_CAPTURE_PREVIEW_LIMIT) {
+        session.stopAutoSnap();
+        setCaptureAutoSnap(false);
+        setStatusMessage(
+          `Free preview limit reached (${FREE_CAPTURE_PREVIEW_LIMIT} / ${FREE_CAPTURE_PREVIEW_LIMIT} steps). Click Finish to open them in the editor, or Unlock Pro for unlimited capture.`
+        );
+      } else {
+        setStatusMessage(`Snapped Step ${next.length}.`);
+      }
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleToggleAutoSnap = (enabled: boolean) => {
+    const session = captureSessionRef.current;
+    setCaptureAutoSnap(enabled);
+    if (!session || !session.isActive) return;
+    if (enabled) {
+      attachAutoSnapToSession(session);
+      setStatusMessage('Auto-Snap on Change enabled. Switch tabs or apps to capture steps automatically.');
+    } else {
+      session.stopAutoSnap();
+      setStatusMessage('Auto-Snap on Change paused. Use Snap Step or Floating Bar for manual shots.');
+    }
+  };
+
+  const handleToggleCapturePause = () => {
+    const session = captureSessionRef.current;
+    if (!session || !session.isActive) return;
+    const next = !capturePaused;
+    session.setPaused(next);
+    setCapturePaused(next);
+    setStatusMessage(next ? 'Screen capture paused.' : 'Screen capture resumed.');
+  };
+
+  const handleUndoCaptureSnap = () => {
+    const next = capturedSnapsRef.current.slice(0, -1);
+    capturedSnapsRef.current = next;
+    setCapturedSnaps(next);
+    setStatusMessage('Removed last captured step.');
+  };
+
+  const handleCancelMultiShotCapture = async () => {
+    const session = captureSessionRef.current;
+    captureSessionRef.current = null;
+    capturedSnapsRef.current = [];
+    setCaptureActive(false);
+    setCaptureStream(null);
+    setCaptureSurface(undefined);
+    setCapturePaused(false);
+    setCaptureRecordingClip(false);
+    setCaptureAutoSnap(false);
+    setCapturedSnaps([]);
+    floatingBarHandleRef.current?.closeFloatingBar();
+    if (session?.isActive) {
+      await session.stop();
+    }
+    setStatusMessage('Cancelled screen capture session.');
+  };
+
+  const handleFinishMultiShotCapture = async () => {
+    const session = captureSessionRef.current;
+    const durationSec = session?.elapsedSec ?? 0;
+    captureSessionRef.current = null;
+    setCaptureActive(false);
+    setCaptureStream(null);
+    setCaptureSurface(undefined);
+    setCapturePaused(false);
+    setCaptureRecordingClip(false);
+    setCaptureAutoSnap(false);
+    floatingBarHandleRef.current?.closeFloatingBar();
+
+    const snapsToAdd = [...capturedSnapsRef.current];
+    capturedSnapsRef.current = [];
+    setCapturedSnaps([]);
+
+    let clipBlob: Blob | null = null;
+    if (session?.isActive) {
+      clipBlob = await session.stop();
+    }
+
+    if (snapsToAdd.length > 0) {
+      handleImportCapturedSnaps(snapsToAdd);
+    }
+
+    if (clipBlob && clipBlob.size > 0 && snapsToAdd.length === 0) {
+      if (keyframeClipUrl) URL.revokeObjectURL(keyframeClipUrl);
+      setKeyframeClipDurationSec(durationSec > 0 ? durationSec : undefined);
+      setKeyframeAutoDetect(true);
+      setKeyframeClipUrl(URL.createObjectURL(clipBlob));
+      keyframeDialogRef.current?.showModal();
+      setStatusMessage('Recording finished. Automatically extracting scene keyframes...');
+    } else if (clipBlob && clipBlob.size > 0) {
+      if (keyframeClipUrl) URL.revokeObjectURL(keyframeClipUrl);
+      setKeyframeClipDurationSec(durationSec > 0 ? durationSec : undefined);
+      setKeyframeAutoDetect(false);
+      setKeyframeClipUrl(URL.createObjectURL(clipBlob));
+      setStatusMessage(
+        `Added ${snapsToAdd.length} captured step${snapsToAdd.length === 1 ? '' : 's'}. Full recording is also ready in Extract from Video.`
+      );
+    }
+  };
+  finishCaptureRef.current = handleFinishMultiShotCapture;
+
+  const handleLoadLocalVideoFile = (file: File) => {
+    if (keyframeClipUrl) URL.revokeObjectURL(keyframeClipUrl);
+    setKeyframeClipDurationSec(undefined);
+    setKeyframeAutoDetect(false);
+    setKeyframeClipUrl(URL.createObjectURL(file));
+    setStatusMessage(`Loaded local video "${file.name}" for keyframe extraction.`);
+  };
+
+  const handleSaveRedactionMask = (name: string) => {
+    if (!isPro) {
+      openProModal('Reusable Redaction Masks');
+      return;
+    }
+    if (!selectedStep) return;
+    const regions = extractMaskRegionsFromStep(selectedStep);
+    if (regions.length === 0) {
+      setStatusMessage('Draw at least one Hide Info area on this step before saving a mask.');
+      return;
+    }
+    const next = saveRedactionMask(name, regions, savedRedactionMasks);
+    setSavedRedactionMasks(next);
+    setStatusMessage(`Saved redaction mask "${name}" (${regions.length} region${regions.length === 1 ? '' : 's'}).`);
+  };
+
+  const handleApplyRedactionMaskAll = (mask: SavedRedactionMask) => {
+    if (!isPro) {
+      openProModal('Reusable Redaction Masks');
+      return;
+    }
+    const result = applyRedactionMaskToGuide(guideRef.current, mask);
+    if (result.regionsAdded === 0) {
+      setStatusMessage(`Mask "${mask.name}" is already applied to all screenshot steps.`);
+      return;
+    }
+    commitGuide(() => result.guide);
+    setStatusMessage(
+      `Applied "${mask.name}" (${result.regionsAdded} hidden area${result.regionsAdded === 1 ? '' : 's'} across ${result.stepsUpdated} step${result.stepsUpdated === 1 ? '' : 's'}).`
+    );
+  };
+
+  const handleDeleteRedactionMask = (maskId: string) => {
+    const next = deleteRedactionMask(maskId, savedRedactionMasks);
+    setSavedRedactionMasks(next);
+    setStatusMessage('Removed saved redaction mask.');
+  };
+
   const handleAddStep = (kind: StepKind) => {
     let createdId = '';
     commitGuide(prev => {
@@ -1611,21 +1978,33 @@ export function EditorApp({
     setStatusMessage('Duplicated step.');
   };
 
-  const handleDeleteStep = (id: string) => {
+  const handleDeleteSteps = (ids: readonly string[]) => {
+    const idSet = new Set(ids);
+    if (idSet.size === 0) return;
     const currentSteps = guideRef.current.steps;
-    const idx = currentSteps.findIndex(s => s.id === id);
-    if (idx < 0) return;
-    const remaining = currentSteps.filter(s => s.id !== id);
+    const firstDeletedIdx = currentSteps.findIndex(s => idSet.has(s.id));
+    if (firstDeletedIdx < 0) return;
+    const remaining = currentSteps.filter(s => !idSet.has(s.id));
+    const removedCount = currentSteps.length - remaining.length;
+    if (removedCount === 0) return;
     commitGuide(prev => ({
       ...prev,
-      steps: prev.steps.filter(s => s.id !== id),
+      steps: prev.steps.filter(s => !idSet.has(s.id)),
     }));
-    if (selectedStepId === id) {
-      const neighbor = remaining[Math.min(idx, remaining.length - 1)] ?? null;
+    if (!selectedStepId || idSet.has(selectedStepId)) {
+      const neighbor = remaining[Math.min(firstDeletedIdx, remaining.length - 1)] ?? null;
       setSelectedStepId(neighbor?.id ?? null);
       setSelectedAnnotationId(null);
     }
-    setStatusMessage('Deleted step.');
+    setStatusMessage(
+      removedCount === 1
+        ? 'Deleted step (Ctrl+Z to undo).'
+        : `Deleted ${removedCount} steps (Ctrl+Z to undo).`
+    );
+  };
+
+  const handleDeleteStep = (id: string) => {
+    handleDeleteSteps([id]);
   };
 
   const handleReorderSteps = (fromIndex: number, toIndex: number) => {
@@ -1747,6 +2126,62 @@ export function EditorApp({
     }
   };
 
+  const PRO_PREVIEW_WATERMARK = 'STEP GUIDE STUDIO - PRO PREVIEW';
+
+  const resolveGuideForExport = (
+    baseGuide: StepGuideV1,
+    requireProOrPreviewWatermark: boolean
+  ): {
+    guide: StepGuideV1;
+    substitutedNames: string[];
+    watermarkText: string | undefined;
+    isPreviewMode: boolean;
+  } => {
+    const canSub = isPro || proPreviewEnabled;
+    const subResult = canSub
+      ? applyRunbookVariables(baseGuide, exportVarValues)
+      : { guide: baseGuide, substitutedNames: [] };
+    const isPreviewMode = !isPro && proPreviewEnabled;
+    const needsPreviewWatermark =
+      isPreviewMode && (requireProOrPreviewWatermark || subResult.substitutedNames.length > 0);
+    const watermarkText = needsPreviewWatermark
+      ? PRO_PREVIEW_WATERMARK
+      : isPro && exportWatermarkEnabled && exportWatermarkText.trim()
+        ? exportWatermarkText.trim()
+        : undefined;
+    return {
+      guide: subResult.guide,
+      substitutedNames: subResult.substitutedNames,
+      watermarkText,
+      isPreviewMode,
+    };
+  };
+
+  const maybeDownloadComplianceReceipt = async (
+    sourceGuide: StepGuideV1,
+    exportFormat: ComplianceExportFormat,
+    outputFilename: string,
+    outputPayload: Uint8Array | string,
+    watermarkApplied: string | undefined,
+    variablesSubstituted: readonly string[]
+  ) => {
+    if (!isPro || !exportComplianceReceipt) return;
+    const receipt = await buildComplianceReceipt({
+      sourceGuide,
+      exportFormat,
+      outputFilename,
+      outputPayload,
+      watermarkApplied,
+      variablesSubstituted,
+    });
+    const receiptName = `${outputFilename.replace(/\.[^.]+$/, '')}.compliance-receipt.json`;
+    downloadTextOrBlob(
+      receiptName,
+      `${JSON.stringify(receipt, null, 2)}\n`,
+      'application/json;charset=utf-8'
+    );
+  };
+
   const handleExportHtml = async () => {
     setDialogError(null);
     if (exportEncryptEnabled) {
@@ -1766,20 +2201,26 @@ export function EditorApp({
         : 'Baking redactions, compressing WebP images, and building offline HTML...'
     );
     try {
-      const bakedRaw = await prepareBakedGuideForExport(guideRef.current, {
+      const sourceBeforeBake = guideRef.current;
+      const prepared = resolveGuideForExport(sourceBeforeBake, false);
+      const bakedRaw = await prepareBakedGuideForExport(prepared.guide, {
         maxWidth: exportMaxWidth,
         quality: 0.82,
       });
+      const watermarked = prepared.watermarkText
+        ? await applyWatermarkToGuideMedia(bakedRaw, prepared.watermarkText, 'image/webp')
+        : bakedRaw;
       const bakedGuide: StepGuideV1 =
-        !isPro && bakedRaw.brand?.hideAttribution
-          ? { ...bakedRaw, brand: { ...bakedRaw.brand, hideAttribution: false } }
-          : bakedRaw;
+        !isPro && watermarked.brand?.hideAttribution
+          ? { ...watermarked, brand: { ...watermarked.brand, hideAttribution: false } }
+          : watermarked;
 
       if (host?.exportHtml) {
         await host.exportHtml(
           bakedGuide,
           exportDefaultMode,
-          exportEncryptEnabled ? exportPassword.trim() : undefined
+          exportEncryptEnabled ? exportPassword.trim() : undefined,
+          prepared.watermarkText
         );
         setStatusMessage(
           exportEncryptEnabled
@@ -1809,16 +2250,26 @@ export function EditorApp({
             viewerCss,
             defaultViewMode: exportDefaultMode,
             password: exportPassword.trim(),
+            watermarkText: prepared.watermarkText,
           })
         : exportGuideToInteractiveHtml(bakedGuide, {
             viewerJs,
             viewerCss,
             defaultViewMode: exportDefaultMode,
+            watermarkText: prepared.watermarkText,
           });
 
       const suffix = exportEncryptEnabled ? '-protected.html' : '.html';
-      const filename = `${slugifyId(guideRef.current.title, 'step-guide')}${suffix}`;
+      const filename = `${slugifyId(prepared.guide.title, 'step-guide')}${suffix}`;
       downloadTextOrBlob(filename, html, 'text/html;charset=utf-8');
+      await maybeDownloadComplianceReceipt(
+        sourceBeforeBake,
+        exportEncryptEnabled ? 'html-encrypted' : 'html',
+        filename,
+        html,
+        prepared.watermarkText,
+        prepared.substitutedNames
+      );
       const kb = Math.round(html.length / 1024);
       setStatusMessage(
         exportEncryptEnabled
@@ -1838,35 +2289,54 @@ export function EditorApp({
   };
 
   const handleExportDocx = async () => {
-    if (!isPro) {
+    if (!isPro && !proPreviewEnabled) {
       openProModal('Native Word (.docx) SOP Export');
       return;
     }
     setDialogError(null);
     setBusyKind('export');
-    setBusyMessage('Baking PNG screenshots and generating Word (.docx) SOP...');
+    setBusyMessage('Baking annotated PNG screenshots and generating Word (.docx) SOP...');
     try {
-      const bakedGuide = await prepareBakedGuideForExport(guideRef.current, {
+      const sourceBeforeBake = guideRef.current;
+      const prepared = resolveGuideForExport(sourceBeforeBake, true);
+      const bakedRaw = await prepareBakedGuideForExport(prepared.guide, {
         maxWidth: exportMaxWidth,
         quality: 0.9,
         preferredMimeType: 'image/png',
       });
+      const bakedGuide = await prepareStaticVisualsForOfficeExport(bakedRaw, {
+        watermarkText: prepared.watermarkText,
+      });
       if (host?.exportDocx) {
-        await host.exportDocx(bakedGuide);
+        await host.exportDocx(bakedGuide, prepared.watermarkText);
         setStatusMessage('Sent baked guide to host for Word (.docx) export.');
         exportDialogRef.current?.close();
         return;
       }
       const docxBytes = exportGuideToDocxBytes(bakedGuide, {
-        hideAttribution: Boolean(bakedGuide.brand?.hideAttribution),
+        hideAttribution: isPro && Boolean(bakedGuide.brand?.hideAttribution),
+        watermarkText: prepared.watermarkText,
       });
-      const filename = `${slugifyId(guideRef.current.title, 'step-guide')}.docx`;
+      const suffix = prepared.isPreviewMode ? '-preview.docx' : '.docx';
+      const filename = `${slugifyId(prepared.guide.title, 'step-guide')}${suffix}`;
       const copy = new Uint8Array(docxBytes.byteLength);
       copy.set(docxBytes);
       const mime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
       downloadTextOrBlob(filename, new Blob([copy.buffer], { type: mime }), mime);
+      await maybeDownloadComplianceReceipt(
+        sourceBeforeBake,
+        'docx',
+        filename,
+        docxBytes,
+        prepared.watermarkText,
+        prepared.substitutedNames
+      );
       const kb = Math.round(docxBytes.byteLength / 1024);
-      setStatusMessage(`Exported Word SOP (${filename}, ${kb} KB).`);
+      setStatusMessage(
+        prepared.isPreviewMode
+          ? `Exported watermarked Word preview (${filename}, ${kb} KB).`
+          : `Exported Word SOP (${filename}, ${kb} KB).`
+      );
       exportDialogRef.current?.close();
     } catch (err) {
       const msg = `DOCX export failed: ${err instanceof Error ? err.message : String(err)}`;
@@ -1879,35 +2349,54 @@ export function EditorApp({
   };
 
   const handleExportPptx = async () => {
-    if (!isPro) {
+    if (!isPro && !proPreviewEnabled) {
       openProModal('PowerPoint (.pptx) Slide Deck Export');
       return;
     }
     setDialogError(null);
     setBusyKind('export');
-    setBusyMessage('Baking PNG screenshots and building PowerPoint (.pptx) deck...');
+    setBusyMessage('Baking annotated PNG screenshots and building PowerPoint (.pptx) deck...');
     try {
-      const bakedGuide = await prepareBakedGuideForExport(guideRef.current, {
+      const sourceBeforeBake = guideRef.current;
+      const prepared = resolveGuideForExport(sourceBeforeBake, true);
+      const bakedRaw = await prepareBakedGuideForExport(prepared.guide, {
         maxWidth: exportMaxWidth,
         quality: 0.9,
         preferredMimeType: 'image/png',
       });
+      const bakedGuide = await prepareStaticVisualsForOfficeExport(bakedRaw, {
+        watermarkText: prepared.watermarkText,
+      });
       if (host?.exportPptx) {
-        await host.exportPptx(bakedGuide);
+        await host.exportPptx(bakedGuide, prepared.watermarkText);
         setStatusMessage('Sent baked guide to host for PowerPoint (.pptx) export.');
         exportDialogRef.current?.close();
         return;
       }
       const pptxBytes = exportGuideToPptxBytes(bakedGuide, {
-        hideAttribution: Boolean(bakedGuide.brand?.hideAttribution),
+        hideAttribution: isPro && Boolean(bakedGuide.brand?.hideAttribution),
+        watermarkText: prepared.watermarkText,
       });
-      const filename = `${slugifyId(guideRef.current.title, 'step-guide')}.pptx`;
+      const suffix = prepared.isPreviewMode ? '-preview.pptx' : '.pptx';
+      const filename = `${slugifyId(prepared.guide.title, 'step-guide')}${suffix}`;
       const copy = new Uint8Array(pptxBytes.byteLength);
       copy.set(pptxBytes);
       const mime = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
       downloadTextOrBlob(filename, new Blob([copy.buffer], { type: mime }), mime);
+      await maybeDownloadComplianceReceipt(
+        sourceBeforeBake,
+        'pptx',
+        filename,
+        pptxBytes,
+        prepared.watermarkText,
+        prepared.substitutedNames
+      );
       const kb = Math.round(pptxBytes.byteLength / 1024);
-      setStatusMessage(`Exported PowerPoint Deck (${filename}, ${kb} KB).`);
+      setStatusMessage(
+        prepared.isPreviewMode
+          ? `Exported watermarked PowerPoint preview (${filename}, ${kb} KB).`
+          : `Exported PowerPoint Deck (${filename}, ${kb} KB).`
+      );
       exportDialogRef.current?.close();
     } catch (err) {
       const msg = `PPTX export failed: ${err instanceof Error ? err.message : String(err)}`;
@@ -1919,41 +2408,72 @@ export function EditorApp({
     }
   };
 
+  const handleCancelVideoReel = () => {
+    videoAbortRef.current?.abort();
+  };
+
   const handleExportVideoReel = async () => {
-    if (!isPro) {
+    if (!isPro && !proPreviewEnabled) {
       openProModal('Animated Video Step-Reel Export');
       return;
     }
     setDialogError(null);
     setBusyKind('export');
     setBusyMessage('Baking screenshots and recording local HD video reel...');
+    setVideoExportProgress({
+      step: 0,
+      total: guideRef.current.steps.length,
+      percent: 0,
+    });
+    const controller = new AbortController();
+    videoAbortRef.current = controller;
     try {
-      const bakedGuide = await prepareBakedGuideForExport(guideRef.current, {
+      const sourceBeforeBake = guideRef.current;
+      const prepared = resolveGuideForExport(sourceBeforeBake, true);
+      const bakedGuide = await prepareBakedGuideForExport(prepared.guide, {
         maxWidth: Math.min(exportMaxWidth, 1600),
         quality: 0.86,
       });
       const reel = await exportGuideToVideoReel(bakedGuide, {
-        secondsPerStep: 2.2,
-        onProgress: (cur, total) => {
-          setBusyMessage(`Recording local HD video reel (Step ${cur} of ${total})...`);
+        secondsPerStep: videoSecondsPerStep,
+        watermarkText: prepared.watermarkText,
+        signal: controller.signal,
+        onProgress: (cur, total, progress) => {
+          const pct = Math.max(0, Math.min(100, Math.round((progress ?? cur / Math.max(1, total)) * 100)));
+          setVideoExportProgress({ step: cur, total, percent: pct });
+          setBusyMessage(`Recording local HD video reel (Step ${cur} of ${total}, ${pct}%)...`);
         },
       });
-      const filename = `${slugifyId(guideRef.current.title, 'step-guide')}-reel.${reel.ext}`;
+      const suffix = prepared.isPreviewMode ? `-preview.${reel.ext}` : `-reel.${reel.ext}`;
+      const filename = `${slugifyId(prepared.guide.title, 'step-guide')}${suffix}`;
       downloadTextOrBlob(filename, reel.blob, reel.mimeType);
       const kb = Math.round(reel.blob.size / 1024);
-      setStatusMessage(`Exported animated video reel (${filename}, ${kb} KB).`);
+      setStatusMessage(
+        prepared.isPreviewMode
+          ? `Exported watermarked video preview (${filename}, ${kb} KB).`
+          : `Exported animated video reel (${filename}, ${kb} KB).`
+      );
       exportDialogRef.current?.close();
     } catch (err) {
-      const msg = `Video reel export failed: ${err instanceof Error ? err.message : String(err)}`;
-      setDialogError(msg);
+      const isCancelled = controller.signal.aborted;
+      const msg = isCancelled
+        ? 'Video walkthrough export cancelled.'
+        : `Video reel export failed: ${err instanceof Error ? err.message : String(err)}`;
+      if (!isCancelled) setDialogError(msg);
       setStatusMessage(msg);
     } finally {
+      videoAbortRef.current = null;
       setBusyKind('none');
       setBusyMessage(null);
+      setVideoExportProgress(null);
     }
   };
 
   const handleUploadBrandLogo = async (file: File) => {
+    if (!isPro) {
+      openProModal('Custom Brand Logo');
+      return;
+    }
     setDialogError(null);
     setSettingsNotice(null);
     try {
@@ -1981,7 +2501,8 @@ export function EditorApp({
     setBusyKind('export');
     setBusyMessage('Baking redactions and generating Markdown...');
     try {
-      const bakedGuide = await prepareBakedGuideForExport(guideRef.current, {
+      const prepared = resolveGuideForExport(guideRef.current, false);
+      const bakedGuide = await prepareBakedGuideForExport(prepared.guide, {
         maxWidth: exportMaxWidth,
         quality: 0.82,
       });
@@ -2447,6 +2968,10 @@ export function EditorApp({
           bannerError={bannerError}
           onDismissError={() => setBannerError(null)}
           onSelectTheme={themeId => {
+            if (!isPro && themeId === 'warm-editorial') {
+              openProModal('Warm Editorial Theme');
+              return;
+            }
             updateGuideTransient(prev => ({ ...prev, theme: themeId }));
           }}
           onOpenProDialog={() => openProModal()}
@@ -2759,6 +3284,7 @@ export function EditorApp({
               <div class="sg-theme-chip-grid" role="group" aria-label="Guide theme">
                 {THEME_LIST.map(t => {
                   const isActive = guide.theme === t.id;
+                  const isProTheme = !isPro && t.id === 'warm-editorial';
                   const bg = t.vars['--sg-bg'] ?? '#ffffff';
                   const acc = t.vars['--sg-accent'] ?? '#2563eb';
                   return (
@@ -2768,6 +3294,11 @@ export function EditorApp({
                       class={isActive ? 'sg-theme-chip sg-theme-chip-active' : 'sg-theme-chip'}
                       aria-pressed={isActive}
                       onClick={() => {
+                        if (isProTheme) {
+                          closeMoreMenu();
+                          openProModal('Warm Editorial Theme');
+                          return;
+                        }
                         commitGuide(prev => ({ ...prev, theme: t.id }));
                         closeMoreMenu();
                       }}
@@ -2783,6 +3314,7 @@ export function EditorApp({
                         {t.label}
                         {isActive ? ' ✓' : ''}
                       </span>
+                      {isProTheme ? <span class="sg-pro-pill sg-pro-pill-xs">PRO</span> : null}
                     </button>
                   );
                 })}
@@ -3034,14 +3566,141 @@ export function EditorApp({
                 <span>+ Image</span>
               </button>
               {caps.canCaptureTab ? (
-                <button
-                  type="button"
-                  class="sg-tool-btn"
-                  title="Capture a browser tab or window frame"
-                  onClick={() => void handleCaptureTab()}
-                >
-                  Capture Tab
-                </button>
+                <>
+                  <button
+                    type="button"
+                    class={captureActive ? 'sg-tool-btn sg-tool-active' : 'sg-tool-btn'}
+                    data-testid="capture-menu-btn"
+                    aria-haspopup="menu"
+                    title="Capture browser tab, multi-shot session, or extract from video"
+                    {...({
+                      popovertarget: 'sg-capture-menu',
+                      popovertargetaction: 'toggle',
+                    } as Record<string, string>)}
+                  >
+                    <span>Capture ▾</span>
+                  </button>
+                  <div
+                    ref={captureMenuRef}
+                    id="sg-capture-menu"
+                    class="sg-capture-popover"
+                    {...({ popover: 'auto' } as Record<string, string>)}
+                  >
+                    <div class="sg-popover-heading">Screen Capture</div>
+                    <div class="sg-popover-actions">
+                      <button
+                        type="button"
+                        class="sg-popover-item sg-capture-menu-item"
+                        onClick={() => {
+                          try {
+                            (
+                              captureMenuRef.current as
+                                | (HTMLDivElement & { hidePopover?: () => void })
+                                | null
+                            )?.hidePopover?.();
+                          } catch {
+                            // Ignore
+                          }
+                          void handleCaptureTab();
+                        }}
+                      >
+                        <div class="sg-capture-menu-copy">
+                          <strong>Single Tab Snapshot</strong>
+                          <span>Capture one browser tab or window frame</span>
+                        </div>
+                      </button>
+                      {supportsDocumentPiP() ? (
+                        <button
+                          type="button"
+                          class="sg-popover-item sg-capture-menu-item"
+                          data-testid="floating-bar-capture-btn"
+                          onClick={() => {
+                            try {
+                              (
+                                captureMenuRef.current as
+                                  | (HTMLDivElement & { hidePopover?: () => void })
+                                  | null
+                              )?.hidePopover?.();
+                            } catch {
+                              // Ignore
+                            }
+                            void handleStartWithFloatingBar();
+                          }}
+                        >
+                          <div class="sg-capture-menu-copy">
+                            <strong>
+                              Floating Snap Bar{' '}
+                              {!isPro ? (
+                                <span class="sg-pro-pill sg-pro-pill-xs">
+                                  {FREE_CAPTURE_PREVIEW_LIMIT} FREE
+                                </span>
+                              ) : null}
+                            </strong>
+                            <span>Manual snap bar with live preview - captures only when you click Snap Step</span>
+                          </div>
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        class="sg-popover-item sg-capture-menu-item"
+                        data-testid="multishot-capture-btn"
+                        onClick={() => {
+                          try {
+                            (
+                              captureMenuRef.current as
+                                | (HTMLDivElement & { hidePopover?: () => void })
+                                | null
+                            )?.hidePopover?.();
+                          } catch {
+                            // Ignore
+                          }
+                          void handleStartMultiShotCapture({ recordClip: true, autoSnap: true });
+                        }}
+                      >
+                        <div class="sg-capture-menu-copy">
+                          <strong>
+                            Record Workflow (Auto-Capture){' '}
+                            {!isPro ? (
+                              <span class="sg-pro-pill sg-pro-pill-xs">
+                                {FREE_CAPTURE_PREVIEW_LIMIT} FREE
+                              </span>
+                            ) : null}
+                          </strong>
+                          <span>Pick Entire Screen or Window - auto-captures as you switch tabs &amp; apps</span>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        class="sg-popover-item sg-capture-menu-item"
+                        data-testid="video-keyframe-btn"
+                        onClick={() => {
+                          try {
+                            (
+                              captureMenuRef.current as
+                                | (HTMLDivElement & { hidePopover?: () => void })
+                                | null
+                            )?.hidePopover?.();
+                          } catch {
+                            // Ignore
+                          }
+                          keyframeDialogRef.current?.showModal();
+                        }}
+                      >
+                        <div class="sg-capture-menu-copy">
+                          <strong>
+                            Extract from Video{' '}
+                            {!isPro ? (
+                              <span class="sg-pro-pill sg-pro-pill-xs">
+                                {FREE_CAPTURE_PREVIEW_LIMIT} FREE
+                              </span>
+                            ) : null}
+                          </strong>
+                          <span>Scrub or auto-detect scenes from .webm / .mp4</span>
+                        </div>
+                      </button>
+                    </div>
+                  </div>
+                </>
               ) : null}
             </div>
 
@@ -3115,6 +3774,7 @@ export function EditorApp({
                 onAddStep={handleAddStep}
                 onDuplicateStep={handleDuplicateStep}
                 onDeleteStep={handleDeleteStep}
+                onDeleteSteps={handleDeleteSteps}
                 onReorderSteps={handleReorderSteps}
                 onRequestClearGuide={() => clearDialogRef.current?.showModal()}
               />
@@ -3221,6 +3881,10 @@ export function EditorApp({
                 onReplaceScreenshot={() => replaceImageInputRef.current?.click()}
                 onBakeStepRedactions={() => void handleBakeCurrentStepRedactions()}
                 onBakeAllRedactions={() => void handleBakeAllRedactions()}
+                savedRedactionMasks={savedRedactionMasks}
+                onSaveRedactionMask={handleSaveRedactionMask}
+                onApplyRedactionMaskAll={handleApplyRedactionMaskAll}
+                onDeleteRedactionMask={handleDeleteRedactionMask}
                 onPolishStepWithAi={() => void handlePolishCurrentStep()}
                 aiBusy={busyKind === 'ai'}
                 bakingRedactions={busyKind === 'bake'}
@@ -3242,1059 +3906,192 @@ export function EditorApp({
         onDraftFromOutline={outline => void handleDraftFromOutline(outline)}
       />
 
-      {/* Native <dialog> for My Guides & Files (New / Saved / Open Local / Open URL) */}
-      <dialog
-        ref={filesDialogRef}
-        class="sg-dialog"
-        aria-labelledby="sg-files-title"
-        {...({ closedby: 'any' } as Record<string, string>)}
-      >
-        <div class="sg-dialog-head">
-          <h1 id="sg-files-title" class="sg-dialog-title">
-            My Guides & Files
-          </h1>
-          <form method="dialog">
-            <button type="submit" class="sg-btn sg-btn-ghost sg-btn-xs" aria-label="Close dialog">
-              Close
-            </button>
-          </form>
-        </div>
+      <MyGuidesDialog
+        dialogRef={filesDialogRef}
+        activeGuideId={guide.id}
+        savedGuides={savedGuides}
+        dialogError={dialogError}
+        zipSvgAsImage={zipSvgAsImage}
+        remoteUrlInput={remoteUrlInput}
+        isLoadingRemote={busyKind === 'remote'}
+        onSetZipSvgAsImage={setZipSvgAsImage}
+        onSetRemoteUrlInput={setRemoteUrlInput}
+        onNewBlankGuide={() => void handleNewBlankGuide()}
+        onTriggerOpenProject={() => projectInputRef.current?.click()}
+        onTriggerImportZip={() => zipInputRef.current?.click()}
+        onRequestClearGuide={() => {
+          filesDialogRef.current?.close();
+          clearDialogRef.current?.showModal();
+        }}
+        onOpenSavedGuide={id => void handleOpenSavedGuide(id)}
+        onDeleteSavedGuide={id => void handleDeleteSavedGuide(id)}
+        onOpenRemoteUrl={() => void handleOpenRemoteUrl()}
+      />
 
-        <div class="sg-dialog-body">
-          {dialogError ? (
-            <div class="sg-dialog-error" role="alert">
-              {dialogError}
-            </div>
-          ) : null}
+      <TemplatesDialog
+        dialogRef={templatesDialogRef}
+        onLoadTemplate={tpl => void handleLoadTemplate(tpl)}
+        onLoadDemo={demo => void handleLoadDemo(demo)}
+      />
 
-          <div class="sg-dialog-actions-row">
-            <button
-              type="button"
-              class="sg-btn sg-btn-primary"
-              onClick={() => void handleNewBlankGuide()}
-            >
-              + New Blank Guide
-            </button>
-            <button
-              type="button"
-              class="sg-btn"
-              onClick={() => projectInputRef.current?.click()}
-            >
-              Open .stepguide File
-            </button>
-            <button
-              type="button"
-              class="sg-btn"
-              onClick={() => zipInputRef.current?.click()}
-            >
-              Import Image Bundle (.zip)
-            </button>
-            <button
-              type="button"
-              class="sg-btn sg-btn-ghost"
-              onClick={() => {
-                filesDialogRef.current?.close();
-                clearDialogRef.current?.showModal();
-              }}
-            >
-              Clear Current Guide
-            </button>
-          </div>
-          <label class="sg-checkbox-row sg-bundle-option-row">
-            <input
-              type="checkbox"
-              checked={zipSvgAsImage}
-              onChange={e => setZipSvgAsImage((e.currentTarget as HTMLInputElement).checked)}
-            />
-            <span>Import .svg files as raster image steps (unchecked keeps editable diagram steps)</span>
-          </label>
+      <AboutDialog
+        dialogRef={aboutDialogRef}
+        onOpenAppGuides={() => {
+          aboutDialogRef.current?.close();
+          setHelpGuidesOpen(true);
+          helpGuidesDialogRef.current?.showModal();
+        }}
+      />
 
-          {savedGuides.length > 0 ? (
-            <>
-              <h2 class="sg-dialog-subhead">Saved on This Device ({savedGuides.length})</h2>
-              <ul class="sg-saved-guide-list">
-                {savedGuides.map(item => {
-                  const isCurrent = item.id === guide.id;
-                  return (
-                    <li
-                      key={item.id}
-                      class={
-                        isCurrent
-                          ? 'sg-saved-guide-row sg-saved-guide-current'
-                          : 'sg-saved-guide-row'
-                      }
-                    >
-                      <button
-                        type="button"
-                        class="sg-saved-guide-open"
-                        aria-current={isCurrent ? 'true' : undefined}
-                        onClick={() => void handleOpenSavedGuide(item.id)}
-                      >
-                        <strong>
-                          {item.title}
-                          {isCurrent ? ' (Active)' : ''}
-                        </strong>
-                        <small>
-                          {item.stepCount} step{item.stepCount === 1 ? '' : 's'} · {item.theme} ·{' '}
-                          {item.updatedAt.slice(0, 10)}
-                        </small>
-                      </button>
-                      <button
-                        type="button"
-                        class="sg-btn sg-btn-danger sg-btn-xs"
-                        aria-label={`Delete saved guide ${item.title}`}
-                        onClick={() => void handleDeleteSavedGuide(item.id)}
-                      >
-                        Delete
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </>
-          ) : (
-            <p class="sg-muted-hint" style={{ marginTop: '14px' }}>
-              Your guides save automatically in this browser as you work.
-            </p>
-          )}
+      <GuideSettingsDialog
+        dialogRef={settingsDialogRef}
+        guide={guide}
+        isPro={isPro}
+        dialogError={dialogError}
+        settingsNotice={settingsNotice}
+        sampledLogoColor={sampledLogoColor}
+        styleTokensText={styleTokensText}
+        styleTokenResult={styleTokenResult}
+        newKitName={newKitName}
+        newKitVariablesText={newKitVariablesText}
+        brandKits={brandKits}
+        onSetStyleTokensText={setStyleTokensText}
+        onSetStyleTokenResult={setStyleTokenResult}
+        onSetSettingsNotice={setSettingsNotice}
+        onSetStatusMessage={setStatusMessage}
+        onSetNewKitName={setNewKitName}
+        onSetNewKitVariablesText={setNewKitVariablesText}
+        onCommitGuide={commitGuide}
+        onUpdateGuideDebounced={updateGuideDebounced}
+        onRequestPro={label => openProModal(label)}
+        onTriggerLogoUpload={() => logoInputRef.current?.click()}
+        onSaveBrandKit={() => {
+          if (!newKitName.trim()) return;
+          const parsedVars = parseKeyValueVariables(newKitVariablesText.split('\n'));
+          const next = saveBrandKit(newKitName, guide.brand ?? {}, brandKits, {
+            theme: guide.theme,
+            variables: parsedVars,
+          });
+          setBrandKits(next);
+          host?.saveBrandKits?.(next);
+          setNewKitName('');
+          setStatusMessage(`Saved Brand Kit "${newKitName.trim()}".`);
+        }}
+        onApplyBrandKit={kit => {
+          commitGuide(prev => ({
+            ...prev,
+            ...(kit.theme ? { theme: kit.theme } : {}),
+            brand: structuredClone(kit.brand),
+          }));
+          if (kit.variables) {
+            setNewKitVariablesText(formatVariablesToLines(kit.variables));
+            setExportVarValues(prev => ({ ...prev, ...kit.variables }));
+          }
+          setStatusMessage(`Applied Brand Kit "${kit.name}".`);
+        }}
+        onDeleteBrandKit={id => {
+          const next = deleteBrandKit(id, brandKits);
+          setBrandKits(next);
+          host?.saveBrandKits?.(next);
+        }}
+        onExportBrandKitFile={handleExportBrandKitFile}
+        onTriggerImportBrandKitFile={() => kitInputRef.current?.click()}
+      />
 
-          <h2 class="sg-dialog-subhead">Open from a Web Link (.stepguide)</h2>
-          <div class="sg-inline-row">
-            <input
-              type="url"
-              class="sg-input"
-              aria-label="Public .stepguide URL"
-              placeholder="https://example.com/guides/expense-report.stepguide"
-              value={remoteUrlInput}
-              onInput={e => setRemoteUrlInput((e.currentTarget as HTMLInputElement).value)}
-              onKeyDown={e => {
-                if (e.isComposing || e.keyCode === 229) return;
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  void handleOpenRemoteUrl();
-                }
-              }}
-            />
-            <button
-              type="button"
-              class="sg-btn"
-              disabled={busyKind === 'remote'}
-              onClick={() => void handleOpenRemoteUrl()}
-            >
-              {busyKind === 'remote' ? 'Loading...' : 'Open Link'}
-            </button>
-          </div>
-        </div>
-      </dialog>
-
-      {/* Native <dialog> for Templates & Example Guides */}
-      <dialog
-        ref={templatesDialogRef}
-        class="sg-dialog"
-        aria-labelledby="sg-templates-title"
-        {...({ closedby: 'any' } as Record<string, string>)}
-      >
-        <div class="sg-dialog-head">
-          <h1 id="sg-templates-title" class="sg-dialog-title">
-            Templates & Example Guides
-          </h1>
-          <form method="dialog">
-            <button type="submit" class="sg-btn sg-btn-ghost sg-btn-xs" aria-label="Close dialog">
-              Close
-            </button>
-          </form>
-        </div>
-
-        <div class="sg-dialog-body">
-          <h2 class="sg-dialog-subhead" style={{ marginTop: 0 }}>Starter Templates</h2>
-          <div class="sg-template-grid">
-            {WORKFLOW_TEMPLATES.map(tpl => (
-              <button
-                key={tpl.id}
-                type="button"
-                class="sg-demo-card sg-template-card"
-                onClick={() => void handleLoadTemplate(tpl)}
-              >
-                <div class="sg-template-head">
-                  <strong>{tpl.name}</strong>
-                  <small>{tpl.badge}</small>
-                </div>
-                <span>{tpl.summary}</span>
-              </button>
-            ))}
-          </div>
-
-          <h2 class="sg-dialog-subhead">Example Guides</h2>
-          <div class="sg-demo-cards">
-            {STARTER_DEMOS.map(demo => (
-              <button
-                key={demo.id}
-                type="button"
-                class="sg-demo-card"
-                onClick={() => void handleLoadDemo(demo)}
-              >
-                <strong>{demo.title}</strong>
-                <span>{demo.subtitle}</span>
-                <small>
-                  {demo.steps.length} steps · {demo.defaultViewMode === 'tour' ? 'Interactive Tour' : 'Scrollable Guide'}
-                </small>
-              </button>
-            ))}
-          </div>
-        </div>
-      </dialog>
-
-      {/* Native <dialog> for About Step Guide Studio */}
-      <dialog
-        ref={aboutDialogRef}
-        class="sg-dialog"
-        aria-labelledby="sg-about-title"
-        {...({ closedby: 'any' } as Record<string, string>)}
-      >
-        <div class="sg-dialog-head">
-          <h1 id="sg-about-title" class="sg-dialog-title">
-            About Step Guide Studio
-          </h1>
-          <form method="dialog">
-            <button type="submit" class="sg-btn sg-btn-ghost sg-btn-xs" aria-label="Close dialog">
-              Close
-            </button>
-          </form>
-        </div>
-
-        <div class="sg-dialog-body">
-          <div class="sg-about-hero">
-            <BrandLogoMark size={56} decorative={true} gradId="sg-about-orange" />
-            <div class="sg-about-hero-text">
-              <div class="sg-about-name-row">
-                <strong>Step Guide Studio</strong>
-                <span class="sg-about-version">
-                  v{typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.3.4'}
-                </span>
-              </div>
-              <p class="sg-about-tagline">
-                Create step-by-step guides and interactive click-through walkthroughs privately on your device.
-              </p>
-            </div>
-          </div>
-
-          <p class="sg-dialog-note" style={{ marginBottom: '14px' }}>
-            Every screenshot, note, and export stays 100% on your computer. No accounts, no tracking, and sensitive details are permanently hidden before you share.
-          </p>
-
-          <div class="sg-about-pills">
-            <span class="sg-meta-chip">Works 100% Offline</span>
-            <span class="sg-meta-chip">Permanent Privacy Blur</span>
-            <span class="sg-meta-chip">Interactive HTML, Word & Slides</span>
-            <span class="sg-meta-chip">Also for VS Code & CLI</span>
-          </div>
-
-          <div class="sg-about-footer">
-            <div class="sg-dialog-actions-row">
-              <button
-                type="button"
-                class="sg-btn sg-btn-secondary sg-btn-sm"
-                onClick={() => {
-                  aboutDialogRef.current?.close();
-                  setHelpGuidesOpen(true);
-                  helpGuidesDialogRef.current?.showModal();
-                }}
-              >
-                Open App Guides
-              </button>
-              <a
-                href="https://stepguide.studio"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="sg-btn sg-btn-primary sg-btn-sm"
-                style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }}
-              >
-                stepguide.studio
-              </a>
-              <a
-                href="https://github.com/Slate-and-Pulse/step-guide-studio"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="sg-btn sg-btn-sm"
-                style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }}
-              >
-                GitHub
-              </a>
-            </div>
-            <p class="sg-muted-hint" style={{ margin: '10px 0 0' }}>
-              License: PolyForm Shield 1.0.0
-            </p>
-          </div>
-        </div>
-      </dialog>
-
-      {/* Native <dialog> for Guide Settings */}
-      <dialog
-        ref={settingsDialogRef}
-        class="sg-dialog"
-        aria-labelledby="sg-settings-title"
-        {...({ closedby: 'any' } as Record<string, string>)}
-      >
-        <div class="sg-dialog-head">
-          <h1 id="sg-settings-title" class="sg-dialog-title">
-            This Guide Settings
-          </h1>
-          <form method="dialog">
-            <button type="submit" class="sg-btn sg-btn-ghost sg-btn-xs" aria-label="Close dialog">
-              Close
-            </button>
-          </form>
-        </div>
-
-        <div class="sg-dialog-body">
-          {dialogError ? (
-            <div class="sg-dialog-error" role="alert">
-              {dialogError}
-            </div>
-          ) : null}
-          {settingsNotice ? (
-            <div class="sg-settings-notice" role="status">
-              {settingsNotice}
-            </div>
-          ) : null}
-
-          <label class="sg-field">
-            <span class="sg-field-label">Subtitle</span>
-            <input
-              type="text"
-              class="sg-input"
-              value={guide.subtitle ?? ''}
-              placeholder="Optional short summary shown in header"
-              onInput={e => {
-                const val = (e.currentTarget as HTMLInputElement).value;
-                updateGuideDebounced(prev => ({
-                  ...prev,
-                  subtitle: val.trim() ? val : undefined,
-                }));
-              }}
-            />
-          </label>
-
-          <label class="sg-field">
-            <span class="sg-field-label">Author</span>
-            <input
-              type="text"
-              class="sg-input"
-              value={guide.author ?? ''}
-              placeholder="Team or author name"
-              onInput={e => {
-                const val = (e.currentTarget as HTMLInputElement).value;
-                updateGuideDebounced(prev => ({
-                  ...prev,
-                  author: val.trim() ? val : undefined,
-                }));
-              }}
-            />
-          </label>
-
-          <div class="sg-export-options">
-            <label class="sg-field">
-              <span class="sg-field-label">Default view mode</span>
-              <select
-                class="sg-select sg-input-full"
-                value={guide.defaultViewMode}
-                onChange={e => {
-                  const defaultViewMode = (e.currentTarget as HTMLSelectElement)
-                    .value as ViewMode;
-                  commitGuide(prev => ({ ...prev, defaultViewMode }));
-                }}
-              >
-                <option value="tour">Interactive Tour</option>
-                <option value="guide">Scrollable Guide</option>
-              </select>
-            </label>
-
-            <label class="sg-field">
-              <span class="sg-field-label">Screenshot frame style</span>
-              <select
-                class="sg-select sg-input-full"
-                value={guide.frameStyle}
-                onChange={e => {
-                  const frameStyle = (e.currentTarget as HTMLSelectElement).value as FrameStyle;
-                  commitGuide(prev => ({ ...prev, frameStyle }));
-                }}
-              >
-                <option value="browser">Browser Frame</option>
-                <option value="window">Window Frame</option>
-                <option value="minimal">Minimal Border</option>
-                <option value="none">No Frame</option>
-              </select>
-            </label>
-          </div>
-
-          <div class="sg-field">
-            <span class="sg-field-label">Brand accent color</span>
-            <div class="sg-inline-row">
-              <input
-                type="color"
-                class="sg-color-picker"
-                aria-label="Brand accent color picker"
-                value={
-                  /^#[0-9a-fA-F]{6}$/.test((guide.brand?.accentColor ?? '').trim())
-                    ? (guide.brand?.accentColor ?? '').trim()
-                    : (GUIDE_THEMES[guide.theme]?.vars['--sg-accent'] ?? '#2563eb')
-                }
-                onInput={e => {
-                  const hex = (e.currentTarget as HTMLInputElement).value;
-                  updateGuideDebounced(prev => ({
-                    ...prev,
-                    brand: { ...prev.brand, accentColor: hex },
-                  }));
-                }}
-              />
-              <input
-                type="text"
-                class="sg-input sg-mono"
-                aria-label="Brand accent hex color"
-                placeholder={GUIDE_THEMES[guide.theme]?.vars['--sg-accent'] ?? '#2563eb'}
-                value={guide.brand?.accentColor ?? ''}
-                onInput={e => {
-                  const val = (e.currentTarget as HTMLInputElement).value;
-                  updateGuideDebounced(prev => {
-                    const nextBrand = { ...prev.brand, accentColor: val || undefined };
-                    if (!nextBrand.accentColor?.trim()) delete nextBrand.accentColor;
-                    const hasAny = Boolean(
-                      nextBrand.accentColor ||
-                        nextBrand.footerText ||
-                        nextBrand.logoSrc ||
-                        nextBrand.hideAttribution ||
-                        nextBrand.ctaLabel ||
-                        nextBrand.ctaUrl
-                    );
-                    return { ...prev, brand: hasAny ? nextBrand : undefined };
-                  });
-                }}
-              />
-              {guide.brand?.accentColor ? (
-                <button
-                  type="button"
-                  class="sg-btn sg-btn-ghost sg-btn-xs"
-                  onClick={() =>
-                    commitGuide(prev => {
-                      const nextBrand = { ...prev.brand };
-                      delete nextBrand.accentColor;
-                      const hasAny = Boolean(
-                        nextBrand.footerText ||
-                          nextBrand.logoSrc ||
-                          nextBrand.hideAttribution ||
-                          nextBrand.ctaLabel ||
-                          nextBrand.ctaUrl
-                      );
-                      return { ...prev, brand: hasAny ? nextBrand : undefined };
-                    })
-                  }
-                >
-                  Reset
-                </button>
-              ) : null}
-            </div>
-            {sampledLogoColor ? (
-              <div class="sg-style-suggestion-row">
-                <button
-                  type="button"
-                  class="sg-swatch-pill"
-                  data-testid="use-logo-color-btn"
-                  onClick={() => {
-                    commitGuide(prev => ({
-                      ...prev,
-                      brand: { ...prev.brand, accentColor: sampledLogoColor },
-                    }));
-                    setSettingsNotice(`Applied logo color (${sampledLogoColor}) as accent.`);
-                    setStatusMessage(`Applied logo accent color (${sampledLogoColor}).`);
-                  }}
-                >
-                  <span
-                    class="sg-swatch-dot"
-                    aria-hidden="true"
-                    style={{ backgroundColor: sampledLogoColor }}
-                  />
-                  <span>Use logo color ({sampledLogoColor})</span>
-                </button>
-              </div>
-            ) : null}
-          </div>
-
-          <details class="sg-details sg-style-import-details">
-            <summary class="sg-details-summary">
-              Import Colors / Tokens (CSS or Figma JSON)
-            </summary>
-            <div class="sg-details-body">
-              <label class="sg-field">
-                <span class="sg-field-label">
-                  Paste CSS variables (--primary: #...) or Figma / W3C DTCG JSON
-                </span>
-                <textarea
-                  class="sg-textarea sg-mono"
-                  rows={4}
-                  data-testid="style-tokens-input"
-                  placeholder={':root { --primary: #2563eb; --surface: #0f172a; }\nor { "color": { "primary": { "$value": "#e11d48" } } }'}
-                  value={styleTokensText}
-                  onInput={e => {
-                    const val = (e.currentTarget as HTMLTextAreaElement).value;
-                    setStyleTokensText(val);
-                    setStyleTokenResult(val.trim() ? parseStyleTokensInput(val) : null);
-                  }}
-                />
-              </label>
-              {styleTokenResult && styleTokenResult.swatches.length > 0 ? (
-                <div class="sg-swatch-list" role="group" aria-label="Extracted brand colors">
-                  {styleTokenResult.swatches.map(swatch => (
-                    <button
-                      key={`${swatch.hex}-${swatch.name}`}
-                      type="button"
-                      class="sg-swatch-pill"
-                      data-testid="imported-swatch-pill"
-                      onClick={() => {
-                        commitGuide(prev => ({
-                          ...prev,
-                          brand: { ...prev.brand, accentColor: swatch.hex },
-                        }));
-                        setSettingsNotice(`Applied "${swatch.name}" (${swatch.hex}) as brand accent.`);
-                        setStatusMessage(`Applied brand accent ${swatch.hex}.`);
-                      }}
-                    >
-                      <span
-                        class="sg-swatch-dot"
-                        aria-hidden="true"
-                        style={{ backgroundColor: swatch.hex }}
-                      />
-                      <span class="sg-swatch-name">{swatch.name}</span>
-                      <span class="sg-swatch-hex sg-mono">{swatch.hex}</span>
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-              {styleTokenResult?.suggestedTheme ? (
-                <div class="sg-style-suggestion-row">
-                  <button
-                    type="button"
-                    class="sg-btn sg-btn-secondary sg-btn-xs"
-                    data-testid="apply-suggested-theme-btn"
-                    onClick={() => {
-                      const nextTheme = styleTokenResult.suggestedTheme!;
-                      commitGuide(prev => ({ ...prev, theme: nextTheme }));
-                      const label = GUIDE_THEMES[nextTheme]?.label ?? nextTheme;
-                      setSettingsNotice(`Switched theme to ${label} based on background token.`);
-                      setStatusMessage(`Switched theme to ${label}.`);
-                    }}
-                  >
-                    Apply suggested theme:{' '}
-                    {GUIDE_THEMES[styleTokenResult.suggestedTheme]?.label ??
-                      styleTokenResult.suggestedTheme}
-                  </button>
-                </div>
-              ) : null}
-              {styleTokenResult &&
-              styleTokenResult.swatches.length === 0 &&
-              styleTokenResult.warnings.length > 0 ? (
-                <p class="sg-muted-hint">{styleTokenResult.warnings[0]}</p>
-              ) : null}
-            </div>
-          </details>
-
-          <div class="sg-field">
-            <span class="sg-field-label">Brand logo (HTTPS URL or local upload)</span>
-            <div class="sg-inline-row">
-              <input
-                type="url"
-                class="sg-input sg-mono"
-                value={guide.brand?.logoSrc ?? ''}
-                placeholder="https://example.com/logo.png"
-                onInput={e => {
-                  const val = (e.currentTarget as HTMLInputElement).value;
-                  updateGuideDebounced(prev => {
-                    const nextBrand = { ...prev.brand, logoSrc: val.trim() || undefined };
-                    if (!nextBrand.logoSrc) delete nextBrand.logoSrc;
-                    const hasAny = Boolean(
-                      nextBrand.accentColor ||
-                        nextBrand.footerText ||
-                        nextBrand.logoSrc ||
-                        nextBrand.hideAttribution
-                    );
-                    return { ...prev, brand: hasAny ? nextBrand : undefined };
-                  });
-                }}
-              />
-              <button
-                type="button"
-                class="sg-btn sg-btn-secondary sg-btn-xs"
-                onClick={() => logoInputRef.current?.click()}
-              >
-                Upload
-              </button>
-            </div>
-          </div>
-
-          <label class="sg-field">
-            <span class="sg-field-label">Footer text</span>
-            <input
-              type="text"
-              class="sg-input"
-              value={guide.brand?.footerText ?? ''}
-              placeholder="Optional custom footer note"
-              onInput={e => {
-                const val = (e.currentTarget as HTMLInputElement).value;
-                updateGuideDebounced(prev => {
-                  const nextBrand = { ...prev.brand, footerText: val || undefined };
-                  if (!nextBrand.footerText?.trim()) delete nextBrand.footerText;
-                  const hasAny = Boolean(
-                    nextBrand.accentColor ||
-                      nextBrand.footerText ||
-                      nextBrand.logoSrc ||
-                      nextBrand.hideAttribution
-                  );
-                  return { ...prev, brand: hasAny ? nextBrand : undefined };
-                });
-              }}
-            />
-          </label>
-
-          <div class="sg-field-row">
-            <label class="sg-field">
-              <span class="sg-field-label">End-of-guide button text</span>
-              <input
-                type="text"
-                class="sg-input"
-                value={guide.brand?.ctaLabel ?? ''}
-                placeholder="e.g. Open Help Portal"
-                onInput={e => {
-                  const val = (e.currentTarget as HTMLInputElement).value;
-                  updateGuideDebounced(prev => {
-                    const nextBrand = { ...prev.brand, ctaLabel: val || undefined };
-                    if (!nextBrand.ctaLabel?.trim()) delete nextBrand.ctaLabel;
-                    const hasAny = Boolean(
-                      nextBrand.accentColor ||
-                        nextBrand.footerText ||
-                        nextBrand.logoSrc ||
-                        nextBrand.hideAttribution ||
-                        nextBrand.ctaLabel ||
-                        nextBrand.ctaUrl
-                    );
-                    return { ...prev, brand: hasAny ? nextBrand : undefined };
-                  });
-                }}
-              />
-            </label>
-            <label class="sg-field">
-              <span class="sg-field-label">End-of-guide button link (HTTPS)</span>
-              <input
-                type="url"
-                class="sg-input sg-mono"
-                value={guide.brand?.ctaUrl ?? ''}
-                placeholder="https://example.com/help"
-                onInput={e => {
-                  const val = (e.currentTarget as HTMLInputElement).value;
-                  updateGuideDebounced(prev => {
-                    const nextBrand = { ...prev.brand, ctaUrl: val.trim() || undefined };
-                    if (!nextBrand.ctaUrl) delete nextBrand.ctaUrl;
-                    const hasAny = Boolean(
-                      nextBrand.accentColor ||
-                        nextBrand.footerText ||
-                        nextBrand.logoSrc ||
-                        nextBrand.hideAttribution ||
-                        nextBrand.ctaLabel ||
-                        nextBrand.ctaUrl
-                    );
-                    return { ...prev, brand: hasAny ? nextBrand : undefined };
-                  });
-                }}
-              />
-            </label>
-          </div>
-
-          <div class="sg-brand-kits-box">
-            <div class="sg-inline-row" style={{ justifyContent: 'space-between' }}>
-              <span class="sg-field-label">White-Label &amp; Saved Brand Kits</span>
-              {!isPro ? <span class="sg-pro-pill">PRO</span> : null}
-            </div>
-            <label class="sg-checkbox-row sg-pro-row">
-              <input
-                type="checkbox"
-                checked={Boolean(isPro && guide.brand?.hideAttribution)}
-                onChange={e => {
-                  const checked = (e.currentTarget as HTMLInputElement).checked;
-                  if (!isPro) {
-                    (e.currentTarget as HTMLInputElement).checked = false;
-                    openProModal('White-Label Exports (Hide Attribution)');
-                    return;
-                  }
-                  commitGuide(prev => {
-                    const nextBrand = { ...prev.brand, hideAttribution: checked || undefined };
-                    if (!nextBrand.hideAttribution) delete nextBrand.hideAttribution;
-                    const hasAny = Boolean(
-                      nextBrand.accentColor ||
-                        nextBrand.footerText ||
-                        nextBrand.logoSrc ||
-                        nextBrand.hideAttribution ||
-                        nextBrand.ctaLabel ||
-                        nextBrand.ctaUrl
-                    );
-                    return { ...prev, brand: hasAny ? nextBrand : undefined };
-                  });
-                }}
-              />
-              <span>Hide &quot;Created offline with Step Guide Studio&quot; footer badge</span>
-            </label>
-            <div class="sg-inline-row">
-              <input
-                type="text"
-                class="sg-input"
-                placeholder="e.g. Acme Client Kit"
-                value={newKitName}
-                onInput={e => setNewKitName((e.currentTarget as HTMLInputElement).value)}
-                onKeyDown={e => {
-                  if (e.isComposing || e.keyCode === 229) return;
-                }}
-              />
-              <button
-                type="button"
-                class="sg-btn sg-btn-secondary sg-btn-xs"
-                onClick={() => {
-                  if (!isPro) {
-                    openProModal('Saved Brand Kits');
-                    return;
-                  }
-                  if (!newKitName.trim()) return;
-                  const next = saveBrandKit(newKitName, guide.brand ?? {}, brandKits);
-                  setBrandKits(next);
-                  host?.saveBrandKits?.(next);
-                  setNewKitName('');
-                  setStatusMessage(`Saved Brand Kit "${newKitName.trim()}".`);
-                }}
-              >
-                Save Kit
-              </button>
-            </div>
-            <div class="sg-inline-row sg-kit-file-actions">
-              <button
-                type="button"
-                class="sg-btn sg-btn-secondary sg-btn-xs"
-                data-testid="export-brand-kit-btn"
-                onClick={handleExportBrandKitFile}
-              >
-                Export Kit (.json)
-              </button>
-              <button
-                type="button"
-                class="sg-btn sg-btn-secondary sg-btn-xs"
-                data-testid="import-brand-kit-btn"
-                onClick={() => kitInputRef.current?.click()}
-              >
-                Import Kit (.json)
-              </button>
-              <span class="sg-muted-hint">Share offline as .stepguide-kit.json</span>
-            </div>
-            {brandKits.length > 0 ? (
-              <div class="sg-brand-kit-list">
-                {brandKits.map(kit => (
-                  <div key={kit.id} class="sg-brand-kit-chip">
-                    <button
-                      type="button"
-                      class="sg-btn sg-btn-ghost sg-btn-xs"
-                      onClick={() => {
-                        if (!isPro) {
-                          openProModal('Saved Brand Kits');
-                          return;
-                        }
-                        commitGuide(prev => ({ ...prev, brand: structuredClone(kit.brand) }));
-                        setStatusMessage(`Applied Brand Kit "${kit.name}".`);
-                      }}
-                    >
-                      {kit.name}
-                    </button>
-                    <button
-                      type="button"
-                      class="sg-btn sg-btn-ghost sg-btn-xs"
-                      aria-label={`Delete brand kit ${kit.name}`}
-                      onClick={() => {
-                        const next = deleteBrandKit(kit.id, brandKits);
-                        setBrandKits(next);
-                        host?.saveBrandKits?.(next);
-                      }}
-                    >
-                      ×
-                    </button>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-          </div>
-        </div>
-      </dialog>
-
-      {/* Native <dialog> for Export */}
-      <dialog
-        ref={exportDialogRef}
-        class="sg-dialog"
-        aria-labelledby="sg-export-title"
-        {...({ closedby: 'any' } as Record<string, string>)}
-      >
-        <div class="sg-dialog-head">
-          <h1 id="sg-export-title" class="sg-dialog-title">
-            Export Guide
-          </h1>
-          <form method="dialog">
-            <button type="submit" class="sg-btn sg-btn-ghost sg-btn-xs" aria-label="Close dialog">
-              Close
-            </button>
-          </form>
-        </div>
-
-        <div class="sg-dialog-body">
-          {dialogError ? (
-            <div class="sg-dialog-error" role="alert">
-              {dialogError}
-            </div>
-          ) : null}
-
-          <p class="sg-dialog-note">
-            Every export is built privately on your device. Any hidden areas are permanently
-            removed from the screenshots so private details never leave your computer.
-          </p>
-
-          <div class="sg-export-options">
-            <label class="sg-field">
-              <span class="sg-field-label">Opening view</span>
-              <select
-                class="sg-select sg-input-full"
-                value={exportDefaultMode}
-                onChange={e =>
-                  setExportDefaultMode(
-                    (e.currentTarget as HTMLSelectElement).value as ViewMode
-                  )
-                }
-              >
-                <option value="tour">Interactive Click-Through Tour</option>
-                <option value="guide">Scrollable Printable Guide</option>
-              </select>
-            </label>
-
-            <label class="sg-field">
-              <span class="sg-field-label">Image quality / size</span>
-              <select
-                class="sg-select sg-input-full"
-                value={exportMaxWidth}
-                onChange={e =>
-                  setExportMaxWidth(Number((e.currentTarget as HTMLSelectElement).value))
-                }
-              >
-                <option value={1280}>Compact (1280px)</option>
-                <option value={1600}>Balanced (1600px)</option>
-                <option value={2400}>High Detail (2400px)</option>
-              </select>
-            </label>
-          </div>
-
-          <div class="sg-export-pro-box">
-            <label class="sg-checkbox-row sg-pro-row">
-              <input
-                type="checkbox"
-                checked={isPro && exportEncryptEnabled}
-                onChange={e => {
-                  const checked = (e.currentTarget as HTMLInputElement).checked;
-                  if (!isPro) {
-                    (e.currentTarget as HTMLInputElement).checked = false;
-                    openProModal('Password-Protected Offline HTML');
-                    return;
-                  }
-                  setExportEncryptEnabled(checked);
-                }}
-              />
-              <span>Protect HTML with a password (unlocks offline in any browser)</span>
-              {!isPro ? <span class="sg-pro-pill">PRO</span> : null}
-            </label>
-            {isPro && exportEncryptEnabled ? (
-              <label class="sg-field" style={{ marginTop: '8px' }}>
-                <span class="sg-field-label">Password (at least 4 characters)</span>
-                <input
-                  type="password"
-                  class="sg-input"
-                  placeholder="Enter a password to share with readers"
-                  value={exportPassword}
-                  onInput={e => setExportPassword((e.currentTarget as HTMLInputElement).value)}
-                  onKeyDown={e => {
-                    if (e.isComposing || e.keyCode === 229) return;
-                  }}
-                />
-              </label>
-            ) : null}
-          </div>
-
-          <div class="sg-export-buttons">
-            <button
-              type="button"
-              class="sg-btn sg-btn-primary"
-              disabled={busyKind === 'export'}
-              onClick={() => void handleExportHtml()}
-            >
-              {isPro && exportEncryptEnabled
-                ? 'Export Password-Protected Interactive HTML'
-                : 'Export Single-File Interactive HTML'}
-            </button>
-            <button
-              type="button"
-              class="sg-btn sg-export-btn-row"
-              disabled={busyKind === 'export'}
-              onClick={() => void handleExportDocx()}
-            >
-              <span>Export Word Document (.docx)</span>
-              {!isPro ? <span class="sg-pro-pill">PRO</span> : null}
-            </button>
-            <button
-              type="button"
-              class="sg-btn sg-export-btn-row"
-              disabled={busyKind === 'export'}
-              onClick={() => void handleExportPptx()}
-            >
-              <span>Export PowerPoint Slides (.pptx)</span>
-              {!isPro ? <span class="sg-pro-pill">PRO</span> : null}
-            </button>
-            <button
-              type="button"
-              class="sg-btn sg-export-btn-row"
-              disabled={busyKind === 'export'}
-              onClick={() => void handleExportVideoReel()}
-            >
-              <span>Export Video Walkthrough (.webm)</span>
-              {!isPro ? <span class="sg-pro-pill">PRO</span> : null}
-            </button>
-            <button
-              type="button"
-              class="sg-btn sg-export-btn-row"
-              disabled={busyKind === 'export'}
-              onClick={() => void handleExportMarkdown()}
-            >
-              <span>Export Markdown (.md)</span>
-            </button>
-            {caps.canPrint ? (
-              <button
-                type="button"
-                class="sg-btn sg-export-btn-row"
-                disabled={busyKind === 'export'}
-                onClick={() => void handlePrintPdf()}
-              >
-                <span>Print / Save as PDF</span>
-              </button>
-            ) : null}
-            {!caps.managesDocumentSync ? (
-              <button
-                type="button"
-                class="sg-btn sg-btn-ghost"
-                onClick={handleSaveStepGuideFile}
-              >
-                Save Editable Guide (.stepguide)
-              </button>
-            ) : (
-              <p class="sg-muted-hint">
-                Changes save automatically to the open .stepguide file in VS Code.
-              </p>
-            )}
-          </div>
-        </div>
-      </dialog>
-
-      {/* Native <dialog> for Clear Guide confirmation (safe action autofocused per Modern Web Guidance) */}
-      <dialog
-        ref={clearDialogRef}
-        class="sg-dialog sg-confirm-dialog"
-        aria-labelledby="sg-clear-title"
-        aria-describedby="sg-clear-desc"
-        onClose={() => {
-          const dlg = clearDialogRef.current;
-          if (!dlg) return;
-          const choice = dlg.returnValue;
-          dlg.returnValue = '';
-          if (choice === 'clear') {
-            handleClearCurrentGuide();
+      <ExportDialog
+        dialogRef={exportDialogRef}
+        isPro={isPro}
+        isExportBusy={busyKind === 'export'}
+        canPrint={caps.canPrint}
+        managesDocumentSync={caps.managesDocumentSync}
+        dialogError={dialogError}
+        exportDefaultMode={exportDefaultMode}
+        exportMaxWidth={exportMaxWidth}
+        videoSecondsPerStep={videoSecondsPerStep}
+        exportEncryptEnabled={exportEncryptEnabled}
+        exportPassword={exportPassword}
+        exportWatermarkEnabled={exportWatermarkEnabled}
+        exportWatermarkText={exportWatermarkText}
+        exportComplianceReceipt={exportComplianceReceipt}
+        proPreviewEnabled={proPreviewEnabled}
+        detectedVars={extractRunbookVariables(guide)}
+        exportVarValues={exportVarValues}
+        brandKits={brandKits}
+        videoExportProgress={videoExportProgress}
+        onSetExportDefaultMode={setExportDefaultMode}
+        onSetExportMaxWidth={setExportMaxWidth}
+        onSetVideoSecondsPerStep={setVideoSecondsPerStep}
+        onSetExportEncryptEnabled={setExportEncryptEnabled}
+        onSetExportPassword={setExportPassword}
+        onSetExportWatermarkEnabled={setExportWatermarkEnabled}
+        onSetExportWatermarkText={setExportWatermarkText}
+        onSetExportComplianceReceipt={setExportComplianceReceipt}
+        onSetProPreviewEnabled={setProPreviewEnabled}
+        onSetExportVarValue={(key, val) =>
+          setExportVarValues(prev => ({ ...prev, [key]: val }))
+        }
+        onApplyBrandKitVars={kit => {
+          if (kit.variables) {
+            setExportVarValues(prev => ({ ...prev, ...kit.variables }));
+            setStatusMessage(`Filled runbook variables from "${kit.name}".`);
           }
         }}
-        {...({ closedby: 'any' } as Record<string, string>)}
-      >
-        <div class="sg-dialog-head">
-          <h1 id="sg-clear-title" class="sg-dialog-title">
-            Clear this guide?
-          </h1>
-          <form method="dialog">
-            <button type="submit" value="cancel" class="sg-btn sg-btn-ghost sg-btn-xs" aria-label="Close dialog">
-              Close
-            </button>
-          </form>
-        </div>
+        onRequestPro={label => openProModal(label)}
+        onExportHtml={() => void handleExportHtml()}
+        onExportDocx={() => void handleExportDocx()}
+        onExportPptx={() => void handleExportPptx()}
+        onExportVideoReel={() => void handleExportVideoReel()}
+        onCancelVideoReel={handleCancelVideoReel}
+        onExportMarkdown={() => void handleExportMarkdown()}
+        onPrintPdf={() => void handlePrintPdf()}
+        onSaveStepGuideFile={handleSaveStepGuideFile}
+      />
 
-        <div class="sg-dialog-body">
-          <p id="sg-clear-desc" class="sg-dialog-note">
-            This clears all {guide.steps.length} {guide.steps.length === 1 ? 'step' : 'steps'} from{' '}
-            <strong>{guide.title || 'this guide'}</strong> and resets it to a single blank step. You
-            can press <kbd>Ctrl+Z</kbd> right after to undo.
-          </p>
-          <form method="dialog" class="sg-confirm-actions">
-            <button type="submit" value="cancel" class="sg-btn sg-btn-ghost" autoFocus>
-              Cancel
-            </button>
-            <button type="submit" value="clear" class="sg-btn sg-btn-danger">
-              Clear Guide
-            </button>
-          </form>
-        </div>
-      </dialog>
+      <KeyframeExtractorDialog
+        dialogRef={keyframeDialogRef}
+        clipUrl={keyframeClipUrl}
+        fallbackDurationSec={keyframeClipDurationSec}
+        autoDetectOnLoad={keyframeAutoDetect}
+        isPro={isPro}
+        onLoadLocalVideoFile={handleLoadLocalVideoFile}
+        onImportSnaps={handleImportCapturedSnaps}
+        onRequestPro={label => openProModal(label)}
+      />
 
-      {/* Native <dialog> for Keyboard Shortcuts (?) */}
-      <dialog
-        ref={shortcutsDialogRef}
-        class="sg-dialog"
-        aria-labelledby="sg-shortcuts-title"
-        {...({ closedby: 'any' } as Record<string, string>)}
-      >
-        <div class="sg-dialog-head">
-          <h1 id="sg-shortcuts-title" class="sg-dialog-title">
-            Keyboard Shortcuts
-          </h1>
-          <form method="dialog">
-            <button type="submit" class="sg-btn sg-btn-ghost sg-btn-xs" aria-label="Close dialog">
-              Close
-            </button>
-          </form>
-        </div>
+      <CaptureOverlayDock
+        active={captureActive}
+        stream={captureStream}
+        displaySurface={captureSurface}
+        isPro={isPro}
+        isPaused={capturePaused}
+        isRecordingClip={captureRecordingClip}
+        autoSnapEnabled={captureAutoSnap}
+        snaps={capturedSnaps}
+        handleRef={floatingBarHandleRef}
+        onStartShare={devices =>
+          void handleStartMultiShotCapture({
+            recordClip: true,
+            autoSnap: false,
+            mediaDevices: devices,
+          })
+        }
+        onSnap={handleSnapMultiShot}
+        onTogglePause={handleToggleCapturePause}
+        onToggleAutoSnap={handleToggleAutoSnap}
+        onUndoLast={handleUndoCaptureSnap}
+        onFinish={() => void handleFinishMultiShotCapture()}
+        onCancel={() => void handleCancelMultiShotCapture()}
+        onRequestPro={label => openProModal(label)}
+      />
 
-        <div class="sg-dialog-body">
-          <h2 class="sg-dialog-subhead" style={{ marginTop: 0 }}>Screenshot Tools</h2>
-          <dl class="sg-shortcut-list">
-            <div class="sg-shortcut-row"><dt><kbd>V</kbd></dt><dd>Select, move, or resize</dd></div>
-            <div class="sg-shortcut-row"><dt><kbd>1</kbd></dt><dd>Hotspot click target</dd></div>
-            <div class="sg-shortcut-row"><dt><kbd>2</kbd></dt><dd>Highlight box</dd></div>
-            <div class="sg-shortcut-row"><dt><kbd>3</kbd></dt><dd>Pointer arrow</dd></div>
-            <div class="sg-shortcut-row"><dt><kbd>4</kbd></dt><dd>Callout note</dd></div>
-            <div class="sg-shortcut-row"><dt><kbd>5</kbd></dt><dd>Zoom magnifier</dd></div>
-            <div class="sg-shortcut-row"><dt><kbd>6</kbd></dt><dd>Hide Info privacy box</dd></div>
-            <div class="sg-shortcut-row"><dt>Double-click</dt><dd>Edit hotspot or callout text directly</dd></div>
-          </dl>
+      <ClearGuideDialog
+        dialogRef={clearDialogRef}
+        guideTitle={guide.title}
+        stepCount={guide.steps.length}
+        onConfirmClear={handleClearCurrentGuide}
+      />
 
-          <h2 class="sg-dialog-subhead">Editing & Layout</h2>
-          <dl class="sg-shortcut-list">
-            <div class="sg-shortcut-row"><dt><kbd>Ctrl/Cmd</kbd> + <kbd>S</kbd></dt><dd>Save editable .stepguide file to disk</dd></div>
-            <div class="sg-shortcut-row"><dt><kbd>Ctrl/Cmd</kbd> + <kbd>V</kbd></dt><dd>Paste screenshot into guide</dd></div>
-            <div class="sg-shortcut-row"><dt><kbd>Ctrl/Cmd</kbd> + <kbd>Z</kbd></dt><dd>Undo</dd></div>
-            <div class="sg-shortcut-row"><dt><kbd>Ctrl/Cmd</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd></dt><dd>Redo</dd></div>
-            <div class="sg-shortcut-row"><dt><kbd>Arrow Keys</kbd></dt><dd>Nudge selected item (<kbd>Shift</kbd> for bigger steps)</dd></div>
-            <div class="sg-shortcut-row"><dt><kbd>Delete</kbd> / <kbd>Backspace</kbd></dt><dd>Remove selected item</dd></div>
-            <div class="sg-shortcut-row"><dt><kbd>[</kbd> / <kbd>]</kbd></dt><dd>Show or hide left Steps / right Details panel</dd></div>
-            <div class="sg-shortcut-row"><dt><kbd>Esc</kbd></dt><dd>Clear selection and switch to Select tool</dd></div>
-            <div class="sg-shortcut-row"><dt><kbd>?</kbd></dt><dd>Open keyboard shortcuts</dd></div>
-          </dl>
-
-          <h2 class="sg-dialog-subhead">Preview & Reader View</h2>
-          <dl class="sg-shortcut-list">
-            <div class="sg-shortcut-row"><dt><kbd>←</kbd> / <kbd>→</kbd></dt><dd>Previous / Next step</dd></div>
-            <div class="sg-shortcut-row"><dt><kbd>F</kbd></dt><dd>Toggle full-screen preview</dd></div>
-            <div class="sg-shortcut-row"><dt><kbd>Home</kbd> / <kbd>End</kbd></dt><dd>Jump to first / last step</dd></div>
-          </dl>
-        </div>
-      </dialog>
+      <ShortcutsDialog dialogRef={shortcutsDialogRef} />
         </>
       )}
 

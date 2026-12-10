@@ -867,7 +867,7 @@ export function handleMcpRequest(
             },
             serverInfo: {
               name: 'step-guide-studio',
-              version: typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.4.0',
+              version: typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.5.0',
             },
           },
         };

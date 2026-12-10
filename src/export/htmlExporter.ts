@@ -27,6 +27,7 @@ export interface HtmlExportOptions {
   viewerCss: string;
   defaultViewMode?: ViewMode;
   allowUnbakedRedactions?: boolean;
+  watermarkText?: string;
 }
 
 export function findUnbakedRedactionStepIds(guide: StepGuideV1): string[] {
@@ -148,6 +149,16 @@ export function exportGuideToInteractiveHtml(
   const safeViewerJs = escapeInlineScript(options.viewerJs);
   const safeViewerCss = options.viewerCss.replace(/<\/style/gi, '<\\/style');
 
+  const safeWatermark = options.watermarkText?.trim()
+    ? escapeHtmlText(options.watermarkText.trim().slice(0, 80))
+    : '';
+  const watermarkCss = safeWatermark
+    ? `.sg-export-watermark-banner{position:sticky;top:0;z-index:999;text-align:center;padding:5px 12px;font:700 12px/1.3 system-ui,-apple-system,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:#9a3412;background:#ffedd5;border-bottom:1px solid #fdba74;}@media print{.sg-export-watermark-banner{position:static;}}`
+    : '';
+  const watermarkBannerHtml = safeWatermark
+    ? `  <div class="sg-export-watermark-banner" role="note">${safeWatermark}</div>`
+    : '';
+
   const csp =
     "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline';";
 
@@ -163,9 +174,11 @@ export function exportGuideToInteractiveHtml(
     '  <style>',
     themeCss,
     safeViewerCss,
+    watermarkCss,
     '  </style>',
     '</head>',
     '<body>',
+    ...(watermarkBannerHtml ? [watermarkBannerHtml] : []),
     '  <noscript>',
     `    <div style="max-width:720px;margin:24px auto;padding:16px 20px;font-family:system-ui,sans-serif;border:1px solid #cbd5e1;border-radius:12px;background:#ffffff;color:#0f172a;"><strong>JavaScript is required for Interactive Tour mode.</strong> Enable JavaScript in your browser to step through ${safeTitle}.</div>`,
     '  </noscript>',
@@ -375,6 +388,16 @@ export async function exportGuideToEncryptedHtml(
   });
 })();`;
 
+  const safeWatermark = options.watermarkText?.trim()
+    ? escapeHtmlText(options.watermarkText.trim().slice(0, 80))
+    : '';
+  const watermarkCss = safeWatermark
+    ? `.sg-export-watermark-banner{position:sticky;top:0;z-index:999;text-align:center;padding:5px 12px;font:700 12px/1.3 system-ui,-apple-system,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:#9a3412;background:#ffedd5;border-bottom:1px solid #fdba74;}@media print{.sg-export-watermark-banner{position:static;}}`
+    : '';
+  const watermarkBannerHtml = safeWatermark
+    ? `  <div class="sg-export-watermark-banner" role="note">${safeWatermark}</div>`
+    : '';
+
   return [
     '<!DOCTYPE html>',
     `<html lang="en" data-sg-theme="${escapeHtmlText(exportGuide.theme)}">`,
@@ -387,6 +410,7 @@ export async function exportGuideToEncryptedHtml(
     '  <style>',
     themeCss,
     safeViewerCss,
+    watermarkCss,
     '  .sg-lock-shell{min-height:100dvh;display:grid;place-items:center;padding:24px;background:var(--sg-bg);color:var(--sg-text);font-family:system-ui,-apple-system,sans-serif;}',
     '  .sg-lock-card{width:100%;max-width:420px;background:var(--sg-surface);border:1px solid var(--sg-border);border-radius:16px;padding:24px;box-shadow:var(--sg-shadow);}',
     '  .sg-lock-title{margin:0 0 8px;font-size:1.2rem;}',
@@ -397,6 +421,7 @@ export async function exportGuideToEncryptedHtml(
     '  </style>',
     '</head>',
     '<body>',
+    ...(watermarkBannerHtml ? [watermarkBannerHtml] : []),
     '  <div id="app">',
     '    <main class="sg-lock-shell">',
     '      <section class="sg-lock-card" aria-labelledby="sg-lock-heading">',

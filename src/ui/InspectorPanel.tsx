@@ -1,5 +1,9 @@
 import type { ComponentChildren, JSX } from 'preact';
 import { useRef, useState } from 'preact/hooks';
+import {
+  BUILT_IN_REDACTION_MASKS,
+  type SavedRedactionMask,
+} from '../core/redactionMasks.js';
 import type {
   RedactionMode,
   StepAnnotation,
@@ -34,6 +38,10 @@ export interface InspectorPanelProps {
   onReplaceScreenshot: () => void;
   onBakeStepRedactions: () => void;
   onBakeAllRedactions?: () => void;
+  savedRedactionMasks?: readonly SavedRedactionMask[];
+  onSaveRedactionMask?: (name: string) => void;
+  onApplyRedactionMaskAll?: (mask: SavedRedactionMask) => void;
+  onDeleteRedactionMask?: (maskId: string) => void;
   onPolishStepWithAi?: () => void;
   aiBusy?: boolean;
   bakingRedactions: boolean;
@@ -144,6 +152,10 @@ export function InspectorPanel({
   onReplaceScreenshot,
   onBakeStepRedactions,
   onBakeAllRedactions,
+  savedRedactionMasks = [],
+  onSaveRedactionMask,
+  onApplyRedactionMaskAll,
+  onDeleteRedactionMask,
   onPolishStepWithAi,
   aiBusy = false,
   bakingRedactions,
@@ -152,6 +164,7 @@ export function InspectorPanel({
   const diagramInputRef = useRef<HTMLInputElement | null>(null);
   const [diagramError, setDiagramError] = useState<string | null>(null);
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
+  const [newMaskName, setNewMaskName] = useState<string>('');
 
   const isCollapsed = (sectionId: string) => Boolean(collapsedSections[sectionId]);
   const toggleSection = (sectionId: string) => {
@@ -571,6 +584,90 @@ export function InspectorPanel({
               </button>
             ) : null}
           </div>
+
+          {onApplyRedactionMaskAll ? (
+            <details class="sg-details sg-mask-details" style={{ marginTop: '10px' }}>
+              <summary class="sg-details-summary">
+                <span>Reusable Hide-Info Masks</span>
+                {!isPro ? <span class="sg-pro-pill">PRO</span> : null}
+              </summary>
+              <div class="sg-details-body">
+                {unbakedRedactionCount > 0 && onSaveRedactionMask ? (
+                  <div class="sg-inline-row" style={{ marginBottom: '8px' }}>
+                    <input
+                      type="text"
+                      class="sg-input"
+                      data-testid="redaction-mask-name-input"
+                      placeholder="Mask name..."
+                      value={newMaskName}
+                      onInput={e => setNewMaskName((e.currentTarget as HTMLInputElement).value)}
+                      onKeyDown={e => {
+                        if (e.isComposing || e.keyCode === 229) return;
+                        if (e.key === 'Enter' && newMaskName.trim()) {
+                          e.preventDefault();
+                          if (!isPro) {
+                            onRequestPro?.('Reusable Redaction Masks');
+                            return;
+                          }
+                          onSaveRedactionMask(newMaskName.trim());
+                          setNewMaskName('');
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      class="sg-btn sg-btn-secondary sg-btn-xs"
+                      data-testid="save-redaction-mask-btn"
+                      onClick={() => {
+                        if (!isPro) {
+                          onRequestPro?.('Reusable Redaction Masks');
+                          return;
+                        }
+                        const label = newMaskName.trim() || `${step.title || 'Step'} Mask`;
+                        onSaveRedactionMask(label);
+                        setNewMaskName('');
+                      }}
+                    >
+                      Save
+                    </button>
+                  </div>
+                ) : null}
+                <div class="sg-mask-list">
+                  {[...savedRedactionMasks, ...BUILT_IN_REDACTION_MASKS].map(mask => (
+                    <div key={mask.id} class="sg-mask-row">
+                      <span class="sg-mask-name" title={`${mask.regions.length} region(s)`}>
+                        {mask.name}
+                      </span>
+                      <button
+                        type="button"
+                        class="sg-btn sg-btn-ghost sg-btn-xs"
+                        data-testid={`apply-mask-${mask.id}`}
+                        onClick={() => {
+                          if (!isPro) {
+                            onRequestPro?.('Reusable Redaction Masks');
+                            return;
+                          }
+                          onApplyRedactionMaskAll(mask);
+                        }}
+                      >
+                        Apply All
+                      </button>
+                      {!mask.builtIn && onDeleteRedactionMask ? (
+                        <button
+                          type="button"
+                          class="sg-btn sg-btn-ghost sg-btn-xs"
+                          aria-label={`Delete mask ${mask.name}`}
+                          onClick={() => onDeleteRedactionMask(mask.id)}
+                        >
+                          ×
+                        </button>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </details>
+          ) : null}
         </InspectorCard>
       ) : totalUnbakedRedactions > 0 && onBakeAllRedactions ? (
         <InspectorCard

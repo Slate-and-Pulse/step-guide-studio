@@ -305,9 +305,21 @@ describe('Playwright E2E - Web Editor & Exported Standalone HTML Viewer', () => 
     assert.equal(await page.locator('.sg-zoom-loupe').count(), beforeLoupes + 1);
     assert.equal(await page.locator('.sg-inspector-selected-card').count(), 1);
 
-    // 5. Three-dots More menu switches theme and opens Keyboard Shortcuts dialog
+    // 5. Three-dots More menu keeps Midnight Slate free, gates Warm Editorial behind Pro, and opens Keyboard Shortcuts dialog
     await page.getByRole('button', { name: 'More options and settings' }).click();
     await page.getByRole('button', { name: 'Midnight Slate' }).click();
+    assert.equal(
+      await page.locator('.sg-app-shell').getAttribute('data-sg-theme'),
+      'midnight-slate',
+      'Midnight Slate should switch freely without Pro'
+    );
+    await page.getByRole('button', { name: 'More options and settings' }).click();
+    await page.getByRole('button', { name: /Warm Editorial/ }).click();
+    assert.ok(
+      await page.locator('#sg-pro-title').isVisible(),
+      'Selecting Warm Editorial without Pro should open the Pro license dialog'
+    );
+    await page.keyboard.press('Escape');
     assert.equal(await page.locator('.sg-app-shell').getAttribute('data-sg-theme'), 'midnight-slate');
     await page.getByRole('button', { name: 'More options and settings' }).click();
     await page.getByRole('button', { name: 'Keyboard Shortcuts' }).click();
@@ -848,10 +860,84 @@ describe('Playwright E2E - Web Editor & Exported Standalone HTML Viewer', () => 
     await page.locator('.sg-step-list .sg-step-select-btn').nth(1).click();
     await page.waitForSelector('.sg-diagram-img');
 
-    // 2. Open This Guide Settings: upload logo -> verify 1-click "Use logo color" pill
+    // 2. Open This Guide Settings in Free mode -> verify core craft (Midnight Slate, High Contrast, Browser/No Frame)
+    // stays Free while Warm Editorial, Window/Minimal frames, and Brand Studio / Token Import are Pro-gated
     await page.getByRole('button', { name: 'This guide settings' }).click();
     await page.waitForSelector('dialog[open]');
 
+    const themeSelect = page.locator('select[aria-label="Guide theme"]');
+    const frameSelect = page.locator('select[aria-label="Screenshot frame style"]');
+
+    await themeSelect.selectOption('midnight-slate');
+    assert.equal(
+      await page.locator('.sg-app-shell').getAttribute('data-sg-theme'),
+      'midnight-slate',
+      'Midnight Slate dark mode must remain free'
+    );
+    await themeSelect.selectOption('high-contrast');
+    assert.equal(
+      await page.locator('.sg-app-shell').getAttribute('data-sg-theme'),
+      'high-contrast',
+      'High Contrast accessibility theme must remain free'
+    );
+    await frameSelect.selectOption('none');
+    assert.equal(await frameSelect.inputValue(), 'none', 'No Frame must remain free');
+    await frameSelect.selectOption('browser');
+    assert.equal(await frameSelect.inputValue(), 'browser', 'Browser Frame must remain free');
+    assert.equal(
+      await page.locator('#sg-pro-title').isVisible(),
+      false,
+      'Free themes and default frames must not open Pro dialog'
+    );
+
+    await themeSelect.selectOption('warm-editorial');
+    assert.ok(
+      await page.locator('#sg-pro-title').isVisible(),
+      'Selecting Warm Editorial theme without Pro should prompt Pro dialog'
+    );
+    await page.locator('dialog.sg-pro-dialog button[aria-label="Close dialog"]').click();
+    await page.waitForFunction(() => !document.querySelector('dialog.sg-pro-dialog[open]'));
+    assert.equal(
+      await page.locator('.sg-app-shell').getAttribute('data-sg-theme'),
+      'high-contrast',
+      'Rejected Warm Editorial selection must keep previous free theme'
+    );
+
+    await frameSelect.selectOption('window');
+    assert.ok(
+      await page.locator('#sg-pro-title').isVisible(),
+      'Selecting Window Frame without Pro should prompt Pro dialog'
+    );
+    await page.locator('dialog.sg-pro-dialog button[aria-label="Close dialog"]').click();
+    await page.waitForFunction(() => !document.querySelector('dialog.sg-pro-dialog[open]'));
+    assert.equal(await frameSelect.inputValue(), 'browser');
+
+    await page.locator('.sg-style-import-details summary').click();
+    assert.ok(
+      await page.locator('#sg-pro-title').isVisible(),
+      'Opening CSS/Figma token import without Pro should prompt Pro dialog'
+    );
+
+    // Activate Pro live via mocked Polar customer-portal validation inside the Pro dialog
+    await page.route('https://api.polar.sh/v1/customer-portal/license-keys/validate', route =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          id: 'lic-e2e-1',
+          display_key: 'SGS-TEST-E2E-PRO',
+          status: 'granted',
+          limit_activations: 5,
+          created_at: '2026-12-09T12:00:00Z',
+          customer: { name: 'E2E Pro Tester' },
+        }),
+      })
+    );
+    await page.locator('.sg-pro-key-form textarea').fill('SGS-TEST-E2E-PRO-KEY');
+    await page.getByRole('button', { name: 'Activate Pro', exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector('dialog.sg-pro-dialog[open]'));
+
+    // This Guide Settings stays open underneath with Pro unlocked; upload logo -> verify 1-click "Use logo color" pill
     await page.locator('input[data-testid="brand-logo-input"]').setInputFiles(logoPath);
     await page.waitForSelector('[data-testid="use-logo-color-btn"]');
     await page.locator('[data-testid="use-logo-color-btn"]').click();
@@ -897,6 +983,20 @@ describe('Playwright E2E - Web Editor & Exported Standalone HTML Viewer', () => 
     await page.locator('[data-testid="export-brand-kit-btn"]').click();
     const kitDownload = await kitDownloadPromise;
     assert.ok(kitDownload.suggestedFilename().endsWith('.stepguide-kit.json'));
+
+    // 5. Verify Pro DOCX and PPTX exports download cleanly with brand & diagrams
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    const docxDlPromise = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Export Word Document (.docx)' }).click();
+    const docxDl = await docxDlPromise;
+    assert.ok(docxDl.suggestedFilename().endsWith('.docx'));
+
+    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    const pptxDlPromise = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Export PowerPoint Slides (.pptx)' }).click();
+    const pptxDl = await pptxDlPromise;
+    assert.ok(pptxDl.suggestedFilename().endsWith('.pptx'));
 
     assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join('; ')}`);
     await context.close();
@@ -1025,6 +1125,263 @@ describe('Playwright E2E - Web Editor & Exported Standalone HTML Viewer', () => 
     assert.equal(await page.locator('.sg-step-title').textContent(), 'Configure v1 [prod]');
     assert.ok((await page.locator('.sg-callout-warning').textContent())?.includes('Double-check prod keys.'));
     assert.ok((await page.locator('.sg-wdg-checklist').textContent())?.includes('Verify TLS cert'));
+
+    assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join('; ')}`);
+    await context.close();
+  });
+
+  it('verifies v0.5.0 Watermarked Pro Preview, Parameterized Runbooks ({{VAR}}), Reusable Redaction Masks, Compliance Receipt, and Multi-Shot Capture Overlay', async () => {
+    const context = await browser.newContext({
+      viewport: { width: 1360, height: 860 },
+      acceptDownloads: true,
+    });
+    const page = await context.newPage();
+    const pageErrors = [];
+    page.on('pageerror', err => pageErrors.push(err.message));
+
+    // Mock getDisplayMedia with a synthetic live Canvas MediaStream so Single Tab Snapshot & Multi-Shot Capture run deterministically in headless Chromium
+    await page.addInitScript(() => {
+      const origMediaDevices = navigator.mediaDevices || {};
+      const mockGetDisplayMedia = async () => {
+        const c = document.createElement('canvas');
+        c.width = 640;
+        c.height = 360;
+        const ctx = c.getContext('2d');
+        if (ctx) {
+          // Simulate Wayland/Chrome initial blank black frame for 180ms before real pixels arrive
+          ctx.fillStyle = '#000000';
+          ctx.fillRect(0, 0, 640, 360);
+        }
+        const stream = c.captureStream(15);
+        window.setTimeout(() => {
+          if (ctx) {
+            ctx.fillStyle = '#1e293b';
+            ctx.fillRect(0, 0, 640, 360);
+            ctx.fillStyle = '#ea580c';
+            ctx.fillRect(60, 80, 220, 90);
+          }
+        }, 180);
+        window.__sgLastMockStream = stream;
+        return stream;
+      };
+      try {
+        Object.defineProperty(navigator, 'mediaDevices', {
+          configurable: true,
+          value: { ...origMediaDevices, getDisplayMedia: mockGetDisplayMedia },
+        });
+      } catch {
+        // Fallback if mediaDevices is already writable
+        navigator.mediaDevices.getDisplayMedia = mockGetDisplayMedia;
+      }
+    });
+
+    await page.goto(`${baseUrl}/index.html`, { waitUntil: 'networkidle' });
+    await page.getByRole('button', { name: /New Blank Guide/i }).click();
+    await page.waitForSelector('.sg-editor-header');
+
+    // 0. Single Tab Snapshot must wait past initial black frame and capture non-black pixels
+    await page.locator('[data-testid="capture-menu-btn"]').click();
+    await page.getByRole('button', { name: /Single Tab Snapshot/ }).click();
+    await page.waitForSelector('.sg-stage-img');
+    const isCapturedImageNonBlack = await page.locator('.sg-stage-img').evaluate(async img => {
+      const el = img;
+      if (!el.complete) {
+        await new Promise(res => {
+          el.onload = res;
+          el.onerror = res;
+        });
+      }
+      const c = document.createElement('canvas');
+      c.width = 32;
+      c.height = 18;
+      const ctx = c.getContext('2d');
+      ctx.drawImage(el, 0, 0, 32, 18);
+      const data = ctx.getImageData(0, 0, 32, 18).data;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] > 10 || data[i + 1] > 10 || data[i + 2] > 10) return true;
+      }
+      return false;
+    });
+    assert.equal(isCapturedImageNonBlack, true, 'Single Tab Snapshot must not return a black frame');
+
+    // 1. Multi-Shot Screen Capture Overlay: Auto-Snap ON by default, live video preview visible, snap 3 steps free, limit banner appears visibly, 4th snap prompts Pro, browser Stop sharing commits 3 steps
+    await page.locator('[data-testid="capture-menu-btn"]').click();
+    await page.locator('[data-testid="multishot-capture-btn"]').click();
+    await page.waitForSelector('[data-testid="capture-overlay-dock"]');
+    assert.equal(
+      await page.locator('[data-testid="capture-autosnap-checkbox"]').isChecked(),
+      true,
+      'Auto-Snap should be enabled by default so switching tabs/apps captures automatically'
+    );
+    assert.equal(
+      await page.locator('[data-testid="capture-live-preview"]').isVisible(),
+      true,
+      'Live video preview of the shared stream should be visible inside the capture dock'
+    );
+    await page.locator('[data-testid="capture-snap-btn"]').click();
+    await page.locator('[data-testid="capture-snap-btn"]').click();
+    await page.locator('[data-testid="capture-snap-btn"]').click();
+    assert.ok(
+      (await page.locator('[data-testid="capture-snap-count"]').textContent())?.includes('3 steps')
+    );
+    assert.equal(
+      await page.locator('[data-testid="capture-limit-banner"]').isVisible(),
+      true,
+      'Free preview limit banner should appear visibly once 3 steps are captured'
+    );
+
+    // 4th snap in Free mode prompts Pro dialog
+    await page.locator('[data-testid="capture-snap-btn"]').click();
+    assert.ok(
+      await page.locator('#sg-pro-title').isVisible(),
+      'Snapping step 4 in Free mode should prompt Pro dialog'
+    );
+    await page.locator('dialog.sg-pro-dialog button[aria-label="Close dialog"]').click();
+    await page.waitForFunction(() => !document.querySelector('dialog.sg-pro-dialog[open]'));
+
+    // Simulate clicking browser's built-in "Stop sharing" button (fires track 'ended' event) and verify all 3 snapped steps append cleanly (total 4 image steps)
+    await page.evaluate(() => {
+      const track = window.__sgLastMockStream?.getVideoTracks?.()[0];
+      if (track) track.dispatchEvent(new Event('ended'));
+    });
+    await page.waitForFunction(
+      () => document.querySelectorAll('.sg-step-list .sg-step-item-title').length >= 4
+    );
+
+    // 2. Author {{COMPANY_NAME}} and {{VPN_HOST}} placeholders and test Free Watermarked Pro Preview
+    await page.locator('input[aria-label="Guide title"]').fill('VPN Setup for {{COMPANY_NAME}}');
+    await page.locator('.sg-stage-title-input').fill('Connect to {{VPN_HOST}}');
+
+    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    await page.waitForSelector('[data-testid="export-vars-box"]');
+    await page.locator('[data-testid="pro-preview-toggle"]').check();
+    await page.locator('[data-testid="export-var-COMPANY_NAME"]').fill('Northwind');
+    await page.locator('[data-testid="export-var-VPN_HOST"]').fill('vpn.northwind.example');
+
+    const previewDocxPromise = page.waitForEvent('download');
+    await page.getByRole('button', { name: /Preview Word Document/ }).click();
+    const previewDocx = await previewDocxPromise;
+    assert.ok(previewDocx.suggestedFilename().endsWith('-preview.docx'));
+    const previewDocxPath = path.join(os.tmpdir(), `e2e-${Date.now()}-${previewDocx.suggestedFilename()}`);
+    await previewDocx.saveAs(previewDocxPath);
+    const docxAscii = fs.readFileSync(previewDocxPath).toString('latin1');
+    fs.rmSync(previewDocxPath, { force: true });
+    assert.ok(docxAscii.includes('Northwind'), 'Watermarked DOCX preview must substitute {{COMPANY_NAME}}');
+    assert.ok(
+      docxAscii.includes('STEP GUIDE STUDIO - PRO PREVIEW'),
+      'Watermarked DOCX preview must stamp preview watermark'
+    );
+
+    // 3. Activate Pro and test Reusable Redaction Masks (Apply All), Brand Kit Variables, Watermark & Compliance Receipt
+    await page.route('https://api.polar.sh/v1/customer-portal/license-keys/validate', route =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          id: 'lic-v050-e2e',
+          display_key: 'SGS-V050-E2E',
+          status: 'granted',
+          limit_activations: 5,
+          created_at: '2026-12-09T12:00:00Z',
+          customer: { name: 'V050 Tester' },
+        }),
+      })
+    );
+    await page.getByRole('button', { name: 'More options and settings' }).click();
+    await page.getByRole('button', { name: /Step Guide Studio Pro/ }).click();
+    await page.locator('.sg-pro-key-form textarea').fill('SGS-V050-E2E-KEY');
+    await page.getByRole('button', { name: 'Activate Pro', exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector('dialog.sg-pro-dialog[open]'));
+
+    // Apply built-in Browser Header Redaction Mask across all image steps
+    await page.locator('.sg-mask-details summary').click();
+    await page.locator('[data-testid="apply-mask-builtin-browser-header"]').click();
+    await page.waitForFunction(
+      () => document.querySelectorAll('[aria-label^="Redaction region"]').length === 1
+    );
+    assert.ok(
+      await page.getByRole('button', { name: /Lock In All Hidden Areas \(4\)/ }).isVisible(),
+      'Applying reusable mask must add hidden areas across all 4 captured screenshot steps'
+    );
+
+    // Save Brand Kit with default runbook variables
+    await page.getByRole('button', { name: 'This guide settings' }).click();
+    await page.waitForSelector('dialog[open]');
+    await page.locator('summary:has-text("Runbook Variables for Brand Kit")').click();
+    await page
+      .locator('[data-testid="brand-kit-vars-input"]')
+      .fill('COMPANY_NAME=Contoso Ltd\nVPN_HOST=vpn.contoso.example');
+    await page.locator('input[placeholder="e.g. Acme Client Kit"]').fill('Contoso Kit');
+    await page.locator('[data-testid="save-brand-kit-btn"]').click();
+    await page.keyboard.press('Escape');
+
+    // Export HTML with Brand Kit 1-click variable fill + Confidentiality Watermark + Compliance Receipt
+    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    await page.waitForSelector('[data-testid="fill-vars-from-kit-btn"]');
+    await page.locator('[data-testid="fill-vars-from-kit-btn"]').first().click();
+    assert.equal(await page.locator('[data-testid="export-var-COMPANY_NAME"]').inputValue(), 'Contoso Ltd');
+
+    await page.locator('[data-testid="export-watermark-checkbox"]').check();
+    await page.locator('[data-testid="export-compliance-receipt-checkbox"]').check();
+
+    const downloads = [];
+    page.on('download', dl => downloads.push(dl));
+    await page.getByRole('button', { name: 'Export Single-File Interactive HTML' }).click();
+    await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+    await page.waitForTimeout(250);
+
+    const names = downloads.map(d => d.suggestedFilename());
+    assert.ok(
+      names.some(n => n.endsWith('.html')),
+      `Expected HTML download, got: ${names.join(', ')}`
+    );
+    assert.ok(
+      names.some(n => n.endsWith('.compliance-receipt.json')),
+      `Expected compliance receipt download, got: ${names.join(', ')}`
+    );
+
+    // 4. Left sidebar keyboard navigation (ArrowUp/ArrowDown), Shift multi-select, and multi-step Delete + Undo
+    const sidebarStepBtns = page.locator('.sg-step-list .sg-step-select-btn');
+    assert.equal(await sidebarStepBtns.count(), 4);
+    await sidebarStepBtns.nth(0).click();
+    assert.equal(await sidebarStepBtns.nth(0).getAttribute('aria-current'), 'step');
+
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await sidebarStepBtns.nth(1).getAttribute('aria-current'), 'step');
+    await page.keyboard.press('ArrowUp');
+    assert.equal(await sidebarStepBtns.nth(0).getAttribute('aria-current'), 'step');
+
+    // Shift+ArrowDown twice selects steps 1, 2, 3
+    await page.keyboard.press('Shift+ArrowDown');
+    await page.keyboard.press('Shift+ArrowDown');
+    await page.waitForSelector('[data-testid="step-multiselect-bar"]');
+    assert.equal(
+      await page.locator('.sg-step-list li[data-multi-selected="true"]').count(),
+      3,
+      'Shift+ArrowDown twice should select 3 steps'
+    );
+
+    // Press Delete to remove all 3 selected steps in one atomic action, leaving 1 step
+    await page.keyboard.press('Delete');
+    await page.waitForFunction(
+      () => document.querySelectorAll('.sg-step-list .sg-step-select-btn').length === 1
+    );
+
+    // Ctrl+Z restores all 3 deleted steps in one undo
+    await page.keyboard.press('Control+z');
+    await page.waitForFunction(
+      () => document.querySelectorAll('.sg-step-list .sg-step-select-btn').length === 4
+    );
+
+    // Shift+Click range selection + Delete button in multi-select bar
+    await sidebarStepBtns.nth(1).click();
+    await sidebarStepBtns.nth(3).click({ modifiers: ['Shift'] });
+    await page.waitForSelector('[data-testid="delete-selected-steps-btn"]');
+    assert.equal(await page.locator('.sg-step-list li[data-multi-selected="true"]').count(), 3);
+    await page.locator('[data-testid="delete-selected-steps-btn"]').click();
+    await page.waitForFunction(
+      () => document.querySelectorAll('.sg-step-list .sg-step-select-btn').length === 1
+    );
 
     assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join('; ')}`);
     await context.close();

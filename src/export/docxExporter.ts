@@ -18,6 +18,7 @@ import {
   canonicalizeStepGuide,
   formatBytes,
 } from '../core/schema.js';
+import { readImageDimensionsFromBytes } from '../media/imageDimensions.js';
 import { UnbakedRedactionError, findUnbakedRedactionStepIds } from './htmlExporter.js';
 import {
   type ZipEntry,
@@ -29,6 +30,7 @@ import {
 export interface DocxExportOptions {
   allowUnbakedRedactions?: boolean;
   hideAttribution?: boolean;
+  watermarkText?: string;
 }
 
 interface EmbeddedImage {
@@ -97,7 +99,20 @@ function parseEmbeddableImage(
   };
 }
 
-function pXml(text: string, opts?: { bold?: boolean; italic?: boolean; sizeHalfPt?: number; colorHex?: string; spacingAfter?: number; shadeHex?: string; mono?: boolean }): string {
+function pXml(
+  text: string,
+  opts?: {
+    styleId?: 'Title' | 'Heading1' | 'Heading2';
+    bold?: boolean;
+    italic?: boolean;
+    sizeHalfPt?: number;
+    colorHex?: string;
+    spacingAfter?: number;
+    spacingBefore?: number;
+    shadeHex?: string;
+    mono?: boolean;
+  }
+): string {
   const rPrParts: string[] = [];
   if (opts?.bold) rPrParts.push('<w:b/>');
   if (opts?.italic) rPrParts.push('<w:i/>');
@@ -112,8 +127,13 @@ function pXml(text: string, opts?: { bold?: boolean; italic?: boolean; sizeHalfP
   }
 
   const pPrParts: string[] = [];
-  if (opts?.spacingAfter !== undefined) {
-    pPrParts.push(`<w:spacing w:after="${opts.spacingAfter}"/>`);
+  if (opts?.styleId) {
+    pPrParts.push(`<w:pStyle w:val="${opts.styleId}"/>`);
+  }
+  if (opts?.spacingAfter !== undefined || opts?.spacingBefore !== undefined) {
+    const beforeAttr = opts?.spacingBefore !== undefined ? ` w:before="${opts.spacingBefore}"` : '';
+    const afterAttr = opts?.spacingAfter !== undefined ? ` w:after="${opts.spacingAfter}"` : '';
+    pPrParts.push(`<w:spacing${beforeAttr}${afterAttr}/>`);
   }
   if (opts?.shadeHex) {
     pPrParts.push(`<w:shd w:val="clear" w:color="auto" w:fill="${opts.shadeHex.replace('#', '')}"/>`);
@@ -130,6 +150,51 @@ function pXml(text: string, opts?: { bold?: boolean; italic?: boolean; sizeHalfP
     .join('');
 
   return `<w:p>${pPr}<w:r>${rPr}${runs}</w:r></w:p>`;
+}
+
+function buildWordTableXml(
+  headers: readonly (readonly MdInlineNode[])[],
+  rows: readonly (readonly (readonly MdInlineNode[])[])[],
+  accentHex: string
+): string {
+  const colCount = Math.max(1, headers.length);
+  const cellWidth = Math.floor(9360 / colCount);
+  const makeCell = (text: string, isHeader: boolean) => {
+    const shade = isHeader ? 'f1f5f9' : 'ffffff';
+    const color = isHeader ? accentHex : '1e293b';
+    return `<w:tc><w:tcPr><w:tcW w:w="${cellWidth}" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="${shade}"/><w:tcMar><w:top w:w="80" w:type="dxa"/><w:left w:w="110" w:type="dxa"/><w:bottom w:w="80" w:type="dxa"/><w:right w:w="110" w:type="dxa"/></w:tcMar></w:tcPr>${pXml(text, { bold: isHeader, sizeHalfPt: 19, colorHex: color, spacingAfter: 0 })}</w:tc>`;
+  };
+  const headerRow = `<w:tr>${headers.map(h => makeCell(inlineNodesToText(h), true)).join('')}</w:tr>`;
+  const bodyRows = rows
+    .map(row => {
+      const cells = Array.from({ length: colCount }, (_, i) =>
+        makeCell(row[i] ? inlineNodesToText(row[i]!) : '', false)
+      ).join('');
+      return `<w:tr>${cells}</w:tr>`;
+    })
+    .join('');
+  return `<w:tbl><w:tblPr><w:tblW w:w="9360" w:type="dxa"/><w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="cbd5e1"/><w:left w:val="single" w:sz="4" w:space="0" w:color="cbd5e1"/><w:bottom w:val="single" w:sz="4" w:space="0" w:color="cbd5e1"/><w:right w:val="single" w:sz="4" w:space="0" w:color="cbd5e1"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="e2e8f0"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="e2e8f0"/></w:tblBorders></w:tblPr>${headerRow}${bodyRows}</w:tbl>`;
+}
+
+function parseLogoImage(src: string): EmbeddedImage | null {
+  const match = /^data:(image\/png|image\/jpeg);base64,([A-Za-z0-9+/=]+)$/.exec(src.trim());
+  if (!match || !match[1] || !match[2]) return null;
+  const contentType = match[1] as 'image/png' | 'image/jpeg';
+  const ext = contentType === 'image/png' ? 'png' : 'jpeg';
+  const bytes = decodeBase64ToBytes(match[2]);
+  const dims = readImageDimensionsFromBytes(bytes, contentType);
+  const maxWidthEmu = 1645920; // ~1.8 in
+  const maxHeightEmu = 548640; // ~0.6 in
+  const scale = Math.min(maxWidthEmu / dims.width, maxHeightEmu / dims.height);
+  return {
+    relId: 'rIdLogo',
+    filename: `brand-logo.${ext}`,
+    ext,
+    contentType,
+    bytes,
+    widthEmu: Math.max(1, Math.round(dims.width * scale)),
+    heightEmu: Math.max(1, Math.round(dims.height * scale)),
+  };
 }
 
 function imageParagraphXml(img: EmbeddedImage, docPrId: number, alt: string): string {
@@ -282,8 +347,34 @@ export function exportGuideToDocxBytes(
   const bodyParts: string[] = [];
   const images: EmbeddedImage[] = [];
 
-  // Title & Metadata header
-  bodyParts.push(pXml(canonical.title, { bold: true, sizeHalfPt: 40, colorHex: '0f172a', spacingAfter: 80 }));
+  // Optional watermark / confidentiality banner + brand logo + Title & Metadata header
+  if (options.watermarkText?.trim()) {
+    bodyParts.push(
+      pXml(options.watermarkText.trim().slice(0, 80).toUpperCase(), {
+        bold: true,
+        sizeHalfPt: 18,
+        colorHex: '9a3412',
+        shadeHex: 'ffedd5',
+        spacingAfter: 120,
+      })
+    );
+  }
+  if (canonical.brand?.logoSrc) {
+    const logoImg = parseLogoImage(canonical.brand.logoSrc);
+    if (logoImg) {
+      images.push(logoImg);
+      bodyParts.push(imageParagraphXml(logoImg, images.length, 'Brand Logo'));
+    }
+  }
+  bodyParts.push(
+    pXml(canonical.title, {
+      styleId: 'Title',
+      bold: true,
+      sizeHalfPt: 40,
+      colorHex: '0f172a',
+      spacingAfter: 80,
+    })
+  );
   if (canonical.subtitle) {
     bodyParts.push(pXml(canonical.subtitle, { italic: true, sizeHalfPt: 22, colorHex: '475569', spacingAfter: 120 }));
   }
@@ -298,9 +389,11 @@ export function exportGuideToDocxBytes(
     const stepNum = idx + 1;
     bodyParts.push(
       pXml(`Step ${stepNum}: ${step.title}`, {
+        styleId: 'Heading1',
         bold: true,
         sizeHalfPt: 28,
         colorHex: accentHex,
+        spacingBefore: 160,
         spacingAfter: 100,
       })
     );
@@ -380,8 +473,10 @@ export function exportGuideToDocxBytes(
         if (block.type === 'heading') {
           bodyParts.push(
             pXml(inlineNodesToText(block.children), {
+              styleId: 'Heading2',
               bold: true,
               sizeHalfPt: 22,
+              spacingBefore: 100,
               spacingAfter: 80,
             })
           );
@@ -418,12 +513,8 @@ export function exportGuideToDocxBytes(
             pXml(text, { italic: true, sizeHalfPt: 20, colorHex: '475569', shadeHex: 'f8fafc', spacingAfter: 100 })
           );
         } else if (block.type === 'table') {
-          const headerLine = block.headers.map(h => inlineNodesToText(h)).join(' | ');
-          bodyParts.push(pXml(headerLine, { bold: true, sizeHalfPt: 19, shadeHex: 'f1f5f9', spacingAfter: 40 }));
-          for (const row of block.rows) {
-            const rowLine = row.map(cell => inlineNodesToText(cell)).join(' | ');
-            bodyParts.push(pXml(rowLine, { sizeHalfPt: 19, colorHex: '334155', spacingAfter: 40 }));
-          }
+          bodyParts.push(buildWordTableXml(block.headers, block.rows, accentHex));
+          bodyParts.push(pXml('', { spacingAfter: 80 }));
         }
       }
     }
@@ -487,6 +578,32 @@ export function exportGuideToDocxBytes(
   </w:body>
 </w:document>`;
 
+  const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:style w:type="paragraph" w:default="1" w:styleId="Normal">
+    <w:name w:val="Normal"/>
+    <w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:sz w:val="21"/><w:color w:val="1e293b"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Title">
+    <w:name w:val="Title"/>
+    <w:basedOn w:val="Normal"/>
+    <w:pPr><w:outlineLvl w:val="0"/></w:pPr>
+    <w:rPr><w:b/><w:sz w:val="40"/><w:color w:val="0f172a"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Heading1">
+    <w:name w:val="heading 1"/>
+    <w:basedOn w:val="Normal"/>
+    <w:pPr><w:keepNext/><w:outlineLvl w:val="0"/></w:pPr>
+    <w:rPr><w:b/><w:sz w:val="28"/><w:color w:val="${accentHex}"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Heading2">
+    <w:name w:val="heading 2"/>
+    <w:basedOn w:val="Normal"/>
+    <w:pPr><w:keepNext/><w:outlineLvl w:val="1"/></w:pPr>
+    <w:rPr><w:b/><w:sz w:val="22"/><w:color w:val="0f172a"/></w:rPr>
+  </w:style>
+</w:styles>`;
+
   const hasPng = images.some(i => i.ext === 'png');
   const hasJpeg = images.some(i => i.ext === 'jpeg');
   const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -496,6 +613,7 @@ export function exportGuideToDocxBytes(
   ${hasPng ? '<Default Extension="png" ContentType="image/png"/>' : ''}
   ${hasJpeg ? '<Default Extension="jpeg" ContentType="image/jpeg"/>' : ''}
   <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+  <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
 </Types>`;
 
   const rootRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -505,6 +623,7 @@ export function exportGuideToDocxBytes(
 
   const docRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
   ${images
     .map(
       img =>
@@ -517,6 +636,7 @@ export function exportGuideToDocxBytes(
     { name: '[Content_Types].xml', data: TEXT_ENCODER.encode(contentTypesXml) },
     { name: '_rels/.rels', data: TEXT_ENCODER.encode(rootRelsXml) },
     { name: 'word/document.xml', data: TEXT_ENCODER.encode(documentXml) },
+    { name: 'word/styles.xml', data: TEXT_ENCODER.encode(stylesXml) },
     { name: 'word/_rels/document.xml.rels', data: TEXT_ENCODER.encode(docRelsXml) },
     ...images.map(img => ({ name: `word/media/${img.filename}`, data: img.bytes })),
   ];

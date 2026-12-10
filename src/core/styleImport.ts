@@ -3,6 +3,7 @@
  * and shareable `.stepguide-kit.json` serializer / validator.
  */
 
+import { sanitizeRunbookVariablesMap } from './runbookVars.js';
 import { isSafeHref } from './safeMarkdown.js';
 import type { GuideBrand, GuideThemeId } from './schema.js';
 import { GUIDE_THEMES } from './themes.js';
@@ -36,6 +37,7 @@ export interface StepGuideBrandKitFile {
   exportedAt: string;
   theme?: GuideThemeId;
   brand: GuideBrand;
+  variables?: Record<string, string>;
 }
 
 export interface ValidatedBrandKitImport {
@@ -44,6 +46,7 @@ export interface ValidatedBrandKitImport {
     name: string;
     brand: GuideBrand;
     theme?: GuideThemeId;
+    variables?: Record<string, string>;
   };
   errors: string[];
   warnings: string[];
@@ -358,7 +361,8 @@ export function sanitizeBrandLogoSrc(raw: string): { src: string; modified: bool
 export function serializeBrandKitFile(
   name: string,
   brand: GuideBrand,
-  theme?: GuideThemeId
+  theme?: GuideThemeId,
+  variables?: Readonly<Record<string, string>>
 ): string {
   const cleanBrand: GuideBrand = {};
   if (brand.accentColor) {
@@ -382,6 +386,8 @@ export function serializeBrandKitFile(
     cleanBrand.ctaUrl = brand.ctaUrl.trim();
   }
 
+  const cleanVars = sanitizeRunbookVariablesMap(variables);
+
   const payload: StepGuideBrandKitFile = {
     schemaVersion: STEPGUIDE_KIT_SCHEMA_VERSION,
     type: STEPGUIDE_KIT_FILE_TYPE,
@@ -389,6 +395,7 @@ export function serializeBrandKitFile(
     exportedAt: new Date().toISOString(),
     ...(theme && theme in GUIDE_THEMES ? { theme } : {}),
     brand: cleanBrand,
+    ...(Object.keys(cleanVars).length > 0 ? { variables: cleanVars } : {}),
   };
   return `${JSON.stringify(payload, null, 2)}\n`;
 }
@@ -479,12 +486,16 @@ export function validateBrandKitImport(raw: unknown): ValidatedBrandKitImport {
     }
   }
 
-  const hasAnyBrandValue = Object.keys(brand).length > 0 || theme !== undefined;
+  const cleanVars = sanitizeRunbookVariablesMap(obj.variables);
+  const variables = Object.keys(cleanVars).length > 0 ? cleanVars : undefined;
+
+  const hasAnyBrandValue =
+    Object.keys(brand).length > 0 || theme !== undefined || variables !== undefined;
   if (!hasAnyBrandValue) {
     return {
       valid: false,
       errors: [
-        'No valid brand properties found in file (expected accentColor, logoSrc, footerText, ctaLabel, ctaUrl, or theme).',
+        'No valid brand properties found in file (expected accentColor, logoSrc, footerText, ctaLabel, ctaUrl, theme, or variables).',
       ],
       warnings,
     };
@@ -492,7 +503,7 @@ export function validateBrandKitImport(raw: unknown): ValidatedBrandKitImport {
 
   return {
     valid: true,
-    kit: { name, brand, theme },
+    kit: { name, brand, theme, ...(variables ? { variables } : {}) },
     errors,
     warnings,
   };

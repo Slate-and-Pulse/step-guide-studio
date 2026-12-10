@@ -19,10 +19,11 @@ export interface StudioHostAdapter {
   exportHtml?: (
     bakedGuide: StepGuideV1,
     defaultMode: ViewMode,
-    password?: string
+    password?: string,
+    watermarkText?: string
   ) => Promise<void>;
-  exportDocx?: (bakedGuide: StepGuideV1) => Promise<void>;
-  exportPptx?: (bakedGuide: StepGuideV1) => Promise<void>;
+  exportDocx?: (bakedGuide: StepGuideV1, watermarkText?: string) => Promise<void>;
+  exportPptx?: (bakedGuide: StepGuideV1, watermarkText?: string) => Promise<void>;
   exportMarkdown?: (bakedGuide: StepGuideV1, inlineImages: boolean) => Promise<void>;
   copyText?: (text: string) => Promise<boolean>;
   openFileRef?: (fileRef: StepFileRef) => Promise<void> | void;

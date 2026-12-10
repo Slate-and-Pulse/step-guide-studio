@@ -14,6 +14,8 @@ import {
   canonicalizeStepGuide,
   formatBytes,
 } from '../core/schema.js';
+import { GUIDE_THEMES, getThemeCssVars } from '../core/themes.js';
+import { readImageDimensionsFromBytes } from '../media/imageDimensions.js';
 import { UnbakedRedactionError, findUnbakedRedactionStepIds } from './htmlExporter.js';
 import {
   type ZipEntry,
@@ -25,6 +27,7 @@ import {
 export interface PptxExportOptions {
   allowUnbakedRedactions?: boolean;
   hideAttribution?: boolean;
+  watermarkText?: string;
 }
 
 interface SlideImage {
@@ -129,10 +132,19 @@ type SlideTextLine = {
   mono?: boolean;
 };
 
+function stripHashHex(color: string | undefined, fallback: string): string {
+  const trimmed = (color ?? '').trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) return trimmed.slice(1);
+  return fallback;
+}
+
 function appendWidgetPptxLines(
   widget: StepWidget,
   bodyLines: SlideTextLine[],
-  accentHex: string
+  accentHex: string,
+  textHex: string,
+  mutedHex: string,
+  greenHex: string
 ): void {
   switch (widget.type) {
     case 'attachment':
@@ -140,19 +152,19 @@ function appendWidgetPptxLines(
         text: `Attachment: ${widget.filename} (${formatBytes(widget.sizeBytes)})`,
         sizePt: 11,
         bold: true,
-        colorHex: '0f172a',
+        colorHex: textHex,
       });
       break;
     case 'checklist':
       if (widget.heading?.trim()) {
-        bodyLines.push({ text: widget.heading.trim(), sizePt: 12, bold: true, colorHex: '0f172a' });
+        bodyLines.push({ text: widget.heading.trim(), sizePt: 12, bold: true, colorHex: textHex });
       }
-      for (const item of widget.items.slice(0, 6)) {
+      for (const item of widget.items.slice(0, 8)) {
         if (!item.text.trim()) continue;
         bodyLines.push({
           text: `${item.checked ? '[x]' : '[ ]'} ${item.text.trim()}`,
           sizePt: 11,
-          colorHex: '1e293b',
+          colorHex: textHex,
         });
       }
       break;
@@ -161,35 +173,35 @@ function appendWidgetPptxLines(
         text: `${widget.title || 'Message Template'}:`,
         sizePt: 12,
         bold: true,
-        colorHex: '0f172a',
+        colorHex: textHex,
       });
-      for (const ln of widget.body.split('\n').slice(0, 4)) {
-        if (ln.trim()) bodyLines.push({ text: ln.trim(), sizePt: 11, colorHex: '334155' });
+      for (const ln of widget.body.split('\n').slice(0, 5)) {
+        if (ln.trim()) bodyLines.push({ text: ln.trim(), sizePt: 11, colorHex: mutedHex });
       }
       break;
     case 'quiz': {
-      bodyLines.push({ text: `Quiz: ${widget.question}`, sizePt: 12, bold: true, colorHex: '0f172a' });
+      bodyLines.push({ text: `Quiz: ${widget.question}`, sizePt: 12, bold: true, colorHex: textHex });
       const correct = widget.options.find(o => o.id === widget.correctOptionId);
       if (correct) {
         bodyLines.push({
           text: `Answer: ${correct.label}`,
           sizePt: 11,
           bold: true,
-          colorHex: '047857',
+          colorHex: greenHex,
         });
       }
       break;
     }
     case 'accordion':
-      for (const item of widget.items.slice(0, 3)) {
+      for (const item of widget.items.slice(0, 4)) {
         if (!item.title.trim()) continue;
         const plain = item.bodyMarkdown.trim()
-          ? ` - ${stripMarkdownToPlainText(item.bodyMarkdown).slice(0, 120)}`
+          ? ` - ${stripMarkdownToPlainText(item.bodyMarkdown).slice(0, 140)}`
           : '';
         bodyLines.push({
           text: `${item.title.trim()}${plain}`,
           sizePt: 11,
-          colorHex: '334155',
+          colorHex: mutedHex,
         });
       }
       break;
@@ -218,10 +230,20 @@ export function exportGuideToPptxBytes(
   }
 
   const canonical = canonicalizeStepGuide(guide);
-  const accentHex =
-    canonical.brand?.accentColor && /^#[0-9a-fA-F]{6}$/.test(canonical.brand.accentColor)
-      ? canonical.brand.accentColor.slice(1)
-      : 'ea580c';
+  const themeVars = getThemeCssVars(
+    GUIDE_THEMES[canonical.theme] ? canonical.theme : 'paper-light',
+    canonical.brand?.accentColor
+  );
+  const bgHex = stripHashHex(themeVars['--sg-bg'], 'f8fafc');
+  const surfaceHex = stripHashHex(themeVars['--sg-surface'], 'ffffff');
+  const textHex = stripHashHex(themeVars['--sg-text'], '0f172a');
+  const mutedHex = stripHashHex(themeVars['--sg-text-muted'], '64748b');
+  const codeBgHex = stripHashHex(themeVars['--sg-code-bg'], 'f1f5f9');
+  const greenHex = stripHashHex(themeVars['--sg-green'], '047857');
+  const accentHex = stripHashHex(
+    canonical.brand?.accentColor ?? themeVars['--sg-accent'],
+    'ea580c'
+  );
   const hideAttr = options.hideAttribution ?? Boolean(canonical.brand?.hideAttribution);
   const footerLine = canonical.brand?.footerText
     ? canonical.brand.footerText
@@ -232,36 +254,89 @@ export function exportGuideToPptxBytes(
   const entries: ZipEntry[] = [];
   const slideFiles: Array<{ index: number; image?: SlideImage }> = [];
 
-  // Slide 1: Cover Slide
+  // Slide 1: Cover Slide (with optional brand logo)
+  let coverLogo: SlideImage | undefined;
+  if (canonical.brand?.logoSrc) {
+    const logoMatch = /^data:(image\/png|image\/jpeg);base64,([A-Za-z0-9+/=]+)$/.exec(
+      canonical.brand.logoSrc.trim()
+    );
+    if (logoMatch && logoMatch[1] && logoMatch[2]) {
+      const logoBytes = decodeBase64ToBytes(logoMatch[2]);
+      const logoDims = readImageDimensionsFromBytes(
+        logoBytes,
+        logoMatch[1] as 'image/png' | 'image/jpeg'
+      );
+      const parsedLogo = parseSlideImage(
+        canonical.brand.logoSrc,
+        logoDims.width,
+        logoDims.height,
+        1,
+        720000,
+        540000,
+        2200000,
+        760000
+      );
+      if (parsedLogo) {
+        coverLogo = { ...parsedLogo, filename: `cover-logo.${parsedLogo.ext}`, x: 720000 };
+        entries.push({ name: `ppt/media/${coverLogo.filename}`, data: coverLogo.bytes });
+      }
+    }
+  }
+
   const coverLines: Array<{ text: string; sizePt: number; bold?: boolean; colorHex?: string }> = [
-    { text: canonical.title, sizePt: 36, bold: true, colorHex: '0f172a' },
+    { text: canonical.title, sizePt: 36, bold: true, colorHex: textHex },
   ];
   if (canonical.subtitle) {
-    coverLines.push({ text: canonical.subtitle, sizePt: 18, colorHex: '475569' });
+    coverLines.push({ text: canonical.subtitle, sizePt: 18, colorHex: mutedHex });
   }
   const metaParts: string[] = [`${canonical.steps.length} steps`, `Updated ${canonical.updatedAt.slice(0, 10)}`];
   if (canonical.author) metaParts.unshift(`By ${canonical.author}`);
-  coverLines.push({ text: metaParts.join('  |  '), sizePt: 13, colorHex: '64748b' });
+  coverLines.push({ text: metaParts.join('  |  '), sizePt: 13, colorHex: mutedHex });
+
+  const watermarkLabel = options.watermarkText?.trim().slice(0, 80).toUpperCase() || '';
 
   const coverShapes = [
     textBoxXml(2, 'AccentBar', 0, 0, SLIDE_W, 180000, [{ text: '', sizePt: 8 }], accentHex),
-    textBoxXml(3, 'CoverTitle', 720000, 1800000, SLIDE_W - 1440000, 3200000, coverLines),
+    ...(coverLogo ? [picXml(5, 'BrandLogo', 'rId2', coverLogo)] : []),
+    ...(watermarkLabel
+      ? [
+          textBoxXml(
+            6,
+            'WatermarkStamp',
+            SLIDE_W - 4300000,
+            260000,
+            3760000,
+            360000,
+            [{ text: watermarkLabel, sizePt: 10, bold: true, colorHex: '9a3412' }],
+            'ffedd5'
+          ),
+        ]
+      : []),
+    textBoxXml(3, 'CoverTitle', 720000, coverLogo ? 1950000 : 1800000, SLIDE_W - 1440000, 3200000, coverLines),
     ...(footerLine
-      ? [textBoxXml(4, 'CoverFooter', 720000, SLIDE_H - 580000, SLIDE_W - 1440000, 360000, [{ text: footerLine, sizePt: 10, colorHex: '64748b' }])]
+      ? [textBoxXml(4, 'CoverFooter', 720000, SLIDE_H - 580000, SLIDE_W - 1440000, 360000, [{ text: footerLine, sizePt: 10, colorHex: mutedHex }])]
       : []),
   ].join('\n');
 
   entries.push({
     name: 'ppt/slides/slide1.xml',
-    data: TEXT_ENCODER.encode(wrapSlideXml(coverShapes, 'ffffff')),
+    data: TEXT_ENCODER.encode(wrapSlideXml(coverShapes, surfaceHex)),
   });
+  const coverRels = [
+    `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>`,
+    ...(coverLogo
+      ? [
+          `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/${coverLogo.filename}"/>`,
+        ]
+      : []),
+  ].join('');
   entries.push({
     name: 'ppt/slides/_rels/slide1.xml.rels',
     data: TEXT_ENCODER.encode(
-      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>`
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${coverRels}</Relationships>`
     ),
   });
-  slideFiles.push({ index: 1 });
+  slideFiles.push({ index: 1, image: coverLogo });
 
   // Content slides (one per step)
   const stepIndexById = new Map(canonical.steps.map((s, i) => [s.id, i + 1]));
@@ -283,7 +358,7 @@ export function exportGuideToPptxBytes(
         740000,
         [
           { text: `STEP ${stepNum} OF ${canonical.steps.length}`, sizePt: 11, bold: true, colorHex: accentHex },
-          { text: step.title, sizePt: 24, bold: true, colorHex: '0f172a' },
+          { text: step.title, sizePt: 24, bold: true, colorHex: textHex },
         ]
       )
     );
@@ -320,13 +395,13 @@ export function exportGuideToPptxBytes(
     }
     if (step.bodyMarkdown?.trim()) {
       const plain = stripMarkdownToPlainText(step.bodyMarkdown);
-      for (const ln of plain.split('\n').slice(0, 14)) {
-        if (ln.trim()) bodyLines.push({ text: ln.trim(), sizePt: 13, colorHex: '1e293b' });
+      for (const ln of plain.split('\n').slice(0, 22)) {
+        if (ln.trim()) bodyLines.push({ text: ln.trim(), sizePt: 13, colorHex: textHex });
       }
     }
     if (step.codeBlock?.code) {
-      for (const ln of step.codeBlock.code.split('\n').slice(0, 16)) {
-        bodyLines.push({ text: ln || ' ', sizePt: 11, colorHex: '0f172a', mono: true });
+      for (const ln of step.codeBlock.code.split('\n').slice(0, 20)) {
+        bodyLines.push({ text: ln || ' ', sizePt: 11, colorHex: textHex, mono: true });
       }
     }
     const hotspots = step.annotations.filter(a => a.type === 'hotspot' && a.label);
@@ -336,7 +411,7 @@ export function exportGuideToPptxBytes(
           text: `Click (${hs.stepBadge || stepNum}): ${hs.label}`,
           sizePt: 12,
           bold: true,
-          colorHex: '0f172a',
+          colorHex: textHex,
         });
       }
     }
@@ -347,7 +422,7 @@ export function exportGuideToPptxBytes(
       bodyLines.push({ text: `Paths: ${paths}`, sizePt: 12, bold: true, colorHex: accentHex });
     }
     for (const widget of step.widgets ?? []) {
-      appendWidgetPptxLines(widget, bodyLines, accentHex);
+      appendWidgetPptxLines(widget, bodyLines, accentHex, textHex, mutedHex, greenHex);
     }
 
     if (bodyLines.length > 0) {
@@ -362,7 +437,22 @@ export function exportGuideToPptxBytes(
           bw,
           4900000,
           bodyLines,
-          step.codeBlock ? 'f1f5f9' : 'ffffff'
+          step.codeBlock ? codeBgHex : surfaceHex
+        )
+      );
+    }
+
+    if (watermarkLabel) {
+      shapes.push(
+        textBoxXml(
+          nextId++,
+          'SlideWatermark',
+          SLIDE_W - 4300000,
+          240000,
+          3760000,
+          320000,
+          [{ text: watermarkLabel, sizePt: 9, bold: true, colorHex: '9a3412' }],
+          'ffedd5'
         )
       );
     }
@@ -376,14 +466,14 @@ export function exportGuideToPptxBytes(
           SLIDE_H - 460000,
           SLIDE_W - 1080000,
           300000,
-          [{ text: footerLine, sizePt: 9, colorHex: '64748b' }]
+          [{ text: footerLine, sizePt: 9, colorHex: mutedHex }]
         )
       );
     }
 
     entries.push({
       name: `ppt/slides/slide${slideNum}.xml`,
-      data: TEXT_ENCODER.encode(wrapSlideXml(shapes.join('\n'))),
+      data: TEXT_ENCODER.encode(wrapSlideXml(shapes.join('\n'), bgHex)),
     });
 
     const rels = [

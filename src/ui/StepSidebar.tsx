@@ -19,6 +19,7 @@ export interface StepSidebarProps {
   onAddStep: (kind: StepKind) => void;
   onDuplicateStep: (id: string) => void;
   onDeleteStep: (id: string) => void;
+  onDeleteSteps?: (ids: readonly string[]) => void;
   onReorderSteps: (fromIndex: number, toIndex: number) => void;
   onRequestClearGuide?: () => void;
 }
@@ -44,6 +45,7 @@ export function StepSidebar({
   onAddStep,
   onDuplicateStep,
   onDeleteStep,
+  onDeleteSteps,
   onReorderSteps,
   onRequestClearGuide,
 }: StepSidebarProps): JSX.Element {
@@ -51,6 +53,12 @@ export function StepSidebar({
   const [overIndex, setOverIndex] = useState<number | null>(null);
   const [compactMode, setCompactMode] = useState<boolean>(false);
   const [filterQuery, setFilterQuery] = useState<string>('');
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() =>
+    selectedStepId ? new Set([selectedStepId]) : new Set()
+  );
+  const anchorIdRef = useRef<string | null>(selectedStepId);
+  const internalSelectRef = useRef<boolean>(false);
+  const shouldFocusSelectedRef = useRef<boolean>(false);
   const stepListRef = useRef<HTMLOListElement | null>(null);
 
   useEffect(() => {
@@ -58,9 +66,35 @@ export function StepSidebar({
     setFilterQuery('');
   }, [newlyCreatedStepId]);
 
+  // Synchronize multi-selection when steps are removed or when selection changes externally
+  useEffect(() => {
+    const validIds = new Set(steps.map(s => s.id));
+    if (internalSelectRef.current) {
+      internalSelectRef.current = false;
+      setSelectedIds(prev => {
+        const pruned = new Set([...prev].filter(id => validIds.has(id)));
+        if (selectedStepId && validIds.has(selectedStepId) && pruned.size === 0) {
+          pruned.add(selectedStepId);
+        }
+        return pruned;
+      });
+      return;
+    }
+
+    if (selectedStepId && validIds.has(selectedStepId)) {
+      setSelectedIds(new Set([selectedStepId]));
+      anchorIdRef.current = selectedStepId;
+    } else {
+      setSelectedIds(new Set());
+      anchorIdRef.current = null;
+    }
+  }, [selectedStepId, steps]);
+
   useEffect(() => {
     if (!selectedStepId || !stepListRef.current) return;
     const isNewlyCreated = newlyCreatedStepId === selectedStepId;
+    const shouldFocus = isNewlyCreated || shouldFocusSelectedRef.current;
+    shouldFocusSelectedRef.current = false;
     const raf = requestAnimationFrame(() => {
       const listEl = stepListRef.current;
       if (!listEl) return;
@@ -77,7 +111,7 @@ export function StepSidebar({
         block: isNewlyCreated ? 'center' : 'nearest',
         behavior: 'smooth',
       });
-      if (isNewlyCreated) {
+      if (shouldFocus) {
         const selectBtn = targetLi.querySelector<HTMLButtonElement>('.sg-step-select-btn');
         selectBtn?.focus({ preventScroll: true });
       }
@@ -97,8 +131,155 @@ export function StepSidebar({
       );
     });
 
+  const visibleStepIds = visibleEntries.map(e => e.step.id);
+
+  const selectRangeTo = (targetId: string) => {
+    const anchor =
+      anchorIdRef.current && visibleStepIds.includes(anchorIdRef.current)
+        ? anchorIdRef.current
+        : selectedStepId && visibleStepIds.includes(selectedStepId)
+          ? selectedStepId
+          : targetId;
+    anchorIdRef.current = anchor;
+    const aIdx = visibleStepIds.indexOf(anchor);
+    const tIdx = visibleStepIds.indexOf(targetId);
+    if (aIdx < 0 || tIdx < 0) {
+      setSelectedIds(new Set([targetId]));
+    } else {
+      const lo = Math.min(aIdx, tIdx);
+      const hi = Math.max(aIdx, tIdx);
+      setSelectedIds(new Set(visibleStepIds.slice(lo, hi + 1)));
+    }
+    internalSelectRef.current = true;
+    onSelectStep(targetId);
+  };
+
+  const handleStepClick = (stepId: string, e: MouseEvent) => {
+    if (e.shiftKey) {
+      e.preventDefault();
+      selectRangeTo(stepId);
+      return;
+    }
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      setSelectedIds(prev => {
+        const next = new Set(prev);
+        if (next.has(stepId)) {
+          if (next.size > 1) next.delete(stepId);
+        } else {
+          next.add(stepId);
+        }
+        return next;
+      });
+      anchorIdRef.current = stepId;
+      internalSelectRef.current = true;
+      onSelectStep(stepId);
+      return;
+    }
+    anchorIdRef.current = stepId;
+    setSelectedIds(new Set([stepId]));
+    internalSelectRef.current = true;
+    onSelectStep(stepId);
+  };
+
+  const triggerDeleteSelected = () => {
+    const idsToDelete =
+      selectedIds.size > 0
+        ? steps.filter(s => selectedIds.has(s.id)).map(s => s.id)
+        : selectedStepId
+          ? [selectedStepId]
+          : [];
+    if (idsToDelete.length === 0) return;
+    shouldFocusSelectedRef.current = true;
+    setSelectedIds(new Set());
+    if (onDeleteSteps) {
+      onDeleteSteps(idsToDelete);
+    } else {
+      for (const id of idsToDelete) {
+        onDeleteStep(id);
+      }
+    }
+  };
+
+  const handleListKeyDown = (e: KeyboardEvent) => {
+    if (e.isComposing || e.keyCode === 229) return;
+    const target = e.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT' ||
+        target.isContentEditable)
+    ) {
+      return;
+    }
+    if (visibleStepIds.length === 0) return;
+
+    const focusedStepId = target?.closest<HTMLLIElement>('li[data-step-id]')?.dataset.stepId ?? null;
+    const activeId =
+      focusedStepId && visibleStepIds.includes(focusedStepId)
+        ? focusedStepId
+        : selectedStepId && visibleStepIds.includes(selectedStepId)
+          ? selectedStepId
+          : visibleStepIds[0]!;
+    const currentIdx = Math.max(0, visibleStepIds.indexOf(activeId));
+
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
+      e.preventDefault();
+      e.stopPropagation();
+      let nextIdx = currentIdx;
+      if (e.key === 'ArrowDown') nextIdx = Math.min(visibleStepIds.length - 1, currentIdx + 1);
+      else if (e.key === 'ArrowUp') nextIdx = Math.max(0, currentIdx - 1);
+      else if (e.key === 'Home') nextIdx = 0;
+      else if (e.key === 'End') nextIdx = visibleStepIds.length - 1;
+
+      const nextId = visibleStepIds[nextIdx];
+      if (!nextId) return;
+
+      shouldFocusSelectedRef.current = true;
+      if (e.shiftKey) {
+        if (!anchorIdRef.current || !visibleStepIds.includes(anchorIdRef.current)) {
+          anchorIdRef.current = activeId;
+        }
+        selectRangeTo(nextId);
+      } else {
+        anchorIdRef.current = nextId;
+        setSelectedIds(new Set([nextId]));
+        internalSelectRef.current = true;
+        onSelectStep(nextId);
+      }
+      return;
+    }
+
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'a') {
+      e.preventDefault();
+      e.stopPropagation();
+      setSelectedIds(new Set(visibleStepIds));
+      anchorIdRef.current = visibleStepIds[0] ?? null;
+      return;
+    }
+
+    if (e.key === 'Escape' && selectedIds.size > 1 && selectedStepId) {
+      e.preventDefault();
+      e.stopPropagation();
+      setSelectedIds(new Set([selectedStepId]));
+      anchorIdRef.current = selectedStepId;
+      return;
+    }
+
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      // Do not intercept Backspace/Delete if focus is on an unrelated header button
+      if (target && !target.closest('.sg-step-list')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      triggerDeleteSelected();
+    }
+  };
+
+  const multiCount = selectedIds.size;
+
   return (
-    <aside class="sg-sidebar" aria-label="Guide steps">
+    <aside class="sg-sidebar" aria-label="Guide steps" onKeyDown={handleListKeyDown}>
       <div class="sg-sidebar-header">
         <div class="sg-sidebar-title-row">
           <h2 class="sg-panel-heading">Steps ({steps.length})</h2>
@@ -163,6 +344,39 @@ export function StepSidebar({
           </button>
         </div>
 
+        {multiCount > 1 ? (
+          <div
+            class="sg-step-multiselect-bar"
+            role="status"
+            data-testid="step-multiselect-bar"
+          >
+            <span class="sg-step-multiselect-count">{multiCount} selected</span>
+            <div class="sg-inline-row" style={{ gap: '4px' }}>
+              <button
+                type="button"
+                class="sg-btn sg-btn-danger sg-btn-xs"
+                data-testid="delete-selected-steps-btn"
+                title="Delete selected steps (Delete)"
+                onClick={triggerDeleteSelected}
+              >
+                Delete ({multiCount})
+              </button>
+              <button
+                type="button"
+                class="sg-btn sg-btn-ghost sg-btn-xs"
+                onClick={() => {
+                  if (selectedStepId) {
+                    setSelectedIds(new Set([selectedStepId]));
+                    anchorIdRef.current = selectedStepId;
+                  }
+                }}
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+        ) : null}
+
         {steps.length >= 5 ? (
           <div class="sg-sidebar-filter">
             <input
@@ -179,10 +393,13 @@ export function StepSidebar({
 
       <ol
         ref={stepListRef}
+        tabIndex={-1}
+        aria-label="Steps list (use Up/Down arrows to navigate, Shift to multi-select, Delete to remove)"
         class={compactMode ? 'sg-step-list sg-step-list-compact' : 'sg-step-list'}
       >
         {visibleEntries.map(({ step, index }) => {
           const isSelected = step.id === selectedStepId;
+          const isMultiSelected = multiCount > 1 && selectedIds.has(step.id);
           const isNewlyCreated = step.id === newlyCreatedStepId;
           const isDropTarget = overIndex === index && dragIndex !== null && dragIndex !== index;
           const redactionCount = step.media?.redactionsBaked
@@ -196,10 +413,12 @@ export function StepSidebar({
             <li
               key={step.id}
               data-step-id={step.id}
+              data-multi-selected={isMultiSelected ? 'true' : undefined}
               class={[
                 'sg-step-item',
                 `sg-step-kind-${meta.tone}`,
                 isSelected ? 'sg-step-item-active' : '',
+                isMultiSelected ? 'sg-step-item-multi-selected' : '',
                 isNewlyCreated ? 'sg-step-item-new' : '',
                 isDropTarget ? 'sg-step-item-drop' : '',
                 compactMode ? 'sg-step-item-compact' : '',
@@ -239,10 +458,16 @@ export function StepSidebar({
                 type="button"
                 class="sg-step-select-btn"
                 aria-current={isSelected ? 'step' : undefined}
-                onClick={() => onSelectStep(step.id)}
+                aria-pressed={isMultiSelected ? true : undefined}
+                onClick={e => handleStepClick(step.id, e)}
               >
                 <div class="sg-step-item-top">
                   <span class="sg-step-num">{index + 1}</span>
+                  {isMultiSelected ? (
+                    <span class="sg-step-multi-check" aria-hidden="true">
+                      ✓
+                    </span>
+                  ) : null}
                   <span class={`sg-kind-tag sg-kind-tag-${meta.tone}`}>
                     {meta.icon}
                     <span>{meta.label}</span>

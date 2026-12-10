@@ -7,9 +7,15 @@ export type NotificationLevel = 'info' | 'warning' | 'error';
 export type WebviewToExtensionMessage =
   | { type: 'ready' }
   | { type: 'applyGuide'; guide: StepGuideV1 }
-  | { type: 'exportHtml'; bakedGuide: StepGuideV1; defaultMode: ViewMode; password?: string }
-  | { type: 'exportDocx'; bakedGuide: StepGuideV1 }
-  | { type: 'exportPptx'; bakedGuide: StepGuideV1 }
+  | {
+      type: 'exportHtml';
+      bakedGuide: StepGuideV1;
+      defaultMode: ViewMode;
+      password?: string;
+      watermarkText?: string;
+    }
+  | { type: 'exportDocx'; bakedGuide: StepGuideV1; watermarkText?: string }
+  | { type: 'exportPptx'; bakedGuide: StepGuideV1; watermarkText?: string }
   | { type: 'exportMarkdown'; bakedGuide: StepGuideV1; inlineImages: boolean }
   | { type: 'copyText'; requestId: string; text: string }
   | { type: 'openFileRef'; fileRef: StepFileRef }

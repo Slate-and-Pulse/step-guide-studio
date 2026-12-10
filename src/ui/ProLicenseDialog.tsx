@@ -77,32 +77,40 @@ export function ProLicenseDialog({
         ) : null}
 
         <p class="sg-dialog-note" style={{ marginTop: 0 }}>
-          One-time license for <strong>Step Guide Studio</strong> - no subscription required.
-          Verified directly on your device with no account login or tracking.
+          Ship client-ready <strong>Clickable Visual Steps</strong>, branded SOPs, and encrypted
+          offline walkthroughs with a one-time license - no subscription, no account login, and no
+          cloud uploads.
         </p>
 
         <ul class="sg-pro-feature-list">
           <li>
-            <strong>White-Label &amp; Saved Brand Kits:</strong> Remove the footer badge, save
-            reusable company or client brand presets, upload your logo, and add a custom
-            end-of-guide button.
+            <strong>Multi-Shot Screen Capture &amp; Keyframe Extractor:</strong> Snap unlimited
+            steps via a floating Picture-in-Picture overlay without repeated screen prompts, or
+            auto-extract keyframes from a local recording.
           </li>
           <li>
-            <strong>Password-Protected Offline HTML:</strong> Lock sensitive walkthroughs with a
-            password so recipients unlock them safely in any browser, even offline.
+            <strong>Parameterized Runbooks ({'{{VAR}}'}) &amp; Brand Kits:</strong> Save reusable
+            client Brand Kits with default <code class="sg-inline-code">{'{{COMPANY_NAME}}'}</code>{' '}
+            / <code class="sg-inline-code">{'{{VPN_HOST}}'}</code> variables, share{' '}
+            <code class="sg-inline-code">.stepguide-kit.json</code> files, and import Figma / CSS
+            design tokens.
           </li>
           <li>
-            <strong>Word (.docx) &amp; PowerPoint (.pptx) Exports:</strong> Turn any guide into a
-            clean Word document or 16:9 PowerPoint presentation with your screenshots included.
+            <strong>Reusable Redaction Masks, Watermarks &amp; Compliance Receipts:</strong>{' '}
+            Batch-apply recurring hide-info masks across all steps, stamp confidentiality
+            watermarks, and export SHA-256 privacy receipts.
           </li>
           <li>
-            <strong>Video Walkthrough Export:</strong> Record an HD{' '}
-            <code class="sg-inline-code">.webm</code> video walkthrough with animated click targets
-            right on your device.
+            <strong>White-Label &amp; Brand Studio:</strong> Unlock the Warm Editorial theme,
+            Window &amp; Minimal screenshot frames, custom accent colors, logo upload with auto
+            color sampling, custom footer text, end-of-guide CTA buttons, and attribution-free
+            exports.
           </li>
           <li>
-            <strong>Interactive Choice Paths:</strong> Add decision buttons in Tour mode (such as
-            Domestic vs. International or Mac vs. Windows) with smart Back navigation.
+            <strong>Password-Protected Offline HTML, Annotated Word/PPTX &amp; HD Video:</strong>{' '}
+            Lock walkthroughs with AES-GCM encryption, export styled Word SOPs, theme-matched 16:9
+            PowerPoint decks, HD <code class="sg-inline-code">.webm</code> video reels, and
+            interactive choice paths.
           </li>
         </ul>
 
@@ -152,7 +160,13 @@ export function ProLicenseDialog({
                 target="_blank"
                 rel="noopener noreferrer"
                 class="sg-btn sg-btn-primary"
-                style={{ textDecoration: 'none', justifyContent: 'center', width: '100%' }}
+                style={{
+                  display: 'flex',
+                  textDecoration: 'none',
+                  justifyContent: 'center',
+                  width: '100%',
+                  boxSizing: 'border-box',
+                }}
               >
                 Get Pro License ($29 One-Time)
               </a>

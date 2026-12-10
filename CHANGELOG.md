@@ -2,6 +2,43 @@
 
 All notable changes to Step Guide Studio are documented in this file.
 
+## [0.5.0] - 2026-12-10
+
+### Added
+- **Pro Multi-Shot Screen Capture, Floating Snap Bar & Keyframe Extractor (`screenCaptureSession.ts`, `CaptureOverlayDock.tsx`, `KeyframeExtractorDialog.tsx`):**
+  - **Floating Snap Bar (Chromium Document Picture-in-Picture):** Manual snap bar with live video preview that opens before you pick a screen and captures strictly when you press **Snap Step** (`S` / `Space`).
+  - **Record Workflow (Auto-Capture):** Keeps a single `getDisplayMedia` capture session active across browser tabs and desktop apps with **Auto-Snap on Change** enabled by default (skipping Step Guide Studio itself so it never captures hall-of-mirrors frames).
+  - **Screen Recording -> Keyframe Step Extractor:** Scrub locally recorded clips or local `.webm`/`.mp4` files, auto-detect visual scene changes (including Chrome `MediaRecorder` WebM duration fallback), or grab frames at the playhead and promote selected scenes straight into guide steps.
+  - Free users get a **3-step live preview** with a clear amber **Free Limit Reached (3 / 3)** alert banner before upgrading to Pro for unlimited capture and keyframe extraction.
+- **Pro Parameterized Runbooks (`{{VAR}}`) Tied to Brand Kits (`src/core/runbookVars.ts`, `brandKits.ts`, `ExportDialog.tsx`, `GuideSettingsDialog.tsx`, `stepguide` CLI):**
+  - Detects `{{COMPANY_NAME}}`, `{{VPN_HOST}}`, `{{TENANT_ID}}`, and custom placeholders across titles, Markdown, callouts, code blocks, annotations, choices, and widgets.
+  - Stores default `KEY=VALUE` variable maps inside **Saved Brand Kits** and `.stepguide-kit.json` files, adds a **Fill Runbook Variables** panel with 1-click Brand Kit pre-fill inside Export, and supports repeatable `--var KEY=VALUE` flags across CLI `export-html`, `export-docx`, `export-pptx`, and `export-md`.
+- **Pro Reusable Redaction Masks, Confidentiality Watermarks & SHA-256 Compliance Receipts (`src/core/redactionMasks.ts`, `src/core/complianceReceipt.ts`):**
+  - Save named recurring hide-info masks (plus built-in *Browser Address & Tabs Bar* and *Left Tenant Sidebar* presets) and batch-apply them across all screenshot steps in 1 click from the Inspector.
+  - Added optional confidentiality watermark stamps (`CONFIDENTIAL - INTERNAL ONLY` or custom text) across HTML, DOCX, PPTX, and Video exports (`--watermark` in CLI).
+  - Added tamper-evident `.compliance-receipt.json` export containing the output SHA-256 hash, count of destructively baked redaction regions, EXIF-stripping confirmation, and zero-network CSP attestation (`--compliance-receipt` in CLI).
+- **Watermarked Pro Preview ("Try Before You Buy"):**
+  - Added a Free preview toggle inside `ExportDialog` so users can export their own guide to watermarked Word (`.docx`), PowerPoint (`.pptx`), Video (`.webm`), and variable-substituted HTML before purchasing a Pro license.
+- **Steps Sidebar Keyboard Navigation & Multi-Select Delete (`StepSidebar.tsx`):**
+  - Navigate steps with `Up`/`Down` (`Home`/`End`), multi-select contiguous ranges with `Shift + Up/Down` or `Shift + Click` (plus `Ctrl/Cmd + Click` and `Ctrl/Cmd + A`), and delete multiple selected steps in one atomic undoable action via `Delete`/`Backspace` or the inline `Delete (N)` bar.
+
+### Improved
+- **Redesigned Welcome / Home Screen (`WelcomeScreen.tsx`):** Streamlined into a scannable 2-column Hero + Single-File Interactive HTML spotlight, a tabbed Example Guides / Starter Templates hub, and a compact Quick App Guides strip.
+- **Single Tab Snapshot Decoding (`imageCodec.ts`):** Waits for a decoded non-black compositor frame before snapping, eliminating black screenshots on Linux/Wayland and backgrounded Chrome tab captures.
+- **Visual & CSS Consistency:** Consolidated toolbar capture actions into a clean `Capture ▾` native popover (keeping a single-row toolbar down to `1024px`), resolved undefined CSS variables, and polished theme badge alignment across all 4 themes.
+
+## [0.4.2] - 2026-12-09
+
+### Added
+- **Shared 2D Canvas Annotation Renderer (`src/media/annotationRenderer.ts`):** Extracted a single Canvas renderer for `highlight`, `arrow`, `callout`, `hotspot` (with optional pulse phase for video), and `zoomLoupe` overlays plus SVG-to-PNG rasterization and `prepareStaticVisualsForOfficeExport` so Word, PowerPoint, and Video exports render annotations and SVG diagrams consistently.
+- **Modular Native Dialog Components (`src/ui/dialogs/`):** Extracted `ExportDialog`, `GuideSettingsDialog`, `MyGuidesDialog`, `TemplatesDialog`, `AboutDialog`, `ShortcutsDialog`, and `ClearGuideDialog` from `EditorApp.tsx` (reducing `EditorApp.tsx` by ~920 lines) while preserving native `<dialog closedby="any">`, Safari light-dismiss fallback, and IME-safe keyboard handlers.
+
+### Improved
+- **Refined Free vs. Pro Feature Packaging:** Kept core craft and accessibility free (`paper-light`, `midnight-slate`, and `high-contrast` themes plus `browser` and `none` frames), while gating `warm-editorial`, `window`/`minimal` frames, Brand Studio (custom accent color, logo upload + color sampling, footer text, end-of-guide CTA, white-label attribution removal), Saved Brand Kits (`.stepguide-kit.json`), CSS & Figma Design Token import, AES-GCM password-protected HTML, annotated Word/PowerPoint, HD Video walkthroughs, and interactive choice paths under Pro. Updated `ProLicenseDialog` copy to lead with **Clickable Visual Steps**.
+- **Upgraded Pro Word (`.docx`) & PowerPoint (`.pptx`) Exporters:** Embedded annotated PNG screenshots, rasterized SVG diagrams, aspect-ratio-preserving brand logos, real Word `Title`/`Heading 1`/`Heading 2` paragraph styles (`word/styles.xml`), native OOXML `<w:tbl>` Markdown tables, and theme-matched PowerPoint slide backgrounds and surface cards.
+- **Polished HD Video Walkthrough Export (`videoExporter.ts`, `ExportDialog.tsx`):** Added live step + percentage `<progress>` bar, Cancel button (`AbortController`), configurable pacing (`1.5s`, `2.2s`, `3.5s`), brand logo header rendering, and full `callout`, `zoomLoupe`, and `diagramSvg` rendering.
+- **Codebase Cleanup:** Removed the duplicate `readImageDimensionsFromBuffer` implementation from `src/cli/stepguide.ts` (made `src/media/imageDimensions.ts` pure `Uint8Array`-compatible across browser and Node) and pruned dead pre-v0.4.0 widget CSS selectors from `src/ui/styles/app.css`.
+
 ## [0.4.1] - 2026-12-09
 
 ### Added
