@@ -56,39 +56,57 @@ export function StepSidebar({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() =>
     selectedStepId ? new Set([selectedStepId]) : new Set()
   );
+  const selectedIdsRef = useRef<Set<string>>(selectedIds);
   const anchorIdRef = useRef<string | null>(selectedStepId);
-  const internalSelectRef = useRef<boolean>(false);
+  const activeStepIdRef = useRef<string | null>(selectedStepId);
   const shouldFocusSelectedRef = useRef<boolean>(false);
   const stepListRef = useRef<HTMLOListElement | null>(null);
+
+  const updateSelectedIds = (next: Set<string>) => {
+    selectedIdsRef.current = next;
+    setSelectedIds(next);
+  };
 
   useEffect(() => {
     if (!newlyCreatedStepId) return;
     setFilterQuery('');
   }, [newlyCreatedStepId]);
 
-  // Synchronize multi-selection when steps are removed or when selection changes externally
+  // Prune deleted step IDs without ever wiping a valid multi-selection
   useEffect(() => {
     const validIds = new Set(steps.map(s => s.id));
-    if (internalSelectRef.current) {
-      internalSelectRef.current = false;
-      setSelectedIds(prev => {
-        const pruned = new Set([...prev].filter(id => validIds.has(id)));
-        if (selectedStepId && validIds.has(selectedStepId) && pruned.size === 0) {
-          pruned.add(selectedStepId);
-        }
-        return pruned;
-      });
+    const current = selectedIdsRef.current;
+    let changed = false;
+    const pruned = new Set<string>();
+    for (const id of current) {
+      if (validIds.has(id)) pruned.add(id);
+      else changed = true;
+    }
+    if (pruned.size === 0 && selectedStepId && validIds.has(selectedStepId)) {
+      pruned.add(selectedStepId);
+      changed = true;
+    }
+    if (changed) {
+      updateSelectedIds(pruned);
+    }
+  }, [steps, selectedStepId]);
+
+  // Sync only when selectedStepId changes externally to a step outside the current selection
+  useEffect(() => {
+    if (!selectedStepId) {
+      activeStepIdRef.current = null;
+      anchorIdRef.current = null;
+      if (selectedIdsRef.current.size > 0) {
+        updateSelectedIds(new Set());
+      }
       return;
     }
-
-    if (selectedStepId && validIds.has(selectedStepId)) {
-      setSelectedIds(new Set([selectedStepId]));
+    if (!selectedIdsRef.current.has(selectedStepId)) {
+      activeStepIdRef.current = selectedStepId;
       anchorIdRef.current = selectedStepId;
-    } else {
-      setSelectedIds(new Set());
-      anchorIdRef.current = null;
+      updateSelectedIds(new Set([selectedStepId]));
     }
-  }, [selectedStepId, steps]);
+  }, [selectedStepId]);
 
   useEffect(() => {
     if (!selectedStepId || !stepListRef.current) return;
@@ -144,13 +162,13 @@ export function StepSidebar({
     const aIdx = visibleStepIds.indexOf(anchor);
     const tIdx = visibleStepIds.indexOf(targetId);
     if (aIdx < 0 || tIdx < 0) {
-      setSelectedIds(new Set([targetId]));
+      updateSelectedIds(new Set([targetId]));
     } else {
       const lo = Math.min(aIdx, tIdx);
       const hi = Math.max(aIdx, tIdx);
-      setSelectedIds(new Set(visibleStepIds.slice(lo, hi + 1)));
+      updateSelectedIds(new Set(visibleStepIds.slice(lo, hi + 1)));
     }
-    internalSelectRef.current = true;
+    activeStepIdRef.current = targetId;
     onSelectStep(targetId);
   };
 
@@ -162,36 +180,35 @@ export function StepSidebar({
     }
     if (e.ctrlKey || e.metaKey) {
       e.preventDefault();
-      setSelectedIds(prev => {
-        const next = new Set(prev);
-        if (next.has(stepId)) {
-          if (next.size > 1) next.delete(stepId);
-        } else {
-          next.add(stepId);
-        }
-        return next;
-      });
+      const next = new Set(selectedIdsRef.current);
+      if (next.has(stepId)) {
+        if (next.size > 1) next.delete(stepId);
+      } else {
+        next.add(stepId);
+      }
+      updateSelectedIds(next);
       anchorIdRef.current = stepId;
-      internalSelectRef.current = true;
+      activeStepIdRef.current = stepId;
       onSelectStep(stepId);
       return;
     }
     anchorIdRef.current = stepId;
-    setSelectedIds(new Set([stepId]));
-    internalSelectRef.current = true;
+    activeStepIdRef.current = stepId;
+    updateSelectedIds(new Set([stepId]));
     onSelectStep(stepId);
   };
 
   const triggerDeleteSelected = () => {
+    const currentSel = selectedIdsRef.current;
     const idsToDelete =
-      selectedIds.size > 0
-        ? steps.filter(s => selectedIds.has(s.id)).map(s => s.id)
+      currentSel.size > 0
+        ? steps.filter(s => currentSel.has(s.id)).map(s => s.id)
         : selectedStepId
           ? [selectedStepId]
           : [];
     if (idsToDelete.length === 0) return;
     shouldFocusSelectedRef.current = true;
-    setSelectedIds(new Set());
+    updateSelectedIds(new Set());
     if (onDeleteSteps) {
       onDeleteSteps(idsToDelete);
     } else {
@@ -215,10 +232,9 @@ export function StepSidebar({
     }
     if (visibleStepIds.length === 0) return;
 
-    const focusedStepId = target?.closest<HTMLLIElement>('li[data-step-id]')?.dataset.stepId ?? null;
     const activeId =
-      focusedStepId && visibleStepIds.includes(focusedStepId)
-        ? focusedStepId
+      activeStepIdRef.current && visibleStepIds.includes(activeStepIdRef.current)
+        ? activeStepIdRef.current
         : selectedStepId && visibleStepIds.includes(selectedStepId)
           ? selectedStepId
           : visibleStepIds[0]!;
@@ -244,8 +260,8 @@ export function StepSidebar({
         selectRangeTo(nextId);
       } else {
         anchorIdRef.current = nextId;
-        setSelectedIds(new Set([nextId]));
-        internalSelectRef.current = true;
+        activeStepIdRef.current = nextId;
+        updateSelectedIds(new Set([nextId]));
         onSelectStep(nextId);
       }
       return;
@@ -254,15 +270,15 @@ export function StepSidebar({
     if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'a') {
       e.preventDefault();
       e.stopPropagation();
-      setSelectedIds(new Set(visibleStepIds));
+      updateSelectedIds(new Set(visibleStepIds));
       anchorIdRef.current = visibleStepIds[0] ?? null;
       return;
     }
 
-    if (e.key === 'Escape' && selectedIds.size > 1 && selectedStepId) {
+    if (e.key === 'Escape' && selectedIdsRef.current.size > 1 && selectedStepId) {
       e.preventDefault();
       e.stopPropagation();
-      setSelectedIds(new Set([selectedStepId]));
+      updateSelectedIds(new Set([selectedStepId]));
       anchorIdRef.current = selectedStepId;
       return;
     }
@@ -366,7 +382,7 @@ export function StepSidebar({
                 class="sg-btn sg-btn-ghost sg-btn-xs"
                 onClick={() => {
                   if (selectedStepId) {
-                    setSelectedIds(new Set([selectedStepId]));
+                    updateSelectedIds(new Set([selectedStepId]));
                     anchorIdRef.current = selectedStepId;
                   }
                 }}
