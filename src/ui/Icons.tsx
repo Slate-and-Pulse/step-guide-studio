@@ -370,3 +370,15 @@ export function IconBookOpen({ size = 15, className }: IconProps): JSX.Element {
     </svg>
   );
 }
+
+export function IconInstallApp({ size = 15, className }: IconProps): JSX.Element {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M21 12v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h7" />
+      <path d="M8 21h8" />
+      <path d="M12 17v4" />
+      <path d="M18 3v7" />
+      <polyline points="15 7 18 10 21 7" />
+    </svg>
+  );
+}

@@ -1,14 +1,20 @@
 import { render } from 'preact';
+import { initEarlyPwaCapture } from '../core/pwaInstall.js';
 import { type StepGuideV1, createEmptyGuide } from '../core/schema.js';
 import { EditorApp } from '../ui/EditorApp.js';
 import { fetchRemoteStepGuide, loadActiveGuideLocally } from './localStore.js';
+
+// Capture beforeinstallprompt synchronously before async IndexedDB hydration
+initEarlyPwaCapture();
 
 function registerOrCleanupServiceWorker(): void {
   if (!('serviceWorker' in navigator)) return;
   const host = window.location.hostname;
   const isLocal = host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
+  const params = new URLSearchParams(window.location.search);
+  const forceSw = params.get('sw') === '1';
 
-  if (isLocal) {
+  if (isLocal && !forceSw) {
     // Unregister SW on localhost so local dev and Playwright tests always load fresh bundles
     void navigator.serviceWorker
       .getRegistrations()

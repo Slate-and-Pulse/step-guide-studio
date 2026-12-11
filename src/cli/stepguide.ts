@@ -226,7 +226,7 @@ function parseCalloutArg(raw: string): StepCallout {
 }
 
 function printHelp(): void {
-  const version = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.5.1';
+  const version = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.5.2';
   console.log(`Step Guide Studio CLI v${version}
 
 Usage:

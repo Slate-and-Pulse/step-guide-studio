@@ -38,6 +38,16 @@ import {
   verifyProLicenseKey,
 } from '../core/license.js';
 import { BUILT_IN_HELP_GUIDES } from '../core/helpGuides.js';
+import {
+  type BeforeInstallPromptEventLike,
+  clearCapturedInstallPrompt,
+  getCapturedInstallPrompt,
+  getPwaInstalledState,
+  isIosDevice,
+  loadInstallBannerDismissed,
+  saveInstallBannerDismissed,
+  subscribePwaInstallState,
+} from '../core/pwaInstall.js';
 import { type GuideTemplate } from '../core/templates.js';
 import {
   type AnnotationColor,
@@ -124,6 +134,7 @@ import { AboutDialog } from './dialogs/AboutDialog.js';
 import { ClearGuideDialog } from './dialogs/ClearGuideDialog.js';
 import { ExportDialog, type VideoExportProgressState } from './dialogs/ExportDialog.js';
 import { GuideSettingsDialog } from './dialogs/GuideSettingsDialog.js';
+import { InstallAppDialog } from './dialogs/InstallAppDialog.js';
 import { KeyframeExtractorDialog } from './dialogs/KeyframeExtractorDialog.js';
 import { MyGuidesDialog } from './dialogs/MyGuidesDialog.js';
 import { ShortcutsDialog } from './dialogs/ShortcutsDialog.js';
@@ -147,6 +158,7 @@ import {
   IconHotspot,
   IconImage,
   IconInfo,
+  IconInstallApp,
   IconKeyboard,
   IconMoreVertical,
   IconPanelLeft,
@@ -351,6 +363,17 @@ export function EditorApp({
   const [exportMaxWidth, setExportMaxWidth] = useState<number>(1600);
   const [remoteUrlInput, setRemoteUrlInput] = useState<string>('');
   const [isDragOverWindow, setIsDragOverWindow] = useState<boolean>(false);
+  const [isPwaInstalled, setIsPwaInstalled] = useState<boolean>(() =>
+    isVsCodeHost ? true : getPwaInstalledState()
+  );
+  const [deferredInstallPrompt, setDeferredInstallPrompt] =
+    useState<BeforeInstallPromptEventLike | null>(() =>
+      isVsCodeHost ? null : getCapturedInstallPrompt()
+    );
+  const [installBannerDismissed, setInstallBannerDismissed] = useState<boolean>(() =>
+    isVsCodeHost ? true : loadInstallBannerDismissed()
+  );
+  const isIos = !isVsCodeHost && isIosDevice();
   const [aiConfig, setAiConfig] = useState<AiConfig>(() => loadLocalAiConfig());
   const [leftPaneOpen, setLeftPaneOpen] = useState<boolean>(true);
   const [rightPaneOpen, setRightPaneOpen] = useState<boolean>(true);
@@ -431,6 +454,7 @@ export function EditorApp({
   const proDialogRef = useRef<HTMLDialogElement | null>(null);
   const clearDialogRef = useRef<HTMLDialogElement | null>(null);
   const keyframeDialogRef = useRef<HTMLDialogElement | null>(null);
+  const installDialogRef = useRef<HTMLDialogElement | null>(null);
   const captureSessionRef = useRef<MultiShotCaptureSession | null>(null);
   const capturedSnapsRef = useRef<CapturedSnap[]>([]);
   const floatingBarHandleRef = useRef<CaptureFloatingBarHandle | null>(null);
@@ -600,8 +624,46 @@ export function EditorApp({
       attachDialogLightDismiss(proDialogRef.current),
       attachDialogLightDismiss(clearDialogRef.current),
       attachDialogLightDismiss(keyframeDialogRef.current),
+      attachDialogLightDismiss(installDialogRef.current),
     ];
     return () => cleanups.forEach(fn => fn());
+  }, []);
+
+  useEffect(() => {
+    if (isVsCodeHost || typeof window === 'undefined') return;
+    return subscribePwaInstallState((prompt, installed) => {
+      setDeferredInstallPrompt(prompt);
+      if (installed) {
+        setIsPwaInstalled(true);
+        installDialogRef.current?.close();
+      }
+    });
+  }, [isVsCodeHost]);
+
+  const handleInstallAppClick = useCallback(async () => {
+    const promptEvent = deferredInstallPrompt ?? getCapturedInstallPrompt();
+    if (promptEvent) {
+      try {
+        await promptEvent.prompt();
+        const choice = await promptEvent.userChoice;
+        const accepted = choice.outcome === 'accepted';
+        clearCapturedInstallPrompt(accepted);
+        if (accepted) {
+          setIsPwaInstalled(true);
+          setStatusMessage('Step Guide Studio installed on your device.');
+        }
+      } catch {
+        clearCapturedInstallPrompt(false);
+        installDialogRef.current?.showModal();
+      }
+      return;
+    }
+    installDialogRef.current?.showModal();
+  }, [deferredInstallPrompt]);
+
+  const handleDismissInstallBanner = useCallback(() => {
+    setInstallBannerDismissed(true);
+    saveInstallBannerDismissed(true);
   }, []);
 
   useEffect(() => {
@@ -1488,6 +1550,7 @@ export function EditorApp({
           proDialogRef.current?.open ||
           clearDialogRef.current?.open ||
           keyframeDialogRef.current?.open ||
+          installDialogRef.current?.open ||
           document.querySelector('dialog[open]')
       );
       const target = e.target as HTMLElement | null;
@@ -2834,6 +2897,8 @@ export function EditorApp({
 
   const canShowLibrary =
     caps.canOpenFiles || caps.canUseLibrary || caps.canUseRemoteUrl;
+  const canShowPwaInstall = !isVsCodeHost && !isPwaInstalled;
+  const showInstallBanner = canShowPwaInstall && !installBannerDismissed;
 
   return (
     <div
@@ -2966,6 +3031,10 @@ export function EditorApp({
           canReturnToGuide={hasEnteredEditor}
           isPro={isPro}
           bannerError={bannerError}
+          showInstallButton={canShowPwaInstall}
+          showInstallBanner={showInstallBanner}
+          onInstallApp={() => void handleInstallAppClick()}
+          onDismissInstallBanner={handleDismissInstallBanner}
           onDismissError={() => setBannerError(null)}
           onSelectTheme={themeId => {
             if (!isPro && themeId === 'warm-editorial') {
@@ -3232,6 +3301,20 @@ export function EditorApp({
             aria-label="Guides and info"
             data-testid="header-guides-info"
           >
+            {canShowPwaInstall ? (
+              <button
+                type="button"
+                class="sg-install-header-btn"
+                aria-label="Install Step Guide Studio app"
+                title="Install Step Guide Studio locally for offline use"
+                data-testid="install-header-btn"
+                onClick={() => void handleInstallAppClick()}
+              >
+                <IconInstallApp size={15} />
+                <span class="sg-install-header-label">Install</span>
+              </button>
+            ) : null}
+
             {canShowLibrary ? (
               <button
                 type="button"
@@ -3403,6 +3486,20 @@ export function EditorApp({
                 <span>Keyboard Shortcuts</span>
                 <kbd class="sg-tool-kbd" aria-hidden="true">?</kbd>
               </button>
+              {canShowPwaInstall ? (
+                <button
+                  type="button"
+                  class="sg-popover-item"
+                  data-testid="install-menu-btn"
+                  onClick={() => {
+                    closeMoreMenu();
+                    void handleInstallAppClick();
+                  }}
+                >
+                  <IconInstallApp size={15} />
+                  <span>Install Step Guide Studio</span>
+                </button>
+              ) : null}
               <button
                 type="button"
                 class="sg-popover-item"
@@ -3419,6 +3516,42 @@ export function EditorApp({
         </nav>
             </header>
           ) : null}
+
+      {!(workspaceMode === 'preview' && previewFullscreen) && showInstallBanner ? (
+        <div
+          class="sg-install-strip sg-install-strip-editor"
+          role="region"
+          aria-label="Install Step Guide Studio locally"
+          data-testid="install-recommend-strip"
+        >
+          <span class="sg-install-strip-copy">
+            <IconInstallApp size={15} />
+            <span class="sg-install-strip-text">
+              Install Step Guide Studio locally for instant offline access and a dedicated app
+              window.
+            </span>
+          </span>
+          <div class="sg-install-strip-actions">
+            <button
+              type="button"
+              class="sg-btn sg-btn-primary sg-btn-xs"
+              data-testid="install-strip-btn"
+              onClick={() => void handleInstallAppClick()}
+            >
+              Install App
+            </button>
+            <button
+              type="button"
+              class="sg-btn sg-btn-ghost sg-btn-xs"
+              aria-label="Dismiss install recommendation"
+              data-testid="dismiss-install-strip-btn"
+              onClick={handleDismissInstallBanner}
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {errorBannerNode}
 
@@ -4125,6 +4258,9 @@ export function EditorApp({
           setStatusMessage('Removed Pro license.');
         }}
       />
+      {!isVsCodeHost ? (
+        <InstallAppDialog dialogRef={installDialogRef} isIos={isIos} />
+      ) : null}
       {printGuide ? (
         <div ref={printSheetRef} class="sg-print-sheet" aria-hidden="true">
           <ViewerApp

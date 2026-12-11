@@ -1,8 +1,10 @@
 {
+  "id": "./",
   "name": "Step Guide Studio",
   "short_name": "Step Guide",
   "description": "Local-first, offline step-by-step guide and single-file interactive HTML walkthrough studio.",
   "start_url": "./",
+  "scope": "./",
   "display": "standalone",
   "background_color": "#f6f7f9",
   "theme_color": "#0f172a",
@@ -17,7 +19,13 @@
       "src": "./icons/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

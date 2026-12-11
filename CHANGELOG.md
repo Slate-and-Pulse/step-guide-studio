@@ -2,6 +2,21 @@
 
 All notable changes to Step Guide Studio are documented in this file.
 
+## [0.5.2] - 2026-12-11
+
+### Added
+- **Local PWA Installation Bar, Header Icon & Instructions Dialog (`src/core/pwaInstall.ts`, `InstallAppDialog.tsx`, `WelcomeScreen.tsx`, `EditorApp.tsx`):**
+  - Captures `beforeinstallprompt` synchronously at page boot before async IndexedDB hydration so Chromium's native 1-click install prompt is never missed.
+  - Displays a compact **Install** pill/icon button in both the Welcome topbar and Editor header (collapsing cleanly to a 34x34 icon button below `1240px`), an **Install Step Guide Studio** action in the More (`⋮`) menu, and a slim dismissible top recommendation bar across Welcome and Editor views.
+  - Opens a native `<dialog closedby="any">` fallback guide (with Safari light-dismiss fallback and tailored 2-step iOS Safari or desktop/Android browser instructions) when the native browser prompt is unavailable, and automatically hides all install UI in standalone/installed mode, VS Code webview, fullscreen preview, and print mode.
+
+### Improved
+- **PWA Manifest & Service Worker Freshness (`manifest.webmanifest`, `sw.js`, `webMain.tsx`):**
+  - Added explicit `"id"` and `"scope"` to `manifest.webmanifest` and split `512x512` icons into separate `"any"` and `"maskable"` entries.
+  - Upgraded `sw.js` to network-first (with offline cache fallback) for HTML, JS, CSS, and manifest files so new deploys appear on the very first reload while remaining 100% offline-capable, and added `?sw=1` opt-in for local SW testing.
+- **Steps Sidebar Shift+Arrow Multi-Select (`StepSidebar.tsx`):**
+  - Fixed rapid `Shift+ArrowDown` multi-select resets via synchronous `useLayoutEffect` queueing.
+
 ## [0.5.1] - 2026-12-10
 
 ### Added

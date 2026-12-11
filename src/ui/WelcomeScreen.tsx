@@ -12,6 +12,7 @@ import {
   IconEdit,
   IconFolderOpen,
   IconImage,
+  IconInstallApp,
   IconPlay,
   IconSparkles,
   IconTemplates,
@@ -23,6 +24,10 @@ export interface WelcomeScreenProps {
   canReturnToGuide: boolean;
   isPro: boolean;
   bannerError: string | null;
+  showInstallButton?: boolean;
+  showInstallBanner?: boolean;
+  onInstallApp?: () => void;
+  onDismissInstallBanner?: () => void;
   onDismissError: () => void;
   onSelectTheme: (themeId: GuideThemeId) => void;
   onOpenProDialog: () => void;
@@ -43,6 +48,10 @@ export function WelcomeScreen({
   canReturnToGuide,
   isPro,
   bannerError,
+  showInstallButton = false,
+  showInstallBanner = false,
+  onInstallApp,
+  onDismissInstallBanner,
   onDismissError,
   onSelectTheme,
   onOpenProDialog,
@@ -77,7 +86,20 @@ export function WelcomeScreen({
             </span>
           )}
         </div>
-        <div class="sg-welcome-theme-row" role="group" aria-label="Guides, theme, and Pro">
+        <div class="sg-welcome-theme-row" role="group" aria-label="Guides, install, theme, and Pro">
+          {showInstallButton && onInstallApp ? (
+            <button
+              type="button"
+              class="sg-install-header-btn sg-welcome-install-btn"
+              data-testid="welcome-install-btn"
+              aria-label="Install Step Guide Studio app"
+              title="Install Step Guide Studio locally for offline use"
+              onClick={onInstallApp}
+            >
+              <IconInstallApp size={14} />
+              <span class="sg-install-header-label">Install</span>
+            </button>
+          ) : null}
           <button
             type="button"
             class="sg-btn sg-btn-ghost sg-btn-xs"
@@ -127,6 +149,42 @@ export function WelcomeScreen({
           })}
         </div>
       </header>
+
+      {showInstallBanner && onInstallApp && onDismissInstallBanner ? (
+        <div
+          class="sg-install-strip sg-install-strip-welcome"
+          role="region"
+          aria-label="Install Step Guide Studio locally"
+          data-testid="install-recommend-strip"
+        >
+          <span class="sg-install-strip-copy">
+            <IconInstallApp size={15} />
+            <span class="sg-install-strip-text">
+              Install Step Guide Studio locally for instant offline access and a dedicated app
+              window.
+            </span>
+          </span>
+          <div class="sg-install-strip-actions">
+            <button
+              type="button"
+              class="sg-btn sg-btn-primary sg-btn-xs"
+              data-testid="install-strip-btn"
+              onClick={onInstallApp}
+            >
+              Install App
+            </button>
+            <button
+              type="button"
+              class="sg-btn sg-btn-ghost sg-btn-xs"
+              aria-label="Dismiss install recommendation"
+              data-testid="dismiss-install-strip-btn"
+              onClick={onDismissInstallBanner}
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {bannerError ? (
         <div

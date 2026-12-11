@@ -1,7 +1,8 @@
-const CACHE_NAME = 'stepguide-pwa-v0.5.1';
+const CACHE_NAME = 'stepguide-pwa-v0.5.2';
 const CORE_ASSETS = [
   './',
   './index.html',
+  './privacy.html',
   './app.css',
   './viewer.css',
   './web.js',
@@ -35,6 +36,32 @@ self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
 
+  const isHtmlOrCoreCode =
+    event.request.mode === 'navigate' ||
+    url.pathname.endsWith('/') ||
+    url.pathname.endsWith('.html') ||
+    url.pathname.endsWith('.js') ||
+    url.pathname.endsWith('.css') ||
+    url.pathname.endsWith('.webmanifest');
+
+  if (isHtmlOrCoreCode) {
+    // Network-first with offline cache fallback so fresh deploys appear on the
+    // very first reload while keeping 100% offline PWA functionality.
+    event.respondWith(
+      fetch(event.request)
+        .then(res => {
+          if (res.ok) {
+            const copy = res.clone();
+            void caches.open(CACHE_NAME).then(cache => cache.put(event.request, copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match(event.request, { ignoreSearch: true }))
+    );
+    return;
+  }
+
+  // Static icons/assets: cache-first with background refresh
   event.respondWith(
     caches.match(event.request, { ignoreSearch: true }).then(cached => {
       const networkFetch = fetch(event.request)

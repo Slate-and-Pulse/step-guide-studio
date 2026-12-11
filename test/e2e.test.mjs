@@ -1052,6 +1052,7 @@ describe('Playwright E2E - Web Editor & Exported Standalone HTML Viewer', () => 
       .locator('[data-testid="header-guides-info"] button')
       .evaluateAll(btns => btns.map(b => b.getAttribute('aria-label')));
     assert.deepEqual(guidesInfoLabels, [
+      'Install Step Guide Studio app',
       'Templates & Examples',
       'App Guides & Help',
       'More options and settings',
@@ -1389,6 +1390,109 @@ describe('Playwright E2E - Web Editor & Exported Standalone HTML Viewer', () => 
     );
 
     assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join('; ')}`);
+    await context.close();
+  });
+
+  it('recommends local PWA install in browser top bar/icon, opens fallback dialog, supports dismissal, native prompt, and auto-hides in standalone mode', async () => {
+    const context = await browser.newContext({ viewport: { width: 1360, height: 860 } });
+    const page = await context.newPage();
+    const pageErrors = [];
+    page.on('pageerror', err => pageErrors.push(err.message));
+
+    await page.goto(baseUrl, { waitUntil: 'networkidle' });
+    await page.waitForSelector('[data-testid="welcome-screen"]');
+
+    // 1. Welcome screen displays compact Install header button + dismissible top recommendation bar
+    assert.equal(await page.locator('[data-testid="welcome-install-btn"]').isVisible(), true);
+    assert.equal(await page.locator('[data-testid="install-recommend-strip"]').isVisible(), true);
+
+    // 2. Clicking Install without beforeinstallprompt opens the native instructions <dialog>
+    await page.locator('[data-testid="welcome-install-btn"]').click();
+    await page.waitForSelector('dialog[data-testid="install-app-dialog"][open]');
+    const dialogText = await page.locator('dialog[data-testid="install-app-dialog"]').textContent();
+    assert.ok(dialogText?.includes('Install Step Guide Studio'));
+    await page.locator('dialog[data-testid="install-app-dialog"]').getByRole('button', { name: 'Done', exact: true }).click();
+    assert.equal(await page.locator('dialog[data-testid="install-app-dialog"][open]').count(), 0);
+
+    // 3. Dismissing the top strip hides it and persists across reload, while keeping topbar icon visible
+    await page.locator('[data-testid="dismiss-install-strip-btn"]').click();
+    assert.equal(await page.locator('[data-testid="install-recommend-strip"]').count(), 0);
+    assert.equal(await page.locator('[data-testid="welcome-install-btn"]').isVisible(), true);
+
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.waitForSelector('[data-testid="welcome-screen"]');
+    assert.equal(
+      await page.locator('[data-testid="install-recommend-strip"]').count(),
+      0,
+      'Dismissed install recommendation bar must remain hidden after reload'
+    );
+    assert.equal(await page.locator('[data-testid="welcome-install-btn"]').isVisible(), true);
+
+    // 4. Enter Editor and verify compact header Install button + More menu item + native beforeinstallprompt acceptance
+    await page.evaluate(() => localStorage.removeItem('stepguide-install-banner-dismissed-v1'));
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.waitForSelector('[data-testid="welcome-screen"]');
+    await page.getByRole('button', { name: /Explore Interactive Demo/i }).click();
+    await page.waitForSelector('.sg-editor-header');
+
+    assert.equal(await page.locator('[data-testid="install-header-btn"]').isVisible(), true);
+    assert.equal(await page.locator('[data-testid="install-recommend-strip"]').isVisible(), true);
+
+    // Fire a synthetic beforeinstallprompt and accept via the header Install button
+    await page.evaluate(() => {
+      window.__installPromptCalled = false;
+      const ev = new Event('beforeinstallprompt', { cancelable: true });
+      ev.prompt = async () => {
+        window.__installPromptCalled = true;
+      };
+      ev.userChoice = Promise.resolve({ outcome: 'accepted', platform: 'web' });
+      window.dispatchEvent(ev);
+    });
+    await page.locator('[data-testid="install-header-btn"]').click();
+    await page.waitForFunction(() => !document.querySelector('[data-testid="install-header-btn"]'));
+
+    const promptWasCalled = await page.evaluate(() => window.__installPromptCalled === true);
+    assert.equal(promptWasCalled, true, 'Header Install button must invoke native beforeinstallprompt.prompt()');
+    assert.equal(await page.locator('[data-testid="install-recommend-strip"]').count(), 0);
+    assert.equal(await page.locator('[data-testid="install-menu-btn"]').count(), 0);
+
+    // 5. Verify standalone display-mode hides all install UI from boot (fresh context)
+    const standaloneCtx = await browser.newContext({ viewport: { width: 1360, height: 860 } });
+    const standalonePage = await standaloneCtx.newPage();
+    standalonePage.on('pageerror', err => pageErrors.push(err.message));
+    await standalonePage.addInitScript(() => {
+      const origMatchMedia = window.matchMedia.bind(window);
+      window.matchMedia = query => {
+        if (query === '(display-mode: standalone)') {
+          return {
+            matches: true,
+            media: query,
+            onchange: null,
+            addListener() {},
+            removeListener() {},
+            addEventListener() {},
+            removeEventListener() {},
+            dispatchEvent() {
+              return false;
+            },
+          };
+        }
+        return origMatchMedia(query);
+      };
+    });
+    await standalonePage.goto(baseUrl, { waitUntil: 'networkidle' });
+    await standalonePage.waitForSelector('[data-testid="welcome-screen"]');
+    assert.equal(await standalonePage.locator('[data-testid="welcome-install-btn"]').count(), 0);
+    assert.equal(await standalonePage.locator('[data-testid="install-recommend-strip"]').count(), 0);
+
+    // Also verify Editor header hides install UI in standalone mode
+    await standalonePage.getByRole('button', { name: /Explore Interactive Demo/i }).click();
+    await standalonePage.waitForSelector('.sg-editor-header');
+    assert.equal(await standalonePage.locator('[data-testid="install-header-btn"]').count(), 0);
+    assert.equal(await standalonePage.locator('[data-testid="install-recommend-strip"]').count(), 0);
+
+    assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join('; ')}`);
+    await standaloneCtx.close();
     await context.close();
   });
 });

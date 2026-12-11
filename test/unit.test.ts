@@ -20,6 +20,19 @@ import {
 } from '../src/core/schema.js';
 import { STARTER_DEMOS } from '../src/core/demos.js';
 import { BUILT_IN_HELP_GUIDES } from '../src/core/helpGuides.js';
+import {
+  type BeforeInstallPromptEventLike,
+  clearCapturedInstallPrompt,
+  getCapturedInstallPrompt,
+  getPwaInstalledState,
+  initEarlyPwaCapture,
+  isIosDevice,
+  isRunningStandalone,
+  loadInstallBannerDismissed,
+  resetPwaInstallStateForTests,
+  saveInstallBannerDismissed,
+  subscribePwaInstallState,
+} from '../src/core/pwaInstall.js';
 import { WORKFLOW_TEMPLATES } from '../src/core/templates.js';
 import {
   createCompactDigest,
@@ -2748,7 +2761,7 @@ describe('v0.4.0 Agent Discoverability, MCP Ergonomics & Distribution Manifests'
       bin: Record<string, string>;
       contributes: { languageModelTools: Array<{ name: string }> };
     };
-    assert.equal(pkg.version, '0.5.1');
+    assert.equal(pkg.version, '0.5.2');
     assert.equal(serverJson.version, pkg.version);
     assert.equal(pkg.bin['step-guide-studio'], './dist/cli.js');
     assert.ok(
@@ -3453,5 +3466,118 @@ describe('v0.5.1: Agent ergonomics, strict validation, unit:px, targets, lint & 
     assert.ok(fs.existsSync(path.join(webDir, 'robots.txt')));
     assert.ok(fs.existsSync(path.join(webDir, 'sitemap.xml')));
     assert.ok(fs.existsSync(path.join(webDir, '.well-known', 'security.txt')));
+  });
+});
+
+describe('Local PWA installation helpers & manifest/SW config', () => {
+  it('detects iOS / iPadOS devices, standalone mode, and install prompt lifecycle cleanly', () => {
+    assert.equal(isIosDevice({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)' }), true);
+    assert.equal(isIosDevice({ userAgent: 'Mozilla/5.0 (Macintosh)', platform: 'MacIntel', maxTouchPoints: 5 }), true);
+    assert.equal(isIosDevice({ userAgent: 'Mozilla/5.0 (Macintosh)', platform: 'MacIntel', maxTouchPoints: 0 }), false);
+    assert.equal(isIosDevice({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64)' }), false);
+
+    // Mock minimal browser window & localStorage for lifecycle test
+    const listeners = new Map<string, Array<(ev: unknown) => void>>();
+    let standaloneMatches = false;
+    const storageMap = new Map<string, string>();
+    const prevWindow = (globalThis as Record<string, unknown>).window;
+    const prevStorage = (globalThis as Record<string, unknown>).localStorage;
+
+    (globalThis as Record<string, unknown>).window = {
+      addEventListener(type: string, fn: (ev: unknown) => void) {
+        const list = listeners.get(type) ?? [];
+        list.push(fn);
+        listeners.set(type, list);
+      },
+      matchMedia(query: string) {
+        return {
+          matches: query.includes('standalone') ? standaloneMatches : false,
+          addEventListener() {},
+        };
+      },
+    };
+    (globalThis as Record<string, unknown>).localStorage = {
+      getItem: (k: string) => storageMap.get(k) ?? null,
+      setItem: (k: string, v: string) => storageMap.set(k, v),
+      removeItem: (k: string) => storageMap.delete(k),
+    };
+
+    try {
+      resetPwaInstallStateForTests();
+      assert.equal(isRunningStandalone(), false);
+      assert.equal(getPwaInstalledState(), false);
+      assert.equal(loadInstallBannerDismissed(), false);
+      saveInstallBannerDismissed(true);
+      assert.equal(loadInstallBannerDismissed(), true);
+      saveInstallBannerDismissed(false);
+      assert.equal(loadInstallBannerDismissed(), false);
+
+      const updates: Array<{ hasPrompt: boolean; installed: boolean }> = [];
+      const unsub = subscribePwaInstallState((prompt, installed) => {
+        updates.push({ hasPrompt: Boolean(prompt), installed });
+      });
+      initEarlyPwaCapture();
+
+      let prevented = false;
+      const fakeEvent = {
+        preventDefault() {
+          prevented = true;
+        },
+        async prompt() {},
+        userChoice: Promise.resolve({ outcome: 'accepted' as const }),
+      } as unknown as BeforeInstallPromptEventLike;
+
+      for (const fn of listeners.get('beforeinstallprompt') ?? []) fn(fakeEvent);
+      assert.equal(prevented, true);
+      assert.equal(getCapturedInstallPrompt(), fakeEvent);
+      assert.deepEqual(updates.at(-1), { hasPrompt: true, installed: false });
+
+      // Accepting clears prompt and marks installed
+      clearCapturedInstallPrompt(true);
+      assert.equal(getCapturedInstallPrompt(), null);
+      assert.equal(getPwaInstalledState(), true);
+      assert.deepEqual(updates.at(-1), { hasPrompt: false, installed: true });
+
+      // Reset and test appinstalled event
+      resetPwaInstallStateForTests();
+      standaloneMatches = true;
+      assert.equal(isRunningStandalone(), true);
+      assert.equal(getPwaInstalledState(), true);
+
+      unsub();
+    } finally {
+      resetPwaInstallStateForTests();
+      if (prevWindow === undefined) {
+        delete (globalThis as Record<string, unknown>).window;
+      } else {
+        (globalThis as Record<string, unknown>).window = prevWindow;
+      }
+      if (prevStorage === undefined) {
+        delete (globalThis as Record<string, unknown>).localStorage;
+      } else {
+        (globalThis as Record<string, unknown>).localStorage = prevStorage;
+      }
+    }
+  });
+
+  it('publishes split maskable/any 512px icons in manifest.webmanifest and network-first SW for core code', () => {
+    const manifest = JSON.parse(
+      fs.readFileSync(path.resolve('dist/web/manifest.webmanifest'), 'utf8')
+    ) as {
+      id?: string;
+      scope?: string;
+      display?: string;
+      icons: Array<{ sizes: string; purpose?: string }>;
+    };
+    assert.equal(manifest.id, './');
+    assert.equal(manifest.scope, './');
+    assert.equal(manifest.display, 'standalone');
+    assert.ok(manifest.icons.some(i => i.sizes === '512x512' && i.purpose === 'any'));
+    assert.ok(manifest.icons.some(i => i.sizes === '512x512' && i.purpose === 'maskable'));
+    assert.ok(!manifest.icons.some(i => i.purpose === 'any maskable'));
+
+    const swSrc = fs.readFileSync(path.resolve('dist/web/sw.js'), 'utf8');
+    assert.ok(swSrc.includes('./privacy.html'));
+    assert.ok(swSrc.includes('isHtmlOrCoreCode'));
   });
 });

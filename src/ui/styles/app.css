@@ -174,7 +174,7 @@
   background: var(--sg-amber);
 }
 
-@media (max-width: 1020px) {
+@media (max-width: 1120px) {
   .sg-save-status-text {
     display: none;
   }
@@ -214,6 +214,7 @@
   width: 34px;
   height: 34px;
   padding: 0;
+  flex-shrink: 0;
   border-radius: 9px;
   border: 1px solid var(--sg-border);
   background: var(--sg-surface);
@@ -237,6 +238,168 @@
   background: color-mix(in srgb, var(--sg-accent) 88%, #000000);
   border-color: var(--sg-accent);
   color: var(--sg-accent-contrast);
+}
+
+/* Local PWA Install header button, dismissible top bar & instructions dialog */
+.sg-install-header-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--sg-accent) 58%, var(--sg-border));
+  background: color-mix(in srgb, var(--sg-accent) 12%, var(--sg-surface));
+  color: var(--sg-text);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.sg-install-header-btn:hover {
+  background: color-mix(in srgb, var(--sg-accent) 20%, var(--sg-surface));
+  border-color: var(--sg-accent);
+}
+
+.sg-welcome-install-btn {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 0.75rem;
+}
+
+@media (max-width: 1240px) {
+  .sg-editor-header .sg-install-header-btn {
+    width: 34px;
+    padding: 0;
+    border-radius: 9px;
+  }
+
+  .sg-editor-header .sg-install-header-label {
+    display: none;
+  }
+}
+
+@media (max-width: 560px) {
+  .sg-welcome-install-btn {
+    width: 28px;
+    padding: 0;
+  }
+
+  .sg-welcome-install-btn .sg-install-header-label {
+    display: none;
+  }
+}
+
+.sg-install-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.82rem;
+  background: color-mix(in srgb, var(--sg-accent) 11%, var(--sg-surface));
+  color: var(--sg-text);
+}
+
+.sg-install-strip-welcome {
+  max-width: 1020px;
+  margin: 0 auto 14px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--sg-accent) 42%, var(--sg-border));
+}
+
+.sg-install-strip-editor {
+  padding: 6px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--sg-accent) 34%, var(--sg-border));
+}
+
+.sg-install-strip-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sg-install-strip-copy .sg-ui-icon {
+  color: var(--sg-accent);
+  flex-shrink: 0;
+}
+
+.sg-install-strip-text {
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.sg-install-strip-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+@media (max-width: 640px) {
+  .sg-install-strip {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .sg-install-strip-actions {
+    margin-left: auto;
+  }
+}
+
+.sg-install-dialog {
+  width: min(470px, calc(100vw - 32px));
+}
+
+.sg-install-steps {
+  list-style: none;
+  margin: 0 0 14px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.sg-install-steps li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--sg-border);
+  background: var(--sg-bg);
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
+.sg-install-step-num {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--sg-accent);
+  color: var(--sg-accent-contrast);
+  font-size: 0.76rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.sg-inline-svg {
+  vertical-align: -3px;
+  margin: 0 2px;
+  color: var(--sg-accent);
+}
+
+.sg-install-footnote {
+  margin-bottom: 14px;
 }
 
 /* Three-dots native Popover menu (Modern Web Guidance viewport-aware-dropdowns) */
@@ -3957,6 +4120,8 @@
 
   .sg-editor-header,
   .sg-editor-toolbar,
+  .sg-install-strip,
+  .sg-install-header-btn,
   .sg-preview-bar,
   dialog {
     display: none !important;
