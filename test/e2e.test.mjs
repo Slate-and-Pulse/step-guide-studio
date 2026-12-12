@@ -90,10 +90,12 @@ describe('Playwright E2E - Web Editor & Exported Standalone HTML Viewer', () => 
     await noJsPage.goto(baseUrl, { waitUntil: 'domcontentloaded' });
     const noJsText = await noJsPage.locator('main').textContent();
     assert.ok(noJsText?.includes('Step-by-step guides and interactive walkthroughs'), 'Hero H1 must render without JS');
-    assert.ok(noJsText?.includes('Pay once, own forever. No subscriptions.'), 'Licensing block must render without JS');
-    assert.ok(noJsText?.includes('$29'), 'Pro price must be visible in static HTML without JS');
-    assert.ok(noJsText?.includes('For Developers'), 'Developer & AI section must render without JS');
+    assert.ok(noJsText?.includes('Instant browser install'), 'Direct browser install note must render without JS');
+    assert.ok(noJsText?.includes('VS Code Extension'), 'VS Code & AI section must render without JS');
+    assert.ok(noJsText?.includes('#stepguideCreate'), 'VS Code AI tool guidance must render without JS');
+    assert.equal(await noJsPage.locator('a[href*="buy.polar.sh"]').count(), 0, 'Landing page should not push Pro checkout links to new visitors');
     assert.equal(await noJsPage.locator('[data-testid="hero-launch-app"]').getAttribute('href'), './app/');
+    assert.ok((await noJsPage.locator('[data-testid="vscode-marketplace-link"]').getAttribute('href'))?.includes('micstn.step-guide-studio'));
     await noJsContext.close();
 
     // 2. Verify zero external requests, interactive walkthrough preview, responsive layout, and /app/ launch

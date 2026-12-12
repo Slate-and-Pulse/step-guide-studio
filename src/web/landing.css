@@ -333,9 +333,18 @@
     margin-block-end: 16px;
   }
 
-  .lp-hero-meta {
-    font-size: 0.88rem;
+  .lp-hero-install-note {
+    font-size: 0.9rem;
     color: var(--lp-muted);
+    max-inline-size: 56ch;
+    padding: 12px 14px;
+    border-radius: var(--lp-radius-sm);
+    border: 1px solid var(--lp-border);
+    background: var(--lp-surface);
+  }
+
+  .lp-hero-install-note strong {
+    color: var(--lp-text);
   }
 
   /* Interactive Walkthrough Preview Card */
@@ -654,115 +663,56 @@
     font-size: 0.94rem;
   }
 
-  /* Pricing */
-  .lp-pricing-banner {
-    padding: 16px 20px;
-    border-radius: var(--lp-radius-md);
-    border: 1px solid var(--lp-border);
-    background: var(--lp-surface);
-    margin-block-end: 24px;
-    font-size: 1rem;
-    color: var(--lp-text);
-  }
-
-  .lp-pricing-grid {
+  /* VS Code & AI Generation section */
+  .lp-vscode-grid {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 20px;
-    align-items: stretch;
+    grid-template-columns: minmax(0, 1.04fr) minmax(0, 0.96fr);
+    gap: 24px;
+    align-items: start;
   }
 
-  .lp-plan-card {
-    background: var(--lp-surface);
-    border: 1px solid var(--lp-border);
-    border-radius: var(--lp-radius-lg);
-    padding: 26px;
+  .lp-vscode-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+
+  .lp-vscode-examples {
     display: flex;
     flex-direction: column;
     gap: 16px;
   }
 
-  .lp-plan-pro {
-    border-color: var(--lp-pulse);
-    box-shadow: var(--lp-shadow);
+  .lp-prompt-card {
+    background: var(--lp-surface);
+    border: 1px solid var(--lp-border);
+    border-radius: var(--lp-radius-md);
+    padding: 18px 20px;
   }
 
-  .lp-plan-top {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 12px;
-  }
-
-  .lp-plan-badge {
-    font-size: 0.76rem;
+  .lp-prompt-label {
+    font-size: 0.8rem;
     font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
     color: var(--lp-pulse);
-    background: var(--lp-pulse-soft);
-    padding: 3px 10px;
-    border-radius: 999px;
+    margin-block-end: 12px;
   }
 
-  .lp-price-row {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
-  }
-
-  .lp-price {
-    font-size: 2.3rem;
-    font-weight: 800;
-    letter-spacing: -0.03em;
-    font-variant-numeric: tabular-nums;
-    line-height: 1;
-  }
-
-  .lp-price-note {
-    font-size: 0.9rem;
-    color: var(--lp-muted);
-  }
-
-  .lp-plan-list {
+  .lp-prompt-list {
     list-style: none;
     padding: 0;
     display: grid;
     gap: 10px;
-    flex: 1;
   }
 
-  .lp-plan-list li {
-    position: relative;
-    padding-inline-start: 20px;
-    font-size: 0.94rem;
-    color: var(--lp-muted);
-  }
-
-  .lp-plan-list li::before {
-    content: "";
-    position: absolute;
-    inset-inline-start: 0;
-    inset-block-start: 0.55em;
-    inline-size: 8px;
-    block-size: 8px;
-    border-radius: 999px;
-    background: var(--lp-green);
-  }
-
-  .lp-plan-list strong {
+  .lp-prompt-list li {
+    padding: 10px 12px;
+    border-radius: var(--lp-radius-sm);
+    background: var(--lp-bg);
+    border: 1px solid var(--lp-border);
+    font-size: 0.88rem;
     color: var(--lp-text);
-  }
-
-  .lp-plan-actions {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    margin-block-start: 6px;
-  }
-
-  .lp-plan-footnote {
-    font-size: 0.84rem;
-    color: var(--lp-muted);
-    text-align: center;
   }
 
   /* Native details / summary FAQ accordion (Modern Web Guidance) */
@@ -837,12 +787,17 @@
     font-size: 0.94rem;
   }
 
-  /* Developers & AI Agents section (isolated per BRAND.md) */
-  .lp-dev-grid {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
-    gap: 24px;
-    align-items: start;
+  .lp-start-banner {
+    margin-block-start: 28px;
+    padding: 22px 24px;
+    border-radius: var(--lp-radius-md);
+    border: 1px solid var(--lp-border);
+    background: var(--lp-surface);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px 24px;
   }
 
   .lp-dev-points {
@@ -850,7 +805,6 @@
     padding: 0;
     display: grid;
     gap: 12px;
-    margin-block-end: 18px;
   }
 
   .lp-dev-points li {
@@ -948,7 +902,7 @@
 
   @media (max-width: 960px) {
     .lp-hero-grid,
-    .lp-dev-grid {
+    .lp-vscode-grid {
       grid-template-columns: minmax(0, 1fr);
     }
 
@@ -958,8 +912,7 @@
   }
 
   @media (max-width: 680px) {
-    .lp-card-grid,
-    .lp-pricing-grid {
+    .lp-card-grid {
       grid-template-columns: minmax(0, 1fr);
     }
 
@@ -975,8 +928,7 @@
   @media (forced-colors: active) {
     .lp-btn-primary,
     .lp-btn-accent,
-    .lp-step-tab[aria-pressed="true"],
-    .lp-plan-pro {
+    .lp-step-tab[aria-pressed="true"] {
       border: 2px solid ButtonText;
     }
   }
