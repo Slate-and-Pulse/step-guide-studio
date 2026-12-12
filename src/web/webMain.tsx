@@ -24,7 +24,7 @@ function registerOrCleanupServiceWorker(): void {
   }
 
   window.addEventListener('load', () => {
-    void navigator.serviceWorker.register('./sw.js').catch(() => {});
+    void navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
   });
 }
 

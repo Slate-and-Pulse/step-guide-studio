@@ -24,10 +24,19 @@ const MIME_BY_EXT = {
 function startStaticServer(rootDir) {
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
-      const urlPath = (req.url || '/').split('?')[0];
+      const rawUrl = req.url || '/';
+      const [urlPath, rawQuery] = rawUrl.split('?');
       const safeRel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
-      const fullPath = path.resolve(rootDir, safeRel);
-      if (!fullPath.startsWith(rootDir) || !fs.existsSync(fullPath)) {
+      let fullPath = path.resolve(rootDir, safeRel);
+      if (fullPath.startsWith(rootDir) && fs.existsSync(fullPath) && fs.statSync(fullPath).isDirectory()) {
+        if (!urlPath.endsWith('/')) {
+          res.writeHead(301, { Location: `${urlPath}/${rawQuery ? `?${rawQuery}` : ''}` });
+          res.end();
+          return;
+        }
+        fullPath = path.join(fullPath, 'index.html');
+      }
+      if (!fullPath.startsWith(rootDir) || !fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) {
         res.writeHead(404);
         res.end('Not found');
         return;
@@ -50,15 +59,18 @@ function startStaticServer(rootDir) {
 describe('Playwright E2E - Web Editor & Exported Standalone HTML Viewer', () => {
   let server;
   let baseUrl;
+  let appUrl;
   let browser;
   let tmpDir;
   let exportedHtmlPath;
 
   before(async () => {
     assert.ok(fs.existsSync(path.join(WEB_DIR, 'index.html')), 'dist/web/index.html must exist');
+    assert.ok(fs.existsSync(path.join(WEB_DIR, 'app', 'index.html')), 'dist/web/app/index.html must exist');
     const started = await startStaticServer(WEB_DIR);
     server = started.server;
     baseUrl = started.url;
+    appUrl = `${started.url}/app/`;
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stepguide-e2e-'));
     browser = await chromium.launch({ headless: true });
   });
@@ -71,13 +83,74 @@ describe('Playwright E2E - Web Editor & Exported Standalone HTML Viewer', () => 
     }
   });
 
+  it('serves static HTML landing page at / with JS-disabled visibility, zero external requests, interactive preview, and /app/ handoff', async () => {
+    // 1. Verify raw-HTML / JS-disabled visibility for search & AI crawlers
+    const noJsContext = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 1360, height: 860 } });
+    const noJsPage = await noJsContext.newPage();
+    await noJsPage.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+    const noJsText = await noJsPage.locator('main').textContent();
+    assert.ok(noJsText?.includes('Step-by-step guides and interactive walkthroughs'), 'Hero H1 must render without JS');
+    assert.ok(noJsText?.includes('Pay once, own forever. No subscriptions.'), 'Licensing block must render without JS');
+    assert.ok(noJsText?.includes('$29'), 'Pro price must be visible in static HTML without JS');
+    assert.ok(noJsText?.includes('For Developers'), 'Developer & AI section must render without JS');
+    assert.equal(await noJsPage.locator('[data-testid="hero-launch-app"]').getAttribute('href'), './app/');
+    await noJsContext.close();
+
+    // 2. Verify zero external requests, interactive walkthrough preview, responsive layout, and /app/ launch
+    const context = await browser.newContext({ viewport: { width: 1360, height: 860 } });
+    const page = await context.newPage();
+    const pageErrors = [];
+    const externalRequests = [];
+    page.on('pageerror', err => pageErrors.push(err.message));
+    page.on('request', req => {
+      const reqUrl = req.url();
+      if (/^https?:\/\//i.test(reqUrl) && !reqUrl.startsWith(baseUrl)) {
+        externalRequests.push(reqUrl);
+      }
+    });
+
+    await page.goto(baseUrl, { waitUntil: 'networkidle' });
+    assert.deepEqual(externalRequests, [], `Landing page must make 0 external requests, saw: ${externalRequests.join(', ')}`);
+
+    // Responsive overflow check at desktop, compact, and mobile widths
+    for (const vp of [
+      { width: 1360, height: 860 },
+      { width: 1024, height: 768 },
+      { width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize(vp);
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      assert.ok(overflow <= 2, `Landing page overflowed at ${vp.width}x${vp.height}: +${overflow}px`);
+    }
+    await page.setViewportSize({ width: 1360, height: 860 });
+
+    // Interactive 3-step hero preview advances via hotspot clicks
+    await page.locator('[data-testid="preview-hotspot-step-1"]').click();
+    assert.equal(await page.locator('[data-lp-step-panel="2"]').isVisible(), true);
+    await page.locator('[data-testid="preview-hotspot-step-2"]').click();
+    assert.equal(await page.locator('[data-lp-step-panel="3"]').isVisible(), true);
+
+    // Clicking Launch Studio opens /app/ workspace cleanly
+    await page.locator('[data-testid="hero-launch-app"]').click();
+    await page.waitForSelector('[data-testid="welcome-screen"]');
+    assert.ok(page.url().includes('/app/'), `Expected /app/ URL after CTA click, got ${page.url()}`);
+
+    // Legacy ?src= link on / redirects cleanly to /app/?src=
+    await page.goto(`${baseUrl}/?src=https%3A%2F%2F127.0.0.1%3A9%2Fmissing.stepguide`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('[data-testid="welcome-screen"]');
+    assert.ok(page.url().includes('/app/?src='), `Expected ?src= redirect to /app/?src=, got ${page.url()}`);
+
+    assert.deepEqual(pageErrors, [], `Unexpected landing page errors: ${pageErrors.join('; ')}`);
+    await context.close();
+  });
+
   it('loads Web Editor, places annotation, polishes with Demo AI, previews tour, and exports baked single-file HTML', async () => {
     const context = await browser.newContext({ acceptDownloads: true });
     const page = await context.newPage();
     const pageErrors = [];
     page.on('pageerror', err => pageErrors.push(err.message));
 
-    await page.goto(baseUrl, { waitUntil: 'networkidle' });
+    await page.goto(appUrl, { waitUntil: 'networkidle' });
 
     // First visit shows the Welcome / Starting Screen and cleanly replaces static HTML fallback
     await page.waitForSelector('[data-testid="welcome-screen"]');
@@ -254,7 +327,7 @@ describe('Playwright E2E - Web Editor & Exported Standalone HTML Viewer', () => 
     const pageErrors = [];
     page.on('pageerror', err => pageErrors.push(err.message));
 
-    await page.goto(baseUrl, { waitUntil: 'networkidle' });
+    await page.goto(appUrl, { waitUntil: 'networkidle' });
     await page.waitForSelector('[data-testid="welcome-screen"]');
     await page.getByRole('button', { name: /Explore Interactive Demo/i }).click();
     await page.waitForSelector('.sg-step-item');
@@ -388,7 +461,7 @@ describe('Playwright E2E - Web Editor & Exported Standalone HTML Viewer', () => 
     const pageErrors = [];
     page.on('pageerror', err => pageErrors.push(err.message));
 
-    await page.goto(baseUrl, { waitUntil: 'networkidle' });
+    await page.goto(appUrl, { waitUntil: 'networkidle' });
     await page.waitForSelector('[data-testid="welcome-screen"]');
 
     // 1. Welcome screen Get Pro opens the Pro dialog cleanly
@@ -490,7 +563,7 @@ describe('Playwright E2E - Web Editor & Exported Standalone HTML Viewer', () => 
     const pageErrors = [];
     page.on('pageerror', err => pageErrors.push(err.message));
 
-    await page.goto(baseUrl, { waitUntil: 'networkidle' });
+    await page.goto(appUrl, { waitUntil: 'networkidle' });
     await page.waitForSelector('[data-testid="welcome-screen"]');
     await page.getByRole('button', { name: /Explore Interactive Demo/i }).click();
     await page.waitForSelector('.sg-step-item');
@@ -803,7 +876,7 @@ describe('Playwright E2E - Web Editor & Exported Standalone HTML Viewer', () => 
     const pageErrors = [];
     page.on('pageerror', err => pageErrors.push(err.message));
 
-    await page.goto(baseUrl, { waitUntil: 'networkidle' });
+    await page.goto(appUrl, { waitUntil: 'networkidle' });
     await page.waitForSelector('[data-testid="welcome-screen"]');
 
     // 0. Verify Quick Intro strip and Built-In App Guides on Welcome/Home screen
@@ -1016,7 +1089,7 @@ describe('Playwright E2E - Web Editor & Exported Standalone HTML Viewer', () => 
     const pageErrors = [];
     page.on('pageerror', err => pageErrors.push(err.message));
 
-    await page.goto(baseUrl, { waitUntil: 'networkidle' });
+    await page.goto(appUrl, { waitUntil: 'networkidle' });
     await page.waitForSelector('[data-testid="welcome-screen"]');
     await page.getByRole('button', { name: /New Blank Guide/i }).click();
     await page.waitForSelector('.sg-editor-header');
@@ -1181,7 +1254,7 @@ describe('Playwright E2E - Web Editor & Exported Standalone HTML Viewer', () => 
       }
     });
 
-    await page.goto(`${baseUrl}/index.html`, { waitUntil: 'networkidle' });
+    await page.goto(appUrl, { waitUntil: 'networkidle' });
     await page.getByRole('button', { name: /New Blank Guide/i }).click();
     await page.waitForSelector('.sg-editor-header');
 
@@ -1399,7 +1472,7 @@ describe('Playwright E2E - Web Editor & Exported Standalone HTML Viewer', () => 
     const pageErrors = [];
     page.on('pageerror', err => pageErrors.push(err.message));
 
-    await page.goto(baseUrl, { waitUntil: 'networkidle' });
+    await page.goto(appUrl, { waitUntil: 'networkidle' });
     await page.waitForSelector('[data-testid="welcome-screen"]');
 
     // 1. Welcome screen displays compact Install header button + dismissible top recommendation bar
@@ -1480,7 +1553,7 @@ describe('Playwright E2E - Web Editor & Exported Standalone HTML Viewer', () => 
         return origMatchMedia(query);
       };
     });
-    await standalonePage.goto(baseUrl, { waitUntil: 'networkidle' });
+    await standalonePage.goto(appUrl, { waitUntil: 'networkidle' });
     await standalonePage.waitForSelector('[data-testid="welcome-screen"]');
     assert.equal(await standalonePage.locator('[data-testid="welcome-install-btn"]').count(), 0);
     assert.equal(await standalonePage.locator('[data-testid="install-recommend-strip"]').count(), 0);

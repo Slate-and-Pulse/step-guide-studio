@@ -38,6 +38,9 @@ function copyAssets() {
 
   for (const webFile of [
     'index.html',
+    'landing.css',
+    'landing.js',
+    'app/index.html',
     'privacy.html',
     'robots.txt',
     'sitemap.xml',
@@ -56,9 +59,8 @@ function copyAssets() {
       } else if (webFile === 'index.html') {
         const v = encodeURIComponent(pkg.version);
         contents = contents
-          .replace(/href="\.\/viewer\.css(?:\?v=[^"]*)?"/, `href="./viewer.css?v=${v}"`)
-          .replace(/href="\.\/app\.css(?:\?v=[^"]*)?"/, `href="./app.css?v=${v}"`)
-          .replace(/src="\.\/web\.js(?:\?v=[^"]*)?"/, `src="./web.js?v=${v}"`)
+          .replace(/href="\.\/landing\.css(?:\?v=[^"]*)?"/, `href="./landing.css?v=${v}"`)
+          .replace(/src="\.\/landing\.js(?:\?v=[^"]*)?"/, `src="./landing.js?v=${v}"`)
           .replace(
             /href="\.\/manifest\.webmanifest(?:\?v=[^"]*)?"/,
             `href="./manifest.webmanifest?v=${v}"`
@@ -66,6 +68,16 @@ function copyAssets() {
           .replace(
             /"softwareVersion":\s*"[^"]*"/,
             `"softwareVersion": ${JSON.stringify(pkg.version)}`
+          );
+      } else if (webFile === 'app/index.html') {
+        const v = encodeURIComponent(pkg.version);
+        contents = contents
+          .replace(/href="\.\.\/viewer\.css(?:\?v=[^"]*)?"/, `href="../viewer.css?v=${v}"`)
+          .replace(/href="\.\.\/app\.css(?:\?v=[^"]*)?"/, `href="../app.css?v=${v}"`)
+          .replace(/src="\.\.\/web\.js(?:\?v=[^"]*)?"/, `src="../web.js?v=${v}"`)
+          .replace(
+            /href="\.\.\/manifest\.webmanifest(?:\?v=[^"]*)?"/,
+            `href="../manifest.webmanifest?v=${v}"`
           );
       }
       const destWeb = path.join(webOutDir, webFile);

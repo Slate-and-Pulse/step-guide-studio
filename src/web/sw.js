@@ -2,6 +2,10 @@ const CACHE_NAME = 'stepguide-pwa-v0.5.2';
 const CORE_ASSETS = [
   './',
   './index.html',
+  './landing.css',
+  './landing.js',
+  './app/',
+  './app/index.html',
   './privacy.html',
   './app.css',
   './viewer.css',
@@ -56,7 +60,18 @@ self.addEventListener('fetch', event => {
           }
           return res;
         })
-        .catch(() => caches.match(event.request, { ignoreSearch: true }))
+        .catch(() =>
+          caches.match(event.request, { ignoreSearch: true }).then(cached => {
+            if (cached) return cached;
+            if (event.request.mode === 'navigate') {
+              if (url.pathname === '/app' || url.pathname.startsWith('/app/')) {
+                return caches.match('./app/index.html', { ignoreSearch: true });
+              }
+              return caches.match('./index.html', { ignoreSearch: true });
+            }
+            return cached;
+          })
+        )
     );
     return;
   }

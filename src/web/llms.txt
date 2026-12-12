@@ -2,7 +2,9 @@
 
 > Local-first, zero-signup studio, CLI, and stdio MCP server for creating deterministic `.stepguide` walkthroughs and self-contained offline interactive HTML guides (zero outbound network requests, destructive pixel-baked PII redaction).
 
-- Web App: https://stepguide.studio
+- Website: https://stepguide.studio/
+- Web App: https://stepguide.studio/app/
+- Pricing: Free Edition ($0, no account) and Pro Lifetime License ($29 USD one-time purchase, up to 5 devices, no subscription, works 100% offline)
 - Privacy Policy: https://stepguide.studio/privacy.html
 - Schema Reference (JSON): https://stepguide.studio/schema-v1.json
 - Repository: https://github.com/Slate-and-Pulse/step-guide-studio

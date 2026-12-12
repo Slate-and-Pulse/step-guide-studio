@@ -26,10 +26,19 @@ const MIME_BY_EXT = {
 function startStaticServer(rootDir) {
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
-      const urlPath = (req.url || '/').split('?')[0];
+      const rawUrl = req.url || '/';
+      const [urlPath, rawQuery] = rawUrl.split('?');
       const safeRel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
-      const fullPath = path.resolve(rootDir, safeRel);
-      if (!fullPath.startsWith(rootDir) || !fs.existsSync(fullPath)) {
+      let fullPath = path.resolve(rootDir, safeRel);
+      if (fullPath.startsWith(rootDir) && fs.existsSync(fullPath) && fs.statSync(fullPath).isDirectory()) {
+        if (!urlPath.endsWith('/')) {
+          res.writeHead(301, { Location: `${urlPath}/${rawQuery ? `?${rawQuery}` : ''}` });
+          res.end();
+          return;
+        }
+        fullPath = path.join(fullPath, 'index.html');
+      }
+      if (!fullPath.startsWith(rootDir) || !fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) {
         res.writeHead(404);
         res.end('Not found');
         return;
@@ -405,7 +414,7 @@ function encodeGif(framesDir, gifPath, width = OUTPUT_WIDTH) {
 async function openEditorPage(browser, baseUrl, viewport) {
   const context = await browser.newContext({ viewport, deviceScaleFactor: 1 });
   const page = await context.newPage();
-  await page.goto(baseUrl, { waitUntil: 'networkidle' });
+  await page.goto(`${baseUrl}/app/`, { waitUntil: 'networkidle' });
   await page.waitForSelector('.sg-step-item');
   await injectDemoOverlay(page);
   await page.waitForTimeout(250);

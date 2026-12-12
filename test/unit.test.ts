@@ -3455,13 +3455,20 @@ describe('v0.5.1: Agent ergonomics, strict validation, unit:px, targets, lint & 
     }
   });
 
-  it('publishes pre-rendered semantic HTML, JSON-LD SoftwareApplication, and static trust files in dist/web/', () => {
+  it('publishes static landing page at /, workspace at /app/, JSON-LD SoftwareApplication, and static trust files in dist/web/', () => {
     const webDir = path.resolve('dist/web');
     const indexHtml = fs.readFileSync(path.join(webDir, 'index.html'), 'utf8');
-    assert.ok(indexHtml.includes('<h1>Step Guide Studio</h1>'));
+    const htmlWithoutScripts = indexHtml.replace(/<script[\s\S]*?<\/script>/gi, '');
+    assert.ok(/<h1\b/i.test(htmlWithoutScripts));
+    assert.ok(htmlWithoutScripts.includes('Step Guide Studio'));
+    assert.ok(htmlWithoutScripts.includes('$29'));
+    assert.ok(htmlWithoutScripts.includes('./app/'));
     assert.ok(indexHtml.includes('application/ld+json'));
     assert.ok(indexHtml.includes('"SoftwareApplication"'));
     assert.ok(indexHtml.includes('privacy.html'));
+    assert.ok(fs.existsSync(path.join(webDir, 'landing.css')));
+    assert.ok(fs.existsSync(path.join(webDir, 'landing.js')));
+    assert.ok(fs.existsSync(path.join(webDir, 'app', 'index.html')));
     assert.ok(fs.existsSync(path.join(webDir, 'privacy.html')));
     assert.ok(fs.existsSync(path.join(webDir, 'robots.txt')));
     assert.ok(fs.existsSync(path.join(webDir, 'sitemap.xml')));
@@ -3560,23 +3567,28 @@ describe('Local PWA installation helpers & manifest/SW config', () => {
     }
   });
 
-  it('publishes split maskable/any 512px icons in manifest.webmanifest and network-first SW for core code', () => {
+  it('publishes split maskable/any 512px icons in manifest.webmanifest with start_url /app/ and network-first SW for core code', () => {
     const manifest = JSON.parse(
       fs.readFileSync(path.resolve('dist/web/manifest.webmanifest'), 'utf8')
     ) as {
       id?: string;
+      start_url?: string;
       scope?: string;
       display?: string;
       icons: Array<{ sizes: string; purpose?: string }>;
     };
-    assert.equal(manifest.id, './');
-    assert.equal(manifest.scope, './');
+    assert.equal(manifest.id, '/');
+    assert.equal(manifest.start_url, '/app/');
+    assert.equal(manifest.scope, '/');
     assert.equal(manifest.display, 'standalone');
     assert.ok(manifest.icons.some(i => i.sizes === '512x512' && i.purpose === 'any'));
     assert.ok(manifest.icons.some(i => i.sizes === '512x512' && i.purpose === 'maskable'));
     assert.ok(!manifest.icons.some(i => i.purpose === 'any maskable'));
 
     const swSrc = fs.readFileSync(path.resolve('dist/web/sw.js'), 'utf8');
+    assert.ok(swSrc.includes('./app/index.html'));
+    assert.ok(swSrc.includes('./landing.css'));
+    assert.ok(swSrc.includes('./landing.js'));
     assert.ok(swSrc.includes('./privacy.html'));
     assert.ok(swSrc.includes('isHtmlOrCoreCode'));
   });

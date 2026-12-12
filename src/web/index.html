@@ -7,37 +7,36 @@
   <meta name="theme-color" content="#0f172a">
   <meta
     name="description"
-    content="Step Guide Studio - Local-first B2B documentation studio for creating step-by-step SOPs, handbooks, and single-file offline interactive HTML walkthroughs with permanent pixel-baked privacy redaction."
+    content="Create step-by-step SOPs, handbooks, and single-file offline interactive HTML walkthroughs privately on your device with permanent pixel-baked privacy redaction. Free forever or $29 one-time Pro license."
   >
   <link rel="canonical" href="https://stepguide.studio/">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://stepguide.studio/">
-  <meta property="og:title" content="Step Guide Studio - Local-First Interactive SOP & Walkthrough Studio">
+  <meta property="og:title" content="Step Guide Studio - Private, Offline Interactive SOP &amp; Walkthrough Studio">
   <meta
     property="og:description"
-    content="Create step-by-step SOPs, IT handbooks, and single-file offline interactive HTML walkthroughs privately in your browser or VS Code with permanent pixel-baked redaction."
+    content="Build step-by-step guides and clickable single-file HTML walkthroughs 100% offline with permanent privacy redaction. Pay once, own forever. No subscriptions."
   >
-  <title>Step Guide Studio - Local-First Interactive SOP &amp; Walkthrough Studio</title>
+  <title>Step Guide Studio - Private, Offline Interactive SOP &amp; Walkthrough Studio</title>
   <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32.png">
   <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png">
   <link rel="manifest" href="./manifest.webmanifest">
-  <link rel="stylesheet" href="./viewer.css">
-  <link rel="stylesheet" href="./app.css">
+  <link rel="stylesheet" href="./landing.css">
   <script type="application/ld+json">
     {
       "@context": "https://schema.org",
       "@type": "SoftwareApplication",
       "name": "Step Guide Studio",
-      "alternateName": "Step Guide Studio PWA & VS Code Extension",
+      "alternateName": "Step Guide Studio App & VS Code Extension",
       "applicationCategory": "BusinessApplication",
       "applicationSubCategory": "Documentation & Standard Operating Procedure Authoring",
       "operatingSystem": "Web, Windows, macOS, Linux",
       "url": "https://stepguide.studio/",
       "softwareVersion": "0.5.2",
-      "description": "Local-first, offline-capable business documentation studio for creating step-by-step SOPs, software tutorials, and single-file interactive click-through HTML walkthroughs with permanent pixel-baked PII redaction.",
+      "description": "Private, 100% offline documentation studio for creating step-by-step SOPs, software tutorials, and single-file interactive click-through HTML walkthroughs with permanent pixel-baked privacy redaction.",
       "featureList": [
-        "100% client-side offline authoring with zero screenshot uploads",
-        "Destructive pixel-baked privacy redaction and SHA-256 compliance receipts",
+        "Works 100% offline with zero screenshot uploads and no account required",
+        "Permanent pixel-baked privacy redaction and SHA-256 compliance receipts",
         "Single-file self-contained interactive HTML walkthrough exports",
         "Markdown, Print/PDF, Word (.docx), PowerPoint (.pptx), and HD Video exports",
         "Deterministic .stepguide JSON format with CLI, MCP server, and VS Code extension"
@@ -45,8 +44,8 @@
       "codeRepository": "https://github.com/Slate-and-Pulse/step-guide-studio",
       "publisher": {
         "@type": "Organization",
-        "name": "Slate and Pulse",
-        "url": "https://github.com/Slate-and-Pulse/step-guide-studio"
+        "name": "Slate & Pulse",
+        "url": "https://slateandpulse.com"
       },
       "offers": [
         {
@@ -66,51 +65,474 @@
   </script>
 </head>
 <body>
-  <div id="app">
-    <div class="sg-static-fallback">
-      <header class="sg-static-header">
-        <a class="sg-static-brand" href="./">Step Guide Studio</a>
-        <nav class="sg-static-nav" aria-label="Primary">
-          <a href="./privacy.html">Privacy Policy</a>
-          <a href="https://github.com/Slate-and-Pulse/step-guide-studio" rel="noopener noreferrer">GitHub Repository</a>
-          <a href="./llms.txt">AI Agent Docs</a>
-        </nav>
-      </header>
-      <main class="sg-static-main">
-        <h1>Step Guide Studio</h1>
-        <p class="sg-static-lead">
-          Local-first, offline-capable documentation software for IT, operations, support, and engineering teams.
-          Build step-by-step Standard Operating Procedures (SOPs), employee onboarding handbooks, and single-file
-          interactive click-through HTML walkthroughs directly in your browser or VS Code without uploading screenshots
-          to cloud servers.
-        </p>
-        <noscript>
-          <p class="sg-static-notice">
-            Step Guide Studio runs entirely on your device using client-side JavaScript. Enable JavaScript to launch
-            the interactive visual editor, or use the zero-dependency CLI and VS Code extension from the repository below.
-          </p>
-        </noscript>
-        <section>
-          <h2>Built for Enterprise Privacy &amp; Offline Delivery</h2>
-          <ul>
-            <li><strong>Zero Cloud Uploads:</strong> Screenshots, annotations, and <code>.stepguide</code> projects stay strictly on your local device.</li>
-            <li><strong>Permanent Privacy Redaction:</strong> Blur, pixelate, or solid-fill sensitive data destructively into exported image pixels so hidden information cannot be recovered.</li>
-            <li><strong>Single-File Interactive HTML Exports:</strong> Share self-contained, zero-network click-through walkthroughs that open offline in any modern browser.</li>
-            <li><strong>Multi-Format Documentation:</strong> Export to Interactive HTML, Markdown, Print/PDF, Word (<code>.docx</code>), PowerPoint (<code>.pptx</code>), and HD Video.</li>
-            <li><strong>Human &amp; AI Agent Parity:</strong> Deterministic Git-friendly <code>.stepguide</code> JSON backed by a zero-dependency CLI, stdio MCP server, and VS Code extension.</li>
-          </ul>
-        </section>
-      </main>
-      <footer class="sg-static-footer">
-        <p>
-          Step Guide Studio by Slate and Pulse.
-          <a href="./privacy.html">Privacy Policy</a> &middot;
-          <a href="https://github.com/Slate-and-Pulse/step-guide-studio" rel="noopener noreferrer">Source &amp; Documentation on GitHub</a> &middot;
-          <a href="./.well-known/security.txt">Security Contact</a>
-        </p>
-      </footer>
+  <a class="lp-skip-link" href="#main-content">Skip to content</a>
+
+  <header class="lp-header">
+    <div class="lp-container lp-header-inner">
+      <a class="lp-brand" href="./" aria-current="page">
+        <svg class="lp-brand-mark" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="lp-brand-pulse" x1="34" y1="31" x2="58" y2="55" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#fb923c" />
+              <stop offset="100%" stop-color="#ea580c" />
+            </linearGradient>
+          </defs>
+          <rect width="64" height="64" rx="16" fill="#0f172a" />
+          <rect x="11" y="13" width="28" height="24" rx="6" fill="#1e293b" stroke="#475569" stroke-width="2" />
+          <line x1="16" y1="20" x2="29" y2="20" stroke="#64748b" stroke-width="2.2" stroke-linecap="round" />
+          <rect x="17" y="22" width="32" height="27" rx="7" fill="#ffffff" />
+          <line x1="23" y1="31" x2="36" y2="31" stroke="#cbd5e1" stroke-width="2.6" stroke-linecap="round" />
+          <line x1="23" y1="38" x2="32" y2="38" stroke="#e2e8f0" stroke-width="2.6" stroke-linecap="round" />
+          <circle cx="46" cy="43" r="12.5" fill="url(#lp-brand-pulse)" fill-opacity="0.26" />
+          <circle cx="46" cy="43" r="8.2" fill="url(#lp-brand-pulse)" stroke="#ffffff" stroke-width="2.2" />
+          <circle cx="46" cy="43" r="2.5" fill="#ffffff" />
+        </svg>
+        <span>Step Guide Studio</span>
+      </a>
+
+      <nav class="lp-nav" aria-label="Primary">
+        <ul class="lp-nav-list">
+          <li><a class="lp-nav-link" href="#how-it-works">Features</a></li>
+          <li><a class="lp-nav-link" href="#pricing">Pricing</a></li>
+          <li><a class="lp-nav-link" href="./privacy.html">Privacy</a></li>
+          <li><a class="lp-nav-link" href="#developers">Developers</a></li>
+        </ul>
+        <a class="lp-btn lp-btn-primary lp-btn-sm" href="./app/" data-testid="nav-launch-app">Open Studio</a>
+      </nav>
     </div>
-  </div>
-  <script src="./web.js" defer></script>
+  </header>
+
+  <main id="main-content">
+    <section class="lp-hero" aria-labelledby="hero-heading">
+      <div class="lp-container lp-hero-grid">
+        <div>
+          <p class="lp-eyebrow">
+            <span class="lp-pulse-dot" aria-hidden="true"></span>
+            <span>Works 100% offline &middot; No account required &middot; Zero cloud uploads</span>
+          </p>
+          <h1 id="hero-heading">Step-by-step guides and interactive walkthroughs that never leave your device.</h1>
+          <p class="lp-hero-lead">
+            Turn screenshots, screen captures, or rough process notes into clickable single-file HTML walkthroughs,
+            SOPs, and onboarding handbooks. Permanently redact sensitive fields before anything leaves your desk.
+          </p>
+          <div class="lp-hero-actions">
+            <a class="lp-btn lp-btn-accent" href="./app/" data-testid="hero-launch-app">Open Studio (Free)</a>
+            <a class="lp-btn lp-btn-secondary" href="#pricing">Pricing - $29 One-Time</a>
+          </div>
+          <p class="lp-hero-meta">
+            Use right in your browser or install locally for offline use. Pay once, own forever. No subscriptions.
+          </p>
+        </div>
+
+        <div class="lp-preview-card" data-lp-preview>
+          <div class="lp-preview-chrome">
+            <span class="lp-chrome-dots" aria-hidden="true">
+              <span class="lp-chrome-dot"></span>
+              <span class="lp-chrome-dot"></span>
+              <span class="lp-chrome-dot"></span>
+            </span>
+            <span class="lp-preview-title">Interactive Walkthrough Preview</span>
+            <span class="lp-preview-badge">0 network calls</span>
+          </div>
+
+          <div class="lp-preview-tabs" role="group" aria-label="Walkthrough preview steps">
+            <button type="button" class="lp-step-tab" data-lp-step-tab="1" aria-pressed="true">
+              1. Click Target
+            </button>
+            <button type="button" class="lp-step-tab" data-lp-step-tab="2" aria-pressed="false">
+              2. Redact PII
+            </button>
+            <button type="button" class="lp-step-tab" data-lp-step-tab="3" aria-pressed="false">
+              3. Export 1 File
+            </button>
+          </div>
+
+          <div class="lp-preview-stage">
+            <div class="lp-mock-frame" data-lp-step-panel="1">
+              <div class="lp-mock-bar">
+                <span>Finance Portal &middot; Pending Invoice #4821</span>
+                <span class="lp-mock-status">Step 1 of 3</span>
+              </div>
+              <div class="lp-mock-rows">
+                <div class="lp-mock-row">
+                  <span class="lp-mock-label">Vendor</span>
+                  <span class="lp-mock-value">Northwind Logistics</span>
+                </div>
+                <div class="lp-mock-row">
+                  <span class="lp-mock-label">Amount Due</span>
+                  <span class="lp-mock-value">$4,280.00</span>
+                </div>
+              </div>
+              <div class="lp-mock-footer">
+                <span class="lp-mock-status">Click the hotspot to advance:</span>
+                <button
+                  type="button"
+                  class="lp-hotspot-trigger"
+                  data-lp-next-step="2"
+                  data-testid="preview-hotspot-step-1"
+                >
+                  <span class="lp-hotspot-ring" aria-hidden="true"></span>
+                  <span>Approve Invoice</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="lp-mock-frame lp-step-panel" data-lp-step-panel="2" hidden>
+              <div class="lp-mock-bar">
+                <span>Permanent Pixel-Baked Redaction</span>
+                <span class="lp-mock-status">Step 2 of 3</span>
+              </div>
+              <div class="lp-mock-rows">
+                <div class="lp-mock-row">
+                  <span class="lp-mock-label">Vendor Account</span>
+                  <span class="lp-redacted-bar">REDACTED PIXELS</span>
+                </div>
+                <div class="lp-mock-row">
+                  <span class="lp-mock-label">Tax ID</span>
+                  <span class="lp-redacted-bar">REDACTED PIXELS</span>
+                </div>
+              </div>
+              <div class="lp-mock-footer">
+                <span class="lp-mock-status">Original pixels overwritten before export</span>
+                <button
+                  type="button"
+                  class="lp-hotspot-trigger"
+                  data-lp-next-step="3"
+                  data-testid="preview-hotspot-step-2"
+                >
+                  <span class="lp-hotspot-ring" aria-hidden="true"></span>
+                  <span>Export Guide</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="lp-mock-frame lp-step-panel" data-lp-step-panel="3" hidden>
+              <div class="lp-mock-bar">
+                <span>invoice-approval-sop.html</span>
+                <span class="lp-mock-status">Step 3 of 3</span>
+              </div>
+              <div class="lp-mock-rows">
+                <div class="lp-mock-row">
+                  <span class="lp-mock-label">Bundle Format</span>
+                  <span class="lp-mock-value">Single Offline HTML File</span>
+                </div>
+                <div class="lp-mock-row">
+                  <span class="lp-mock-label">Recipient Login</span>
+                  <span class="lp-mock-value">None required</span>
+                </div>
+              </div>
+              <div class="lp-mock-footer">
+                <span class="lp-export-pill">Ready to email, attach, or archive</span>
+                <button type="button" class="lp-hotspot-trigger" data-lp-next-step="1">
+                  <span>Replay Preview</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="lp-preview-steps">
+              <p class="lp-preview-caption" data-lp-step-caption="1" data-active="true">
+                <strong>Step 1 - Highlight exact clicks:</strong> Place numbered hotspots, callouts, arrows, and
+                zoom loupes directly on your screenshots.
+              </p>
+              <p class="lp-preview-caption" data-lp-step-caption="2" data-active="false">
+                <strong>Step 2 - Hide sensitive details permanently:</strong> Blur, pixelate, or solid-fill private
+                fields directly into exported image pixels.
+              </p>
+              <p class="lp-preview-caption" data-lp-step-caption="3" data-active="false">
+                <strong>Step 3 - Share one offline file:</strong> Send a clickable HTML walkthrough, Print/PDF,
+                Markdown, Word, PowerPoint, or HD video.
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="lp-section" id="how-it-works" aria-labelledby="features-heading">
+      <div class="lp-container">
+        <div class="lp-section-head">
+          <p class="lp-section-kicker">Built for real operations</p>
+          <h2 id="features-heading">Everything needed for clean SOPs, without uploading internal screens</h2>
+          <p class="lp-section-sub">
+            Designed for IT, operations, support, consultants, and engineering teams documenting internal portals,
+            client workflows, and regulated tools.
+          </p>
+        </div>
+
+        <div class="lp-card-grid">
+          <article class="lp-card">
+            <span class="lp-card-num">01</span>
+            <h3>Permanent privacy redaction</h3>
+            <p>
+              Mask emails, account numbers, API keys, and customer names with blur, pixelate, or solid fills that
+              destructively overwrite exported image pixels so hidden data cannot be recovered.
+            </p>
+          </article>
+
+          <article class="lp-card">
+            <span class="lp-card-num">02</span>
+            <h3>Single-file interactive HTML</h3>
+            <p>
+              Export a self-contained click-through walkthrough that opens offline in any modern browser. Attach it to
+              a ticket, intranet page, or email with zero logins and zero broken links.
+            </p>
+          </article>
+
+          <article class="lp-card">
+            <span class="lp-card-num">03</span>
+            <h3>Every format your team uses</h3>
+            <p>
+              Author once and export to Interactive HTML, Print/PDF, Markdown, styled Word (<code>.docx</code>),
+              16:9 PowerPoint (<code>.pptx</code>), or HD video (<code>.webm</code>).
+            </p>
+          </article>
+
+          <article class="lp-card">
+            <span class="lp-card-num">04</span>
+            <h3>Interactive checklists &amp; branching</h3>
+            <p>
+              Go beyond static screenshots with copyable templates, interactive checklists, quick knowledge quizzes,
+              branching decision choices, and reusable <code>{{VAR}}</code> runbook variables.
+            </p>
+          </article>
+
+          <article class="lp-card">
+            <span class="lp-card-num">05</span>
+            <h3>Capture quickly in one flow</h3>
+            <p>
+              Drop in screenshots, snap single tabs, capture multi-step flows with a floating overlay, or extract
+              clean keyframes from a local screen recording.
+            </p>
+          </article>
+
+          <article class="lp-card">
+            <span class="lp-card-num">06</span>
+            <h3>Optional AI on your terms</h3>
+            <p>
+              Works 100% offline with no AI required. When you want writing help to polish steps or draft from rough
+              notes, connect your own API key or local model anytime. Screenshots are never sent.
+            </p>
+          </article>
+        </div>
+
+        <div class="lp-privacy-banner" id="privacy">
+          <div class="lp-privacy-copy">
+            <h3>Your files never leave your device</h3>
+            <p>
+              No account registration, no cloud document storage, and no analytics trackers. Exported HTML guides
+              enforce zero outbound network calls even when opened on restricted corporate networks.
+            </p>
+          </div>
+          <a class="lp-btn lp-btn-secondary" href="./privacy.html">Read Privacy Policy</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="lp-section" id="pricing" aria-labelledby="pricing-heading">
+      <div class="lp-container">
+        <div class="lp-section-head">
+          <p class="lp-section-kicker">Simple pricing</p>
+          <h2 id="pricing-heading">Pay once, own forever. No subscriptions.</h2>
+          <p class="lp-section-sub">
+            Start documenting immediately for free with no account. Upgrade once when you need white-label branding,
+            unlimited multi-shot capture, encrypted HTML, or Office/video exports.
+          </p>
+        </div>
+
+        <p class="lp-pricing-banner">
+          <strong>Pay once, own forever. No subscriptions.</strong> Works 100% offline. Optional AI - connect your own
+          API key or local model anytime.
+        </p>
+
+        <div class="lp-pricing-grid">
+          <article class="lp-plan-card">
+            <div class="lp-plan-top">
+              <h3>Free Edition</h3>
+              <span class="lp-mock-status">No account needed</span>
+            </div>
+            <div class="lp-price-row">
+              <span class="lp-price">$0</span>
+              <span class="lp-price-note">free forever</span>
+            </div>
+            <ul class="lp-plan-list">
+              <li><strong>Full offline studio</strong> in your browser or installed locally on Windows, macOS, and Linux</li>
+              <li><strong>Unlimited local guides</strong> with hotspots, highlights, arrows, callouts, and zoom loupes</li>
+              <li><strong>Destructive pixel-baked redaction</strong> to hide sensitive data permanently</li>
+              <li><strong>Interactive HTML, Markdown, and Print/PDF</strong> exports with zero cloud uploads</li>
+              <li><strong>3-step Multi-Shot Capture preview</strong> plus starter demos and workflow templates</li>
+              <li><strong>Optional AI writing help</strong> using your own API key or local model</li>
+            </ul>
+            <div class="lp-plan-actions">
+              <a class="lp-btn lp-btn-secondary" href="./app/" data-testid="pricing-launch-free">Open Free Studio</a>
+              <p class="lp-plan-footnote">Start in under 5 seconds with zero sign-up.</p>
+            </div>
+          </article>
+
+          <article class="lp-plan-card lp-plan-pro">
+            <div class="lp-plan-top">
+              <h3>Pro Lifetime License</h3>
+              <span class="lp-plan-badge">One-time purchase</span>
+            </div>
+            <div class="lp-price-row">
+              <span class="lp-price">$29</span>
+              <span class="lp-price-note">USD once &middot; up to 5 devices</span>
+            </div>
+            <ul class="lp-plan-list">
+              <li><strong>Everything in Free</strong>, with attribution-free white-label exports</li>
+              <li><strong>Unlimited Multi-Shot Capture &amp; Keyframe Extractor</strong> from local screen recordings</li>
+              <li><strong>Brand Kits &amp; <code>{{VAR}}</code> Runbooks</strong> with custom logos, colors, footers, and end-of-guide CTAs</li>
+              <li><strong>Reusable Redaction Masks, Watermarks &amp; SHA-256 Compliance Receipts</strong></li>
+              <li><strong>Password-Protected Offline HTML</strong> with built-in encryption, plus branching choice paths</li>
+              <li><strong>Word (<code>.docx</code>), 16:9 PowerPoint (<code>.pptx</code>), and HD Video (<code>.webm</code>)</strong> exports</li>
+            </ul>
+            <div class="lp-plan-actions">
+              <a
+                class="lp-btn lp-btn-accent"
+                href="https://buy.polar.sh/polar_cl_LtPQ6pPd9dYTcYR3AyV1t1vgAXmpgu54fc7DT1Laaz1"
+                rel="noopener noreferrer"
+                data-testid="pricing-buy-pro"
+              >
+                Buy Pro License ($29 Once)
+              </a>
+              <p class="lp-plan-footnote">
+                Works 100% offline after activation. <a href="./app/">Already have a key? Activate in Studio</a>.
+              </p>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="lp-section" id="faq" aria-labelledby="faq-heading">
+      <div class="lp-container">
+        <div class="lp-section-head">
+          <p class="lp-section-kicker">Questions</p>
+          <h2 id="faq-heading">Frequently asked questions</h2>
+        </div>
+
+        <div class="lp-faq-list">
+          <details class="lp-faq-item">
+            <summary>Do my screenshots or guides ever get uploaded to a server?</summary>
+            <div class="lp-faq-answer">
+              <p>
+                No. All editing, screen capture, redaction, and export processing happens directly on your device.
+                Step Guide Studio has no cloud document server, no user accounts, and no analytics scripts.
+              </p>
+            </div>
+          </details>
+
+          <details class="lp-faq-item">
+            <summary>Can someone inspect or unblur redacted fields in an exported guide?</summary>
+            <div class="lp-faq-answer">
+              <p>
+                No. Redaction regions are destructively baked into the exported image pixels before the HTML, PDF,
+                Markdown, Word, PowerPoint, or video file is written. Original unblurred pixels are never included
+                underneath overlays.
+              </p>
+            </div>
+          </details>
+
+          <details class="lp-faq-item">
+            <summary>How is this different from subscription SOP tools?</summary>
+            <div class="lp-faq-answer">
+              <p>
+                Most walkthrough tools require per-seat monthly subscriptions and host your internal screenshots on
+                their servers. Step Guide Studio keeps everything local on your device, exports portable single-file
+                HTML walkthroughs you own forever, and offers an optional $29 one-time Pro license with no recurring fees.
+              </p>
+            </div>
+          </details>
+
+          <details class="lp-faq-item">
+            <summary>Can I install Step Guide Studio locally for offline use?</summary>
+            <div class="lp-faq-answer">
+              <p>
+                Yes. Open the studio in your browser and use the Install button to save it as a standalone offline
+                desktop app on Windows, macOS, or Linux, or install the extension in VS Code and Open VSX editors.
+              </p>
+            </div>
+          </details>
+
+          <details class="lp-faq-item">
+            <summary>How does the $29 one-time Pro license work offline?</summary>
+            <div class="lp-faq-answer">
+              <p>
+                After a one-time purchase, paste your license key inside the studio to unlock Pro on up to 5 devices.
+                Activation is saved locally so Pro keeps working in Airplane Mode, and air-gapped offline enterprise
+                keys are also supported.
+              </p>
+            </div>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <section class="lp-section" id="developers" aria-labelledby="dev-heading">
+      <div class="lp-container">
+        <div class="lp-section-head">
+          <p class="lp-section-kicker">For Developers &amp; AI Agents</p>
+          <h2 id="dev-heading">Deterministic <code>.stepguide</code> files, CLI, MCP server, and IDE extension</h2>
+          <p class="lp-section-sub">
+            Generate, validate, and export clickable offline walkthroughs from CI pipelines, coding agents, or right
+            inside your editor. Compatible with both vision and text-only AI models.
+          </p>
+        </div>
+
+        <div class="lp-dev-grid">
+          <div>
+            <ul class="lp-dev-points">
+              <li>
+                <strong>Git-friendly JSON format:</strong> Deterministic <code>.stepguide</code> Schema v1 with
+                normalized integer coordinates (<code>0..10000</code>), step notes, copyable code blocks, SVG
+                diagrams, checklists, and quizzes.
+              </li>
+              <li>
+                <strong>Local <code>stdio</code> MCP server &amp; CLI:</strong> Run via <code>npx</code> with strict
+                JSON stdout and 6 MCP tools (<code>stepguide_read</code>, <code>stepguide_create</code>,
+                <code>stepguide_edit</code>, <code>stepguide_import_images</code>, <code>stepguide_validate</code>,
+                <code>stepguide_export</code>).
+              </li>
+              <li>
+                <strong>VS Code &amp; Open VSX extension:</strong> Edit <code>.stepguide</code> files side-by-side
+                with live preview and clickable workspace file links.
+              </li>
+            </ul>
+
+            <div class="lp-dev-links">
+              <a href="./llms.txt">Read /llms.txt</a>
+              <a href="./schema-v1.json">JSON Schema v1</a>
+              <a href="https://github.com/Slate-and-Pulse/step-guide-studio" rel="noopener noreferrer">GitHub Repository</a>
+            </div>
+          </div>
+
+          <figure class="lp-code-figure">
+            <figcaption id="cli-caption" class="lp-code-caption">CLI &amp; MCP quickstart (zero cloud backend)</figcaption>
+            <pre class="lp-code-block" role="region" aria-labelledby="cli-caption" tabindex="0"><code># Create and export a baked offline interactive HTML guide
+npx -y step-guide-studio create ./deploy.stepguide --title "Deploy Guide"
+npx -y step-guide-studio add-step ./deploy.stepguide --kind code --title "Run tests" --lang bash --code "npm test"
+npx -y step-guide-studio export-html ./deploy.stepguide -o ./deploy.html --mode tour --bake
+
+# Or run the local stdio MCP server for coding agents
+npx -y step-guide-studio mcp --root .</code></pre>
+          </figure>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="lp-footer">
+    <div class="lp-container lp-footer-inner">
+      <p>Crafted by <strong>Slate &amp; Pulse</strong> - visual thinking and AI-bridge tools.</p>
+      <nav class="lp-footer-links" aria-label="Footer">
+        <a href="./app/">Open Studio</a>
+        <a href="./privacy.html">Privacy Policy</a>
+        <a href="./.well-known/security.txt">Security</a>
+        <a href="./llms.txt">AI Agent Docs</a>
+        <a href="https://github.com/Slate-and-Pulse/step-guide-studio" rel="noopener noreferrer">GitHub</a>
+      </nav>
+    </div>
+  </footer>
+
+  <script src="./landing.js" defer></script>
 </body>
 </html>

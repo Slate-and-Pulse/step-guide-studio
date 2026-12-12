@@ -317,9 +317,25 @@ function checkUnsafeSinks() {
 // ---------------------------------------------------------------------------
 function checkEnterpriseTrustAssets() {
   const indexHtml = fs.readFileSync(path.join(ROOT, 'src/web/index.html'), 'utf8');
-  const appInner = indexHtml.match(/<div id="app">([\s\S]*?)<\/div>\s*<script/i);
-  if (!appInner || !/<h1\b/i.test(appInner[1]) || !/privacy\.html/i.test(appInner[1])) {
-    fail('src/web/index.html must include pre-rendered semantic HTML with <h1> and privacy.html link inside <div id="app">');
+  const htmlWithoutScripts = indexHtml.replace(/<script[\s\S]*?<\/script>/gi, '');
+  if (
+    !/<h1\b/i.test(htmlWithoutScripts) ||
+    !/privacy\.html/i.test(htmlWithoutScripts) ||
+    !/\.\/app\//i.test(htmlWithoutScripts) ||
+    !/\$29/.test(htmlWithoutScripts)
+  ) {
+    fail(
+      'src/web/index.html must include visible static HTML with <h1>, ./app/ CTA, $29 pricing, and privacy.html link outside <script> tags'
+    );
+  }
+  const appIndexPath = path.join(ROOT, 'src/web/app/index.html');
+  if (!fs.existsSync(appIndexPath)) {
+    fail('Missing web workspace entrypoint: src/web/app/index.html');
+  } else {
+    const appHtml = fs.readFileSync(appIndexPath, 'utf8');
+    if (!appHtml.includes('<div id="app">') || !appHtml.includes('web.js')) {
+      fail('src/web/app/index.html must include <div id="app"> and load web.js');
+    }
   }
   const ldJsonMatch = indexHtml.match(
     /<script type="application\/ld\+json">([\s\S]*?)<\/script>/i
@@ -338,6 +354,9 @@ function checkEnterpriseTrustAssets() {
   }
 
   const requiredAssets = [
+    'src/web/landing.css',
+    'src/web/landing.js',
+    'src/web/app/index.html',
     'src/web/privacy.html',
     'src/web/robots.txt',
     'src/web/sitemap.xml',
@@ -354,7 +373,15 @@ function checkEnterpriseTrustAssets() {
 
   // Check dist/web copies if dist/web exists
   if (fs.existsSync(path.join(ROOT, 'dist/web'))) {
-    for (const rel of ['privacy.html', 'robots.txt', 'sitemap.xml', '.well-known/security.txt']) {
+    for (const rel of [
+      'landing.css',
+      'landing.js',
+      'app/index.html',
+      'privacy.html',
+      'robots.txt',
+      'sitemap.xml',
+      '.well-known/security.txt',
+    ]) {
       if (!fs.existsSync(path.join(ROOT, 'dist/web', rel))) {
         fail(`dist/web/${rel} was not copied by esbuild.config.mjs`);
       }
@@ -362,7 +389,9 @@ function checkEnterpriseTrustAssets() {
   }
 
   if (errors.length === 0) {
-    pass('Enterprise trust & crawlability static assets verified (index.html JSON-LD + semantic fallback, privacy.html, robots.txt, sitemap.xml, security.txt)');
+    pass(
+      'Enterprise trust & Option A static storefront verified (static / landing + /app/ workspace, visible $29 pricing, JSON-LD, privacy.html, robots.txt, sitemap.xml, security.txt)'
+    );
   }
 }
 

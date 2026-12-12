@@ -36,9 +36,18 @@ const MIME_BY_EXT = {
 function startStaticServer(rootDir) {
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
-      const urlPath = (req.url || '/').split('?')[0];
+      const rawUrl = req.url || '/';
+      const [urlPath, rawQuery] = rawUrl.split('?');
       const safeRel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
-      const fullPath = path.resolve(rootDir, safeRel);
+      let fullPath = path.resolve(rootDir, safeRel);
+      if (fullPath.startsWith(rootDir) && fs.existsSync(fullPath) && fs.statSync(fullPath).isDirectory()) {
+        if (!urlPath.endsWith('/')) {
+          res.writeHead(301, { Location: `${urlPath}/${rawQuery ? `?${rawQuery}` : ''}` });
+          res.end();
+          return;
+        }
+        fullPath = path.join(fullPath, 'index.html');
+      }
       if (!fullPath.startsWith(rootDir) || !fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) {
         res.writeHead(404);
         res.end('Not found');
@@ -129,8 +138,25 @@ async function run() {
       await page.waitForTimeout(80);
     };
 
-    // 1. Welcome screen at 1360x860 & 1024x768
+    // 0. Static landing page at 1360x860, 1024x768 & mobile 390x844
     await page.goto(url, { waitUntil: 'networkidle' });
+    await page.waitForSelector('[data-testid="hero-launch-app"]');
+    await assertNoOverflow(page, 'landing-1360x860');
+    await snap('00-landing-1360x860.png');
+
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await page.waitForTimeout(80);
+    await assertNoOverflow(page, 'landing-1024x768');
+    await snap('00-landing-1024x768.png');
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(80);
+    await assertNoOverflow(page, 'landing-mobile-390x844');
+    await snap('00-landing-mobile-390x844.png');
+
+    // 1. Welcome screen at /app/ (1360x860 & 1024x768)
+    await page.setViewportSize({ width: 1360, height: 860 });
+    await page.goto(`${url}/app/`, { waitUntil: 'networkidle' });
     await page.waitForSelector('[data-testid="welcome-screen"]');
     await assertNoOverflow(page, 'welcome-1360x860');
     await snap('01-welcome-1360x860.png');

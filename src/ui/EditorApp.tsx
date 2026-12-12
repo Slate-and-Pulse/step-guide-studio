@@ -2295,9 +2295,17 @@ export function EditorApp({
         return;
       }
 
+      const viewerCssLink = document.querySelector<HTMLLinkElement>('link[href*="viewer.css"]');
+      const viewerCssUrl = viewerCssLink?.href
+        ? viewerCssLink.href
+        : new URL(
+            window.location.pathname.includes('/app') ? '../viewer.css' : './viewer.css',
+            window.location.href
+          ).href;
+      const viewerJsUrl = new URL('viewer.js', viewerCssUrl).href;
       const [viewerJsRes, viewerCssRes] = await Promise.all([
-        fetch('./viewer.js'),
-        fetch('./viewer.css'),
+        fetch(viewerJsUrl),
+        fetch(viewerCssUrl),
       ]);
       if (!viewerJsRes.ok || !viewerCssRes.ok) {
         throw new Error('Could not load local viewer.js / viewer.css runtime bundle.');
